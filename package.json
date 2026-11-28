@@ -11,6 +11,8 @@
 	"scripts": {
 		"lint:skills": "for f in packages/skills/*/SKILL.md packages/*/skills/*/SKILL.md; do [ -e \"$f\" ] && npx -y skills-ref validate \"$f\" || exit 1; done && sh scripts/lint-skills-data.sh",
 		"gate": "sh tools/gate.sh",
+		"typecheck": "tsc --noEmit && tsc --noEmit -p packages/pi-recall/tsconfig.json",
+		"test": "bun test",
 		"postinstall": "node tools/install-hooks.mjs"
 	},
 	"author": "e41q",
@@ -26,7 +28,8 @@
 		"typebox": "*"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-ai": "^0.84.4",
+		"@types/node": "^24.19.4",
+		"bun-types": "^1.4.5",
 		"typescript": "^5.8.3"
 	},
 	"private": true,

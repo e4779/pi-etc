@@ -18,8 +18,8 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "isolatedModules": true,
-    "types": []
+    "types": ["node", "bun-types"]
   },
-  "include": ["extensions/**/*.ts"],
+  "include": ["packages/whoami/**/*.ts", "packages/co-author/**/*.ts", "packages/shell-gate/**/*.ts"],
   "exclude": ["node_modules"]
 }
