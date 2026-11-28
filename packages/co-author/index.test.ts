@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import defaultExport from "./index.ts";
 import { appendTrailer, deriveIdentity, resolveIdentity, shouldAugment } from "./index.ts";
 
 const IDENTITY = { name: "glm-5.4", email: "glm-5.4@ai.local" };
@@ -112,5 +113,33 @@ describe("resolveIdentity", () => {
     expect(appendTrailer('git commit -m "x"', identity ?? IDENTITY)).toBe(
       'git commit --trailer "Co-authored-by: x-touch-ifs-pwned-y <x-touch-ifs-pwned-y@ai.local>" -m "x"',
     );
+  });
+});
+
+describe("tool_call handler", () => {
+  // The real default export with a fake pi object: what matters is that the
+  // handler writes the rewritten command back into the event it was given.
+  const call = async (command: string, modelId = "zai/glm-5.4"): Promise<string> => {
+    const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
+    defaultExport({
+      on(event: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) {
+        handlers.set(event, handler);
+        return () => undefined;
+      },
+    } as never);
+    const event = { type: "tool_call", toolName: "bash", toolCallId: "x", input: { command } };
+    await handlers.get("tool_call")!(event, { model: { id: modelId } });
+    return (event.input as { command: string }).command;
+  };
+
+  test("a git commit gets the trailer written into event.input.command", async () => {
+    expect(await call("git commit --allow-empty -m x")).toMatch(
+      /^git commit --trailer "Co-authored-by: [^"]+ <[^>]+>" --allow-empty -m x$/,
+    );
+  });
+
+  test("everything else is left as it is", async () => {
+    expect(await call("git log --grep commit -5")).toBe("git log --grep commit -5");
+    expect(await call("ls")).toBe("ls");
   });
 });
