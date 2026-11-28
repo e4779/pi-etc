@@ -64,34 +64,43 @@ function resolveIdentity(modelId: string, map: CoauthorMap): CoauthorEntry | nul
 }
 
 /**
+ * `git`, then global options (tokens starting with a dash, plus the
+ * `key=value` that `-c` takes), then the `commit` subcommand as a whole word —
+ * so `commit-tree` and `commit-fix` do not count.
+ */
+const GIT_COMMIT_RE = /\bgit\b(?:\s+(?:-\S+|\S+=\S+))*\s+commit(?![\w-])/;
+
+/** The `git … commit` to augment, or null when the command must be left alone. */
+function findGitCommit(command: string): RegExpExecArray | null {
+  // `--` starts with non-word chars, so \b doesn't anchor before them.
+  // Use plain substring checks instead.
+  if (command.includes("--trailer") || command.includes("--help") || command.includes("--dry-run")) return null;
+  return GIT_COMMIT_RE.exec(command);
+}
+
+/**
  * Is this a `git commit` invocation that we should augment?
  * Must contain `git commit` (possibly via `git -c ... commit`), must NOT
  * already carry a --trailer flag, and must NOT be a dry-run / --help.
  */
-function shouldAugment(command: string): boolean {
-  // quick rejects
-  if (!/\bgit\b/.test(command)) return false;
-  if (!/\bcommit\b/.test(command)) return false;
-  // `--` starts with non-word chars, so \b doesn't anchor before them.
-  // Use plain substring checks instead.
-  if (command.includes("--trailer")) return false;
-  if (command.includes("--help")) return false;
-  if (command.includes("--dry-run")) return false;
-  // find `git commit` (allow flags between git and commit, e.g. `git -c x=y commit`)
-  // We look for `git` ... `commit` with only short flag-ish tokens in between.
-  const gitCommitRe = /\bgit\b(?:\s+(?:-[A-Za-z]+|\S+=\S+|\S+))*\s+commit\b/;
-  return gitCommitRe.test(command);
+export function shouldAugment(command: string): boolean {
+  return findGitCommit(command) !== null;
 }
 
 /**
- * Append the trailer flag to a git commit command. We insert it right
- * after the `commit` token to keep it adjacent to the subcommand, which
- * is safe regardless of trailing `-m "..."` / paths / `--amend`.
+ * Append the trailer flag right after the `commit` token of the `git … commit`
+ * that detection matched, which keeps it adjacent to the subcommand and is
+ * safe regardless of trailing `-m "..."` / paths / `--amend`. It must be that
+ * token, not the first "commit" substring, which may sit in a message, a
+ * heredoc or another word such as `commit-fix`.
+ * shortcut: a regex, not a shell parser — `git commit` text inside an earlier
+ * quoted string or heredoc matches first; upgrade when that misfires.
  */
-function appendTrailer(command: string, identity: CoauthorEntry): string {
-  const trailer = `--trailer "Co-authored-by: ${identity.name} <${identity.email}>"`;
-  // Insert after the first `commit` word boundary.
-  return command.replace(/\bcommit\b/, `commit ${trailer}`);
+export function appendTrailer(command: string, identity: CoauthorEntry): string {
+  const match = findGitCommit(command);
+  if (!match) return command;
+  const at = match.index + match[0].length;
+  return command.slice(0, at) + ` --trailer "Co-authored-by: ${identity.name} <${identity.email}>"` + command.slice(at);
 }
 
 export default function (pi: ExtensionAPI) {
