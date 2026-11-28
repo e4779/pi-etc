@@ -49,6 +49,9 @@ jobs:
         run: |
           npm install --global npm@latest
           cd "$RUNNER_TEMP"
+          # Every package on its own: one that npm refuses must not keep the
+          # others back. The job still fails, listing what is missing.
+          fail=0
           for tarball in ./pack/*.tgz; do
             spec=$(tar -xOzf "$tarball" package/package.json | node -p "const p = JSON.parse(require('fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")
             echo "== $spec"
@@ -56,7 +59,11 @@ jobs:
               echo "$spec is already on npm"
             elif [ "$DRY_RUN" = true ]; then
               echo "Dry run: not publishing $spec"
+            elif npm publish "$tarball" --access public --provenance; then
+              echo "published $spec"
             else
-              npm publish "$tarball" --access public --provenance
+              echo "::error title=Not published::$spec — npm refused it (trusted publisher registered for this name?)"
+              fail=1
             fi
           done
+          exit "$fail"
