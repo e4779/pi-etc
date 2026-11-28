@@ -7,22 +7,25 @@ description: >
   screenshots, or measure page performance. Workflow: navigate, take a11y
   snapshots (every element gets a uid), click/fill/hover via uid, evaluate
   JS, read console & network, capture screenshots, run performance traces.
-  Call `mcp.chrome_devtools.*` inside `fabric_exec` — type-checked, no CLI spawn.
+  The door is the mcporter CLI: `mcporter call chrome-devtools.<tool> --args '{json}'`.
   RU: заскрейпить сайт, потестировать фронтенд, заполнить форму, скриншот страницы, ошибки консоли, запросы сети.
 ---
 
 # Chrome DevTools
 
-Drive a real Chrome tab through the `chrome-devtools` MCP via Fabric's `mcp.*`
-surface. All calls are type-checked TypeScript inside `fabric_exec` — no
-`mcporter call` CLI, no process spawn.
+Drive a real Chrome tab through the `chrome-devtools` MCP server. The door is
+the mcporter CLI — one `mcporter call` per tool call:
+
+```bash
+mcporter call chrome-devtools.list_pages    # smoke test
+mcporter call chrome-devtools.navigate_page --args '{"pageId":1,"type":"url","url":"https://example.com"}'
+```
 
 ## Prerequisites
 
-```ts
-// Smoke test — list pages (first call may time out on cold start, see Troubleshooting)
-await mcp.chrome_devtools.list_pages({});
-```
+A `chrome-devtools` server in `~/.mcporter/mcporter.json` — check with
+`mcporter list chrome-devtools --status`. The smoke test above may time out on
+a cold start (see Troubleshooting).
 
 Missing or broken? The Chrome instance, its ports, proxies and the server config
 are machine-specific — they live in the machine's dot-pi profile, not here.
@@ -32,7 +35,7 @@ are machine-specific — they live in the machine's dot-pi profile, not here.
 - Browser automation / scraping, front-end debugging, UI verification after code changes.
 - Any task where you'd reach for Playwright/Puppeteer.
 
-**Don't** use it for static HTML — `pi.read` the file. Chrome is for *live* /
+**Don't** use it for static HTML — read the file. Chrome is for *live* /
 JS-rendered pages.
 
 ## Core workflow
@@ -43,20 +46,21 @@ list_pages → select_page → navigate_page → take_snapshot → (act) → ver
 
 ### ⚠️ Seven times measure, once cut — check the schema before you call
 
-> The stupidest question is the one you didn't ask. `tools.describe` is free,
-> hallucinated args are not. A 2-second check beats a 20-minute debugging detour.
+> The stupidest question is the one you didn't ask. `mcporter list --schema` is
+> free, hallucinated args are not. A 2-second check beats a 20-minute debugging
+> detour.
 
 Before using **any** tool you haven't called in this session, check its live
 schema — it is always more current than any static doc:
 
-```ts
-// One call, full schema: types, enums, defaults, required fields
-await tools.describe({ ref: "mcp.chrome_devtools.take_screenshot" });
+```bash
+# Every tool, full schema: types, enums, defaults, required fields
+mcporter list chrome-devtools --schema
 ```
 
 Do this especially after updating the MCP package — tools are added/renamed
 between versions. The schema is the source of truth; this skill documents only
-what the schema *cannot* tell you (gotchas, pi-specific wiring, behavioral traps).
+what the schema *cannot* tell you (gotchas, behavioral traps).
 
 1. **`take_snapshot`** is your eyes — the a11y tree with a `uid` per element.
    Prefer it over `take_screenshot` (text is cheaper and more precise than pixels).
@@ -84,41 +88,57 @@ what the schema *cannot* tell you (gotchas, pi-specific wiring, behavioral traps
 | Hover for a tooltip/menu | `dispatchEvent(...)` | `hover({ uid: "1_3" })` |
 | Read N items / styles / text | — | **`evaluate_script` is correct here** |
 
-## Top tools
+## How to read the examples and recipes
 
-All calls are `mcp.chrome_devtools.<tool>(args)` inside `fabric_exec`.
+Examples below and every recipe in `references/recipes.md` are written in call
+notation — `tool_name({ ...args... })`, as if the tool were a function. Each call
+is one CLI command,
+
+```bash
+mcporter call chrome-devtools.<tool_name> --args '<args as JSON>'
+```
+
+so `take_snapshot({ pageId: 1 })` is
+`mcporter call chrome-devtools.take_snapshot --args '{"pageId":1}'`.
+
+- A bare `pageId` means `pageId: pageId` — the number `list_pages` returned.
+- `function` values go as strings. Short ones fit inline in the JSON; for a
+  multi-line function park the source in a file and pass `function=@fn.js`
+  (`key=@path` reads a UTF-8 string from a file — `mcporter call --help`).
+
+## Top tools
 
 ```ts
 // Navigate — all page tools require pageId (get it from list_pages)
-await mcp.chrome_devtools.navigate_page({ pageId: 1, type: "url", url: "https://example.com" });
-await mcp.chrome_devtools.new_page({ url: "https://example.com" });
-await mcp.chrome_devtools.navigate_page({ pageId: 1, type: "reload", ignoreCache: true });
+navigate_page({ pageId: 1, type: "url", url: "https://example.com" });
+new_page({ url: "https://example.com" });
+navigate_page({ pageId: 1, type: "reload", ignoreCache: true });
 
 // See — snapshot (a11y tree, primary view) or screenshot (colors/layout)
-await mcp.chrome_devtools.take_snapshot({ pageId: 1 });
-await mcp.chrome_devtools.take_snapshot({ pageId: 1, verbose: true });
-const tmp = (await pi.bash({ cmd: "node -e 'console.log(require(\"os\").tmpdir())'" })).output.trim();
-await mcp.chrome_devtools.take_screenshot({ pageId: 1, filePath: `${tmp}/page.png` });
+take_snapshot({ pageId: 1 });
+take_snapshot({ pageId: 1, verbose: true });
+// tmp = os.tmpdir() resolved in the shell — the only workspace root by default (Screenshots)
+take_screenshot({ pageId: 1, filePath: `${tmp}/page.png` });
 
 // Interact (need a uid from a snapshot)
-await mcp.chrome_devtools.click({ pageId: 1, uid: "1_5", includeSnapshot: true });
-await mcp.chrome_devtools.fill({ pageId: 1, uid: "1_7", value: "hello" });
-await mcp.chrome_devtools.fill_form({ pageId: 1, elements: [{ uid: "1_7", value: "user" }, { uid: "1_8", value: "pass" }] });
-await mcp.chrome_devtools.hover({ pageId: 1, uid: "1_3" });
-await mcp.chrome_devtools.press_key({ pageId: 1, key: "Enter" });
-await mcp.chrome_devtools.wait_for({ pageId: 1, text: ["Welcome", "Error"] });
+click({ pageId: 1, uid: "1_5", includeSnapshot: true });
+fill({ pageId: 1, uid: "1_7", value: "hello" });
+fill_form({ pageId: 1, elements: [{ uid: "1_7", value: "user" }, { uid: "1_8", value: "pass" }] });
+hover({ pageId: 1, uid: "1_3" });
+press_key({ pageId: 1, key: "Enter" });
+wait_for({ pageId: 1, text: ["Welcome", "Error"] });
 
 // Evaluate JS — read state, returns JSON.
 // No `awaitPromise` argument (that's the Playwright API — it is rejected);
 // to wait, RETURN a promise from the function; it will be awaited.
 // Valid args: pageId, function, args, filePath, dialogAction, waitForStableDom.
-await mcp.chrome_devtools.evaluate_script({ pageId: 1, function: "() => document.title" });
-await mcp.chrome_devtools.evaluate_script({ pageId: 1, function: '() => fetch("/api/x").then(r => r.json()).then(j => ({ total: j.totalCount }))' });
+evaluate_script({ pageId: 1, function: "() => document.title" });
+evaluate_script({ pageId: 1, function: '() => fetch("/api/x").then(r => r.json()).then(j => ({ total: j.totalCount }))' });
 
 // Pages
-await mcp.chrome_devtools.list_pages({});
-await mcp.chrome_devtools.select_page({ pageId: 2 });
-await mcp.chrome_devtools.close_page({ pageId: 2 });
+list_pages({});
+select_page({ pageId: 2 });
+close_page({ pageId: 2 });
 ```
 
 ## Screenshots — where to save & how to read
@@ -140,7 +160,7 @@ in practice. Consequence per OS:
 
 | OS | `os.tmpdir()` | What works | What does NOT |
 |---|---|---|---|
-| **WSL/Linux** | `/tmp` | `/tmp/…` | `$HOME`, project dir, arbitrary |
+| **Linux** | `/tmp` | `/tmp/…` | `$HOME`, project dir, arbitrary |
 | **macOS** | `$TMPDIR` (`/var/folders/<hash>/T/`) | `$TMPDIR/…` | `/tmp` (→ `/private/tmp`), `$HOME`, project dir |
 
 **⚠️ macOS trap:** `/tmp` is a symlink to `/private/tmp` and is NOT the
@@ -149,19 +169,18 @@ in practice. Consequence per OS:
 Only `$TMPDIR` works. Verified 2026-10-28 on macOS 15.7.
 
 **Rule: always resolve `os.tmpdir()` first, don't hardcode `/tmp`.**
-Inside `fabric_exec` the temp dir is a host path — read it once with `pi.bash`
-and reuse (works on both WSL and macOS):
+Resolve it once in the shell and reuse it:
 
-```ts
-// Resolve the workspace root ONCE
-const tmp = (await pi.bash({ cmd: "node -e 'console.log(require(\"os\").tmpdir())'" })).output.trim();
-// WSL:  /tmp
-// macOS: /var/folders/0t/4rsp…/T/
+```bash
+# Resolve the workspace root ONCE
+tmp=$(node -p 'require("os").tmpdir()')
+# Linux:  /tmp
+# macOS: /var/folders/0t/4rsp…/T/
 
-await mcp.chrome_devtools.take_screenshot({ pageId: 1, filePath: `${tmp}/page.png` });
-await mcp.chrome_devtools.take_screenshot({ pageId: 1, uid: "1_5", filePath: `${tmp}/el.png` });
-await mcp.chrome_devtools.take_screenshot({ pageId: 1, fullPage: true, filePath: `${tmp}/full.png` });
-await mcp.chrome_devtools.take_screenshot({ pageId: 1, format: "jpeg", quality: 70, filePath: `${tmp}/page.jpg` });
+mcporter call chrome-devtools.take_screenshot --args "{\"pageId\":1,\"filePath\":\"$tmp/page.png\"}"
+mcporter call chrome-devtools.take_screenshot --args "{\"pageId\":1,\"uid\":\"1_5\",\"filePath\":\"$tmp/el.png\"}"
+mcporter call chrome-devtools.take_screenshot --args "{\"pageId\":1,\"fullPage\":true,\"filePath\":\"$tmp/full.png\"}"
+mcporter call chrome-devtools.take_screenshot --args "{\"pageId\":1,\"format\":\"jpeg\",\"quality\":70,\"filePath\":\"$tmp/page.jpg\"}"
 ```
 
 If a path is rejected with `Access denied: … not within any of the configured
@@ -172,29 +191,19 @@ project dir: they are not roots and will also fail.
 > **To broaden roots** (trusted local client only): launch the server with
 > `--workspace=<path>` (repeatable) or `--workspace=/` (deprecated, full FS).
 > This is a server-side flag in `~/.mcporter/mcporter.json` `mcpServers`,
-> not a runtime argument — edit the config and restart the server. Don't do
-> this for shared/CI environments.
+> not a runtime argument — edit the config, then `mcporter daemon restart`.
+> Don't do this for shared/CI environments.
 
 ### How to view the screenshot
 
-`pi.read` the file — but **only vision-capable models see images**. Non-vision
-models (e.g. GLM-5.2) get `tool image omitted: model does not support images`.
+Read the file with your `read` tool — but **only vision-capable models see
+images**. A non-vision model gets
+`[Current model does not support images. The image will be omitted from this request.]`
+instead of the picture.
 
 > **If you can't see, ask someone who can.** Delegate to a vision-capable
-> sub-agent (`pixso-analyst`, model Qwen3.8-27B) via `agents.ask`, or ask
-> the user. Don't guess what a screenshot shows — either see it or have it
-> described to you.
-
-```ts
-// You (vision model): pi.read directly
-await pi.read({ path: `${tmp}/page.png` });
-
-// You (non-vision): delegate to a seeing actor
-await agents.ask({ id: "pixso-analyst", message: `Read ${tmp}/page.png and describe the layout` });
-
-// For most verification, skip screenshots entirely — take_snapshot (a11y text)
-// is sufficient and doesn't need vision.
-```
+> subagent, or ask the user. Don't guess what a screenshot shows — either see
+> it or have it described to you.
 
 ### Element screenshots vs full page
 
@@ -217,8 +226,8 @@ entire scrollable page (incompatible with `uid`).
   "is text X rendered?" checks, trust the screenshot or scrollWidth metrics.
 ## When you need more
 
-- **Tool schemas** → `tools.describe({ ref: "mcp.chrome_devtools.<tool>" })` — live, always current. Don't read static tool lists.
-- **Cookbook workflows** (table scraping, lazy-load, login, SPA debug, perf trace) → `pi.read({ path: "<skill-dir>/references/recipes.md" })`
+- **Tool schemas** → `mcporter list chrome-devtools --schema` — live, always current. Don't read static tool lists.
+- **Cookbook workflows** (table scraping, lazy-load, login, SPA debug, perf trace) → read `references/recipes.md` in this skill's directory
 
 Load these only when the task needs them — that's the whole point.
 
@@ -231,12 +240,13 @@ Load these only when the task needs them — that's the whole point.
 - ❌ **`evaluate_script` for actions** (`.click()`, `.value=`, `scrollTo`) → use `click` / `fill` / `press_key` (real events + snapshot)
 - ❌ Fresh `evaluate_script` for colors/box-model → see the `chrome-css` skill
 - ❌ First-call `MCP error -32001: Request timed out` → cold start, not a crash → wait ~8s and retry
+- ❌ `--browserUrl` / `--userDataDir` / `--channel` in the server entry → refused by mcporter 0.17.0 (`browser_owner_conflict`) → plain launch or `--autoConnect`, see Troubleshooting
 
 ## Troubleshooting
 
 Most failures are cold starts or stale uids, not crashes — **wait and retry**
 first. Config changed mid-session? Force a reconnect with
-`tools.call({ ref: "mcp.$reload" })` (closes and reopens every MCP connection).
+`mcporter daemon restart` (drains and stops the daemon, starts a fresh one).
 
 | Symptom | Fix |
 |---|---|
@@ -244,3 +254,4 @@ first. Config changed mid-session? Force a reconnect with
 | `appears offline` / `Connection closed` | tab/process crashed → retry `list_pages`; if persistent, fix the machine wiring (dot-pi profile) |
 | `Element with uid … not found` | stale uid, or element missing from the a11y tree (add a `role`) → `take_snapshot` again, use the fresh uid |
 | `Navigation timeout of 10000 ms exceeded` | slow site → retry `navigate_page` (often lands 2nd try); or raise `timeout` |
+| `Existing Chrome request refused: connection or browser-selection flags and ambiguous wrappers may reach an existing browser; only canonical auto-connect is supported` (`code: 'browser_owner_conflict'`) | not a timeout, not retried. mcporter 0.17.0's daemon refuses a `chrome-devtools` entry that reaches a browser through flags (`--browserUrl`, `--userDataDir`, `--channel`, `--executablePath`, `--ws-endpoint`, `--ws-headers` and their aliases) or hides its launch behind an opaque wrapper. Fix the entry in `~/.mcporter/mcporter.json`, then `mcporter daemon restart`. Accepted forms: the plain launch, `"args": ["-y","chrome-devtools-mcp@latest"]` (starts its own browser), or the canonical auto-connect, `"args": ["-y","chrome-devtools-mcp@latest","--autoConnect"]` (attaches to a running Chrome 144+ with remote debugging enabled at `chrome://inspect/#remote-debugging`). Sources: mcporter's own `docs/daemon.md` ("Existing Chrome ownership") and `dist/daemon/browser-owner.js` in its install directory; chrome-devtools-mcp's shipped `skills/troubleshooting/SKILL.md` for the Chrome-side requirement |
