@@ -98,11 +98,10 @@ arguments, 1-based positions and paths relative to the project root.
 It spawns `mcpls` from PATH with the sh block's cwd, keeps that session open
 and retries while the language server initializes, prints the result and
 exits. First call included, no configuration, any project. Exit codes: `0`
-an answer on stdout — a rejected argument list also arrives there as text
-(`failed to deserialize parameters: …`); `1` mcpls error on stderr
-(`mcpls error: {…}`: path outside workspace, file I/O, unknown server);
-`2` usage; `127` `mcpls` is not on PATH. `MCPLS_CALL_DEBUG=1` traces the
-retries.
+an answer on stdout; `1` an error on stderr — `mcpls error: {…}` (path
+outside workspace, file I/O, unknown server) or `mcpls: failed to
+deserialize parameters: …` (a rejected argument list); `2` usage; `127`
+`mcpls` is not on PATH. `MCPLS_CALL_DEBUG=1` traces the retries.
 
 **Exact through this door (measured):** document symbols, code actions,
 folding ranges, formatting.
@@ -202,8 +201,8 @@ One-shot client syntax shown. For `mcporter call`, the same arguments follow
 # Rename. Returns text edits — does NOT apply them (scripts/mcpls-apply does).
 # Workspace-wide only from a session that has loaded the project: Troubleshooting.
 <skill-dir>/scripts/mcpls-call rename_symbol file_path=src/lib.rs line=20 character=5 new_name=new_function_name
-# Auto-format document
-<skill-dir>/scripts/mcpls-call format_document file_path=src/lib.rs
+# Auto-format document (the result has no uri — mcpls-apply needs one, see Troubleshooting)
+<skill-dir>/scripts/mcpls-call format_document file_path=src/lib.rs | jq --arg uri "file://$PWD/src/lib.rs" '. + {uri: $uri}' > fmt.json
 ```
 
 ### Call Hierarchy
@@ -280,7 +279,7 @@ After editing a file:
 | Slow first response, fast subsequent | Normal cold start / indexing. Pre-warm with a dummy `get_document_symbols`. |
 | Through the one-shot client: definition answers inside the same file (the import line or a nearby declaration), `rename_symbol` covers one file, `workspace_symbol_search` is empty | Cold project graph: every one-shot call is a new session, and the answer is given before the project is loaded. It looks valid and is local-only. Never apply a one-shot `rename_symbol` without checking usages with `rg` first. For cross-file truth use the secondary door, a session that outlives the call. In a kept session a large project (or one shared by several projects) takes longer to warm. |
 | `get_references` returns `[]` for TypeScript | `[]` is not evidence of "no usages": it returned `[]` in every probe, one-shot and kept session alike (mcpls 0.9.1, typescript-language-server 6.0.3). Cross-check with `rg`. |
-| Applying rename/format edits by hand | Result positions are 1-based (mcpls normalizes). `rename_symbol` results apply as returned: `<skill-dir>/scripts/mcpls-apply edits.json` (`--dry-run` first; also accepts a bare changes array and stdin). A `format_document` result is `{edits: [...]}` with no `uri`: pipe it through `jq --arg uri "file://$PWD/<file>" '. + {uri: $uri}'` to add one. |
+| Applying rename/format edits by hand | Result positions are 1-based (mcpls normalizes). `rename_symbol` results apply as returned: `<skill-dir>/scripts/mcpls-apply edits.json` (`--dry-run` first; also accepts a bare changes array and stdin). A `format_document` result is `{edits: [...]}` with no `uri`: pipe it through `jq --arg uri "file://$PWD/<file>" '. + {uri: $uri}'` to add one (without it `mcpls-apply` exits `2` and names the fix). |
 | `rename_symbol` misses some references | One-shot session (see above), or the symbol is in a macro expansion or generated code. Verify usages with `rg`. |
 | `mcporter call`: `MCP operation failed (-32602)` on a relative `file_path` | The daemon runs the server in the directory of the `mcporter.json` that defines it, not in the project (home entry: `~/.mcporter`). Add the project-level `config/mcporter.json` entry with `"cwd": ".."` — see the secondary door. |
 | `mcporter call`: cold answers on every call | The entry has no `lifecycle` keep-alive block, so mcporter spawns a fresh server per call. Add it — see the secondary door. |

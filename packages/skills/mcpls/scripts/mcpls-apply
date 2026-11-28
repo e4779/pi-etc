@@ -34,6 +34,10 @@ if (!changes) {
   console.error('mcpls-apply: no `changes`/`edits` in input — pass the rename_symbol result JSON');
   process.exit(2);
 }
+if (changes.some(c => !c.uri)) {
+  console.error('mcpls-apply: a change has no `uri` — a format_document result carries none. Add it first: jq --arg uri "file://$PWD/<file>" \'. + {uri: $uri}\'');
+  process.exit(2);
+}
 const toPath = uri => decodeURIComponent(uri.replace(/^file:\/\//, ''));
 const offsetsOf = lines => {
   const acc = [0];

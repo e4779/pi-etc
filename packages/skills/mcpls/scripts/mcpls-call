@@ -8,8 +8,8 @@
 // Usage: mcpls-call TOOL [key=value ...]   (cwd = mcpls workspace)
 // `mcpls` is looked up on PATH.
 // Debug: MCPLS_CALL_DEBUG=1
-// Exit: 0 answer on stdout (a rejected argument list comes back there as text,
-//       also exit 0), 1 mcpls error on stderr, 2 usage, 127 mcpls not on PATH.
+// Exit: 0 answer on stdout, 1 error on stderr (an mcpls error, or a rejected
+//       argument list), 2 usage, 127 mcpls not on PATH.
 const { spawn } = require('node:child_process');
 const tool = process.argv[2];
 if (!tool || tool.startsWith('-')) {
@@ -59,9 +59,17 @@ p.on('exit', c => { console.error('mcpls exited unexpectedly: ' + c); process.ex
   for (let attempt = 1; ; attempt++) {
     const r = await send('tools/call', { name: tool, arguments: args });
     if (!r.error) {
+      const text =
+        r.result && r.result.content ? r.result.content.map(c => c.text || '').join('\n') : '';
+      // A rejected argument list is a tool-level error (isError), not an answer:
+      // keep stdout for answers so a caller never mistakes the message for a result.
+      if (r.result && r.result.isError) {
+        console.error('mcpls: ' + text);
+        p.kill(); process.exit(1);
+      }
       const sc = r.result && r.result.structuredContent;
       if (sc !== undefined) console.log(JSON.stringify(sc, null, 1));
-      else if (r.result && r.result.content) console.log(r.result.content.map(c => c.text || '').join('\n'));
+      else if (text) console.log(text);
       else console.log(JSON.stringify(r.result));
       p.kill(); process.exit(0);
     }
