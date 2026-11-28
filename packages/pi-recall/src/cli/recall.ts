@@ -1,10 +1,10 @@
 // `pi-recall recall` — ported from the fork's src/external/recall.ts so the
 // standalone tier and the bridge tier print identical bytes. Parsing and
 // invocation live here; the flag layer (positional query, --scope …) lives in
-// bin/pi-recall.
+// src/cli/main.ts.
 import type { MemoryProviderContext } from "@e4779/pi-fabric/memory";
 import type { MemoryRequestCache } from "@e4779/pi-fabric/memory";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { normalizeMemoryArgs } from "../providers/memory-provider.js";
 import { resolveSessionFile } from "./expand.js";
@@ -29,6 +29,9 @@ export const assertSessionsRoot = (
   context: MemoryProviderContext,
 ): void => {
   if (typeof args.source === "string" && args.source.length > 0) return;
+  // An explicitly named file is its own corpus: it needs no sessions directory.
+  const scope = typeof args.scope === "string" ? args.scope.trim() : "";
+  if (scope.startsWith("session:") && existsSync(scope.slice("session:".length).trim())) return;
   const sessionsRoot = join(context.agentDir, "sessions");
   let present = false;
   try {

@@ -77,7 +77,7 @@ const runBin = (...argv: string[]): { code: number; stderr: string } => {
 describe("CLI argument parsing", () => {
   test("--scope rejects a flag token as its operand", () => {
     const result = runBin("recall", "foo", "--scope", "--all");
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain("--scope does not accept a flag as its value: --all");
   });
 
@@ -89,8 +89,23 @@ describe("CLI argument parsing", () => {
   test("--limit rejects zero and empty values", () => {
     for (const value of ["0", ""]) {
       const result = runBin("recall", "foo", "--limit", value);
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(2);
       expect(result.stderr).toContain("--limit needs a positive integer");
+    }
+  });
+
+  test("a flag a command cannot honor is a usage error (exit 2), never a silent drop", () => {
+    const cases: [string, string[], string][] = [
+      ["recall", ["foo", "--scoep", "x"], "unknown flag: --scoep"],
+      ["recall", ["foo", "--json"], "recall does not support --json"],
+      ["sessions", ["--regex", "x"], "sessions does not support --regex"],
+      ["sessions", ["--offset", "1"], "sessions does not support --offset"],
+      ["sessions", ["stray"], "sessions takes no positional arguments"],
+    ];
+    for (const [cmd, argv, needle] of cases) {
+      const result = runBin(cmd, ...argv);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain(needle);
     }
   });
 

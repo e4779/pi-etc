@@ -31,6 +31,6 @@ pi-recall sessions --scope global
 
 - `0` — answered; a `partial coverage` line on stderr means whole session files were skipped.
 - `1` — an error or a query that could not run: no session file matches the id, an invalid regex.
-- `2` — a usage error: unknown command or flag, recall without terms, a bad `--scope`.
+- `2` — a usage error: an unknown command or flag, a flag the command does not support, recall without terms, a bad `--scope`.
 
 Not for anything the repository or its git history already answers.

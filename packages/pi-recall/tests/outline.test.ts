@@ -185,7 +185,7 @@ describe("bin/pi-recall outline", () => {
 
   test("flags the outline call does not support are rejected loudly", () => {
     const result = runBin("outline", `session=${sessionFile}`, "--limit", "5");
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain("outline does not support --limit");
   });
 

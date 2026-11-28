@@ -44,14 +44,20 @@ const USAGE = [
   "outline keys: session= role= branches=   flags: --branches <b> --json",
 ].join("\n");
 
+// Exit 2, unlike a runtime error (exit 1): the call was malformed, nothing ran.
+class UsageError extends Error {}
+
 interface ParsedFlags {
   args: Record<string, unknown>;
   positional: string[];
+  /** The flags as typed, e.g. "--regex" — for messages that name them. */
+  seen: string[];
 }
 
 const parseFlags = (input: string[], usage: string): ParsedFlags => {
   const args: Record<string, unknown> = {};
   const positional: string[] = [];
+  const seen: string[] = [];
   for (let index = 0; index < input.length; index++) {
     const argument = input[index]!;
     if (argument === "--") {
@@ -60,7 +66,7 @@ const parseFlags = (input: string[], usage: string): ParsedFlags => {
     }
     const value = (): string => {
       const next = input[++index];
-      if (next === undefined) throw new Error(`${argument} needs a value\n${usage}`);
+      if (next === undefined) throw new UsageError(`${argument} needs a value\n${usage}`);
       return next;
     };
     // A flag token is never a valid operand: consuming it (e.g. `--scope
@@ -68,7 +74,7 @@ const parseFlags = (input: string[], usage: string): ParsedFlags => {
     const operandValue = (): string => {
       const next = value();
       if (next.startsWith("--")) {
-        throw new Error(`${argument} does not accept a flag as its value: ${next}\n${usage}`);
+        throw new UsageError(`${argument} does not accept a flag as its value: ${next}\n${usage}`);
       }
       return next;
     };
@@ -77,12 +83,13 @@ const parseFlags = (input: string[], usage: string): ParsedFlags => {
       const parsed = Number(raw);
       // The empty string coerces to zero, so it is rejected explicitly.
       if (raw === "" || !Number.isInteger(parsed) || parsed < minimum) {
-        throw new Error(
+        throw new UsageError(
           `${argument} needs ${minimum > 0 ? "a positive" : "a non-negative"} integer\n${usage}`,
         );
       }
       return parsed;
     };
+    if (argument.startsWith("-")) seen.push(argument);
     switch (argument) {
       case "--scope":
         args.scope = operandValue();
@@ -113,7 +120,7 @@ const parseFlags = (input: string[], usage: string): ParsedFlags => {
         // an empty operand would drop out at the service and silently answer
         // from the filesystem scopes — wrong corpus with a green exit.
         const source = operandValue();
-        if (source === "") throw new Error("recall source= is empty");
+        if (source === "") throw new UsageError("recall source= is empty");
         args.source = source;
         break;
       }
@@ -122,11 +129,11 @@ const parseFlags = (input: string[], usage: string): ParsedFlags => {
         console.log(usage);
         process.exit(0);
       default:
-        if (argument.startsWith("--")) throw new Error(`unknown flag: ${argument}\n${usage}`);
+        if (argument.startsWith("--")) throw new UsageError(`unknown flag: ${argument}\n${usage}`);
         positional.push(argument);
     }
   }
-  return { args, positional };
+  return { args, positional, seen };
 };
 
 // A misspelled --scope used to fall through to "the newest session in this
@@ -157,10 +164,31 @@ const scopeLabel = (args: Record<string, unknown>): string =>
   : typeof args.source === "string" ? `source:${args.source}`
   : "session";
 
+// A flag a command cannot honor is an error, not a silent drop: the caller
+// would get a different answer than the one they asked for.
+const rejectUnsupported = (command: string, seen: readonly string[], supported: readonly string[]): void => {
+  const unsupported = seen.filter((flag) => !supported.includes(flag));
+  if (unsupported.length > 0) {
+    throw new UsageError(
+      `${command} does not support --${unsupported.map((flag) => flag.replace(/^--/, "")).join(", --")}\n${USAGE}`,
+    );
+  }
+};
+
 const command = process.argv[2];
 try {
   if (command === "recall") {
-    const { args, positional } = parseFlags(process.argv.slice(3), USAGE);
+    const { args, positional, seen } = parseFlags(process.argv.slice(3), USAGE);
+    rejectUnsupported("recall", seen, [
+      "--scope",
+      "--branches",
+      "--limit",
+      "--offset",
+      "--phrase",
+      "--regex",
+      "--all",
+      "--source",
+    ]);
     args.query = positional.join(" ");
     if (args.query === "") {
       console.error(USAGE);
@@ -189,33 +217,26 @@ try {
     process.exit(result.ok ? 0 : 1);
   }
   if (command === "outline") {
-    const { args, positional } = parseFlags(process.argv.slice(3), USAGE);
-    const json = args.json === true;
-    delete args.json;
-    const call = parseOutlineArgv(positional);
+    const { args, positional, seen } = parseFlags(process.argv.slice(3), USAGE);
     // Flags the outline call supports are forwarded; anything else parseFlags
     // accepted (e.g. --limit) is rejected loudly — a silently dropped flag
     // would outline a different view than the user asked for.
+    rejectUnsupported("outline", seen, ["--branches", "--json"]);
+    const json = args.json === true;
+    delete args.json;
+    const call = parseOutlineArgv(positional);
     if (typeof args.branches === "string") call.branches = args.branches;
     delete args.branches;
-    // Name rejected flags the way the user typed them, not by internal key.
-    const flagSpellings: Record<string, string> = {
-      scope: "scope",
-      pageSize: "limit",
-      offset: "offset",
-      queryMode: "phrase",
-      queryMatch: "all",
-    };
-    const unsupported = Object.keys(args).map((key) => flagSpellings[key] ?? key);
-    if (unsupported.length > 0) {
-      throw new Error(`outline does not support --${unsupported.join(", --")}\n${USAGE}`);
-    }
     const result = await runOutlineCall(call, buildContext(), json);
     for (const line of result.lines) console.log(line);
     process.exit(result.ok ? 0 : 1);
   }
   if (command === "sessions") {
-    const { args } = parseFlags(process.argv.slice(3), USAGE);
+    const { args, positional, seen } = parseFlags(process.argv.slice(3), USAGE);
+    rejectUnsupported("sessions", seen, ["--scope", "--branches", "--limit"]);
+    if (positional.length > 0) {
+      throw new UsageError(`sessions takes no positional arguments (got ${positional.join(" ")})\n${USAGE}`);
+    }
     if (typeof args.pageSize === "number") args.limit = args.pageSize;
     delete args.pageSize;
     args.scope = validateScope(args.scope);
@@ -227,6 +248,6 @@ try {
   process.exit(2);
 } catch (error) {
   console.error(`pi-recall: ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
+  process.exit(error instanceof UsageError ? 2 : 1);
 }
 

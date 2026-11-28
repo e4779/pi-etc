@@ -1,4 +1,4 @@
-// CLI context factory — shared by bin/pi-recall and tests. Mirrors the fork's
+// CLI context factory — shared by src/cli/main.ts and tests. Mirrors the fork's
 // standalone tiers (src/external/recall-standalone.ts): default agent tree via
 // resolveAgentDir (PI_CODING_AGENT_DIR honored), memory defaults via
 // resolveMemoryConfig (fabric.json file layer + PI_RECALL_INDEX_DIR — the

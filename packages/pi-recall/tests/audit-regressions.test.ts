@@ -118,7 +118,9 @@ describe("scope and store validation", () => {
     const store = setup();
     for (const scope of ["globl", "", "session:", "Global"]) {
       for (const command of ["recall", "sessions"]) {
-        const result = runBin(store, command, "zetaqux", "--scope", scope);
+        // sessions takes no query terms: a positional there is its own usage error
+        const terms = command === "recall" ? ["zetaqux"] : [];
+        const result = runBin(store, command, ...terms, "--scope", scope);
         expect(result.code).toBe(2);
         expect(result.stdout).toBe("");
         expect(result.stderr).toContain("--scope must be session | project | global | session:<target>");

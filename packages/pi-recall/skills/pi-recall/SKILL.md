@@ -64,29 +64,28 @@ textOffset hint it prints). Never grep session JSONL by hand.
 
 ## Other doors
 
-The package also registers `memory_recall` / `memory_expand` /
-`memory_sessions` tools (direct in its default upstream shape, and
-callable from codemode as `tools.memory_recall({...})`). This contour
-hides them from the model surface (defaultTools minus-list) — the CLI
-above is the door here: hits park to a file instead of flowing into
-context.
+The package also registers four tools — `memory_recall`, `memory_expand`,
+`memory_sessions`, `memory_outline` — with the same behavior. Whether a
+session sees them is the machine's setting (a `defaultTools` minus-list
+hides them); the CLI above works everywhere and parks hits in a file
+instead of flowing into context.
 - Structural questions (role filter, session discovery) →
   `pi-recall outline session=<sid> role=user` — a deterministic view
   that ranked search does not provide.
 - Multi-machine: the engine's portable sources / fs adapters index other
-  machines' archives. `pi-memory-sync.sh` (rsync of session stores between
-  machines) is NOT shipped with this package — it exists only in `~/bin` on
-  one machine; copy it from there or rsync by hand.
+  machines' archives. A store sync script is machine setup, not part of
+  this package: rsync the session stores by hand.
 
 ## Subagent runs and forks
 
-`--scope global|project` and `--scope session:<sid>` search top-level
-session files only. Subagent runs (`<session dir>/<parent session>/<agent
+`--scope global|project` searches top-level session files only. `--scope
+session:<sid>` does reach a nested run: the CLI resolves the id to its file
+first. Subagent runs (`<session dir>/<parent session>/<agent
 uuid>/run-N/session.jsonl`) and forks (`<parent session>/forks/…`) sit one
-level deeper, so recall does not rank them. What works:
+level deeper. What works:
 
 - `outline` and `expand session=<sid>` find them by session id.
-- `recall --scope session:<path>` searches one by exact file path.
+- `recall --scope session:<sid|path>` searches one of them.
 - To search all of them, register the sessions directory as an fs source in
   `fabric.json` and query it with `--source`:
 
@@ -142,8 +141,9 @@ says so. Prefer literal or phrase mode unless a pattern is really needed.
     1  error or a query that could not run: `no session file matches <id>`,
        `no sessions directory at <path>`, `recall failed (invalid_regex)`,
        `recall failed (regex_timeout)`, or an unknown flag for outline.
-    2  usage error: unknown command, `--scope` outside
-       session | project | global | session:<target>, or recall without terms.
+    2  usage error: unknown command or flag, a flag the command does not
+       support, `--scope` outside session | project | global | session:<target>,
+       recall without terms, a flag without a valid value.
 
 ## Liveness and trust
 
