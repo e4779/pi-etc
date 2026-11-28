@@ -1,9 +1,10 @@
 // `pi-recall expand` — ported from the fork's src/external/expand.ts so the
 // standalone tier and the bridge tier print identical bytes: the sanctioned
 // digest→full-entry read for surfaces whose only tools are shell + recall.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { MemoryProviderContext } from "@e4779/pi-fabric/memory";
+import type { Dirent } from "node:fs";
 
 const EXPAND_ARGV_HELP = [
   "expand arguments (key=value lines after the command):",
@@ -199,26 +200,80 @@ export const resolveMemoryId = (
   return matches;
 };
 
+/** Session id from a file's first line, or undefined when the head is not a
+ *  readable session header (empty, torn, or longer than one buffer). */
+const headerSessionId = (file: string): string | undefined => {
+  let handle: number | undefined;
+  try {
+    handle = openSync(file, "r");
+    const buffer = Buffer.alloc(64 * 1024);
+    const length = readSync(handle, buffer, 0, buffer.length, 0);
+    const head = buffer.toString("utf8", 0, length);
+    const header = JSON.parse(head.includes("\n") ? head.slice(0, head.indexOf("\n")) : head) as {
+      id?: unknown;
+    };
+    return typeof header.id === "string" ? header.id : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (handle !== undefined) closeSync(handle);
+  }
+};
+
+/** Session files below the top level, which the engine's shallow listing never
+ *  enumerates: subagent runs (`<parent stem>/<agent uuid>/run-N/session.jsonl`)
+ *  and forks (`<parent stem>/forks/…`). Hidden directories (.fabric) and
+ *  subagent-artifacts (transcripts and outputs, not sessions) are skipped. */
+const NESTED_SESSION_DEPTH = 6;
+const nestedJsonlFiles = (dir: string, depth: number, out: string[]): void => {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || entry.name === "subagent-artifacts") continue;
+    const file = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (depth > 0) nestedJsonlFiles(file, depth - 1, out);
+    } else if (entry.name.endsWith(".jsonl")) {
+      out.push(file);
+    }
+  }
+};
+
 /** Shared session resolution for the CLI: exact file path wins, otherwise
  *  the agent sessions tree is searched for `*_<sid>.jsonl`. Ambiguity-aware —
  *  matching the engine's resolveSessionTarget, several directories may hold
  *  the same sid, and picking the first match would outline/expand an
- *  arbitrary session silently. */
+ *  arbitrary session silently.
+ *
+ *  Subagent runs and forks are named session.jsonl and live nested, so they
+ *  match by the session id in their header instead of by file name. That walk
+ *  runs only when no top-level file matches. */
 export const resolveSessionFile = (session: string, context: MemoryProviderContext): string => {
   if (existsSync(session)) return session;
   const sessionsRoot = join(context.agentDir, "sessions");
   const matches: string[] = [];
   try {
-    for (const dir of readdirSync(sessionsRoot, { withFileTypes: true })) {
-      if (!dir.isDirectory()) continue;
+    const projectDirs = readdirSync(sessionsRoot, { withFileTypes: true }).filter(
+      (dir) => dir.isDirectory() && !dir.name.startsWith("."),
+    );
+    for (const dir of projectDirs) {
       for (const name of readdirSync(join(sessionsRoot, dir.name))) {
         if (name.endsWith(`_${session}.jsonl`)) matches.push(join(sessionsRoot, dir.name, name));
       }
     }
+    if (matches.length === 0) {
+      const nested: string[] = [];
+      for (const dir of projectDirs) nestedJsonlFiles(join(sessionsRoot, dir.name), NESTED_SESSION_DEPTH, nested);
+      matches.push(...nested.filter((file) => headerSessionId(file) === session));
+    }
   } catch {
     /* fall through */
   }
-  if (matches.length === 0) throw new Error(`expand: no session file matches ${session}`);
+  if (matches.length === 0) throw new Error(`no session file matches ${session}`);
   if (matches.length > 1) {
     throw new Error(
       `session id ${JSON.stringify(session)} is ambiguous — ${matches.length} session files match; name one exactly:\n${matches.map((file) => `  ${file}`).join("\n")}`,
