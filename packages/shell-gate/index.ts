@@ -158,6 +158,28 @@ function resolveEngine(): Engine {
   return engine;
 }
 
+/**
+ * ShellCheck's JSON report. undefined = no report: no output, or output
+ * that is not a JSON array. A child that died before printing exits 1 —
+ * which on its own would read as "issues found" with none of them.
+ */
+export function parseReport(stdout: string | null | undefined): Issue[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout ?? "");
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed)) return undefined;
+  return parsed.map((i) => ({
+    severity: i.level ?? "style",
+    line: i.line ?? 0,
+    col: i.column ?? 0,
+    message: i.message ?? "",
+    code: "SC" + String(i.code ?? 0),
+  }));
+}
+
 /** One lint. undefined = no answer (the caller fails open), [] = clean. */
 function lint(script: string, cfg: ShellGateConfig): Issue[] | undefined {
   const dialect = detectDialect(script);
@@ -183,20 +205,12 @@ function lint(script: string, cfg: ShellGateConfig): Issue[] | undefined {
     warnOnce(`${resolveEngine()} shellcheck gave no answer — semantic layer skipped for this call`);
     return undefined;
   }
-  let parsed: Array<{ line?: number; column?: number; level?: string; code?: number; message?: string }>;
-  try {
-    parsed = JSON.parse(r.stdout || "[]");
-  } catch {
-    warnOnce(`${resolveEngine()} shellcheck printed no JSON — semantic layer skipped for this call`);
+  const issues = parseReport(r.stdout);
+  if (issues === undefined) {
+    warnOnce(`${resolveEngine()} shellcheck printed no JSON report — semantic layer skipped for this call`);
     return undefined;
   }
-  return (parsed ?? []).map((i) => ({
-    severity: i.level ?? "style",
-    line: i.line ?? 0,
-    col: i.column ?? 0,
-    message: i.message ?? "",
-    code: "SC" + String(i.code ?? 0),
-  }));
+  return issues;
 }
 
 /** Returns issues, or null when no engine answered (fail-open). */

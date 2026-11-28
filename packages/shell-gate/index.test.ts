@@ -1,7 +1,7 @@
 // Drives the real default export with a fake pi object — nothing is executed.
 // The config is pinned to a missing file, so what is tested is the defaults.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -47,6 +47,8 @@ describe("defaults, through the handler", () => {
     const cases: [string, RegExp][] = [
       ["cd /tmp; ls", /SC2164/],
       [`rm -rf $UNSET_DIR_${++n}/`, /SC(2086|2115)/],
+      // Quoted, so word splitting is out of the picture: only the rm -rf guard fires.
+      [`rm -rf "$UNSET_DIR_${++n}/"`, /SC2115/],
       ['echo "unterminated', /bash cannot parse/],
       ["cat <<EOF\nno terminator", /SC\d+/],
     ];
@@ -129,11 +131,25 @@ describe("shellcheck-wasm fallback (no host binary on PATH)", () => {
       stdout: "pipe",
       stderr: "pipe",
     });
+    rmSync(bin, { recursive: true, force: true });
     const out = child.stdout.toString();
     expect(child.exitCode).toBe(0);
     expect(out).toMatch(/HOST=none/);
     expect(out).toMatch(/PASSED_UNCHECKED=0/);
   }, 60_000);
+});
+
+describe("engine report", () => {
+  test("only a JSON array is a report — empty or foreign output is no answer", () => {
+    expect(gate.parseReport("")).toBeUndefined();
+    expect(gate.parseReport(undefined)).toBeUndefined();
+    expect(gate.parseReport("{}")).toBeUndefined();
+    expect(gate.parseReport("SyntaxError: boom")).toBeUndefined();
+    expect(gate.parseReport("[]")).toEqual([]);
+    expect(gate.parseReport('[{"level":"warning","line":1,"column":1,"code":2164,"message":"x"}]')).toEqual([
+      { severity: "warning", line: 1, col: 1, message: "x", code: "SC2164" },
+    ]);
+  });
 });
 
 describe("engine fidelity", () => {
