@@ -6,58 +6,6 @@ import type { MemoryProviderContext } from "@e4779/pi-fabric/memory";
 import type { MemoryRequestCache } from "@e4779/pi-fabric/memory";
 import { normalizeMemoryArgs } from "../providers/memory-provider.js";
 
-export const RECALL_ARGV_HELP = [
-  "recall arguments (key=value lines after the command):",
-  "  query=<terms>               required; literal terms by default",
-  "  scope=<scope>               session | project | global | session:<id-or-path>",
-  "  queryMode=<mode>            literal (default) | phrase | regex",
-  "  queryMatch=<match>          any (default) | all",
-  "  branches=<branches>         active (default) | all",
-  "  pageSize=<n> / offset=<n>   paging",
-  "  role=<role>                 filter by entry role",
-].join("\n");
-
-const STRING_ARGUMENTS = new Set([
-  "query",
-  "scope",
-  "queryMode",
-  "queryMatch",
-  "branches",
-  "role",
-  "source",
-  "expectedSourceHash",
-  "expectedLineageFingerprint",
-]);
-const NUMBER_ARGUMENTS = new Set(["pageSize", "offset"]);
-
-export const parseRecallArgv = (lines: readonly string[]): Record<string, unknown> => {
-  const args: Record<string, unknown> = {};
-  for (const line of lines) {
-    const separator = line.indexOf("=");
-    if (separator <= 0) {
-      throw new Error(`malformed recall argument (expected key=value): ${line}\n${RECALL_ARGV_HELP}`);
-    }
-    const key = line.slice(0, separator);
-    const value = line.slice(separator + 1);
-    if (STRING_ARGUMENTS.has(key)) {
-      if (value === "") throw new Error(`recall ${key}= is empty`);
-      args[key] = value;
-    } else if (NUMBER_ARGUMENTS.has(key)) {
-      const parsed = Number(value);
-      if (!Number.isInteger(parsed) || parsed < 0) {
-        throw new Error(`recall ${key} must be a non-negative integer, got: ${value}`);
-      }
-      args[key] = parsed;
-    } else {
-      throw new Error(`unknown recall argument: ${key}\n${RECALL_ARGV_HELP}`);
-    }
-  }
-  if (typeof args.query !== "string") {
-    throw new Error(`recall needs a query=<terms> line\n${RECALL_ARGV_HELP}`);
-  }
-  return args;
-};
-
 export const RECALL_TIMEOUT_MS = 30_000;
 
 // One cache per CLI process; the engine keeps per-provider caches.

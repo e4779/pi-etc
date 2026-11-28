@@ -1,10 +1,5 @@
-import type {
-  FabricActionDescriptor,
-  FabricInvocationContext,
-  FabricProvider,
-  FabricProviderListRequest,
-} from "../protocol.js";
-import { AmbiguousSessionError } from "@e4779/pi-fabric/memory";
+// Type-only: erased at runtime, so no engine code loads with the schemas.
+import type { FabricActionDescriptor } from "@e4779/pi-fabric/protocol";
 import {
   RECALL_DEFAULT_PAGE_SIZE,
   RECALL_DEFAULT_SNIPPET_CHARS,
@@ -20,12 +15,6 @@ import {
   EXPAND_MAX_EXACT_SELECTORS,
   OUTLINE_MAX_ENTRIES,
 } from "@e4779/pi-fabric/memory";
-import { recallFailure, type MemoryProviderContext } from "@e4779/pi-fabric/memory";
-import { MemoryRequestCache } from "@e4779/pi-fabric/memory";
-import { processMemoryRecall } from "@e4779/pi-fabric/memory";
-import { processMemoryExpand } from "@e4779/pi-fabric/memory";
-import { processMemoryOutline } from "@e4779/pi-fabric/memory";
-import { processMemorySessions } from "@e4779/pi-fabric/memory";
 import { actionArgNormalizer, type ArgNormalizationSpec } from "./arg-normalization.js";
 
 const errorOutputSchema = {
@@ -625,78 +614,3 @@ export const memoryActionSchemas: {
   outline: { inputSchema: object; outputSchema: object };
   sessions: { inputSchema: object; outputSchema: object };
 };
-
-export class MemoryProvider implements FabricProvider {
-  readonly name = "memory";
-  readonly description =
-    "Cross-session memory: a search engine over every Pi session timeline on this machine";
-
-  private readonly cache = new MemoryRequestCache();
-
-  constructor(private readonly context: MemoryProviderContext) {}
-
-  async list(
-    request: FabricProviderListRequest,
-    _context: FabricInvocationContext,
-  ): Promise<FabricActionDescriptor[]> {
-    const query = request.query?.toLowerCase();
-    return query
-      ? descriptors.filter((descriptor) =>
-          `${descriptor.name} ${descriptor.description}`.toLowerCase().includes(query),
-        )
-      : descriptors;
-  }
-
-  async describe(
-    actionName: string,
-    _context: FabricInvocationContext,
-  ): Promise<FabricActionDescriptor | undefined> {
-    return descriptors.find((descriptor) => descriptor.name === actionName);
-  }
-
-  prepareArguments(
-    actionName: string,
-    args: Record<string, unknown>,
-  ): Record<string, unknown> {
-    return normalizeMemoryArgs(actionName, args);
-  }
-
-  async invoke(
-    actionName: string,
-    args: Record<string, unknown>,
-    invocationContext: FabricInvocationContext,
-  ): Promise<unknown> {
-    const context = invocationContext.scope
-      ? { ...this.context, fabricScope: invocationContext.scope }
-      : this.context;
-    try {
-      switch (actionName) {
-        case "recall":
-          return await processMemoryRecall(args, invocationContext, context, this.cache);
-        case "expand":
-          return await processMemoryExpand(args, context, this.cache, invocationContext.signal);
-        case "outline":
-          return await processMemoryOutline(args, context, this.cache, invocationContext.signal);
-        case "sessions":
-          return await processMemorySessions(args, context, invocationContext.signal);
-        default:
-          throw new Error(`Unknown memory action: ${actionName}`);
-      }
-    } catch (error) {
-      if (error instanceof AmbiguousSessionError) {
-        const detail = {
-          code: error.code,
-          message: error.message,
-          session: error.session,
-          candidates: error.candidates,
-        };
-        if (actionName === "recall") return recallFailure(detail);
-        if (actionName === "expand") return { entries: [], next: null, error: detail };
-        if (actionName === "outline") return { entries: [], error: detail };
-        return { error: detail };
-      }
-      throw error;
-    }
-  }
-
-}
