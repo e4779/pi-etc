@@ -1,5 +1,5 @@
 #!/bin/sh
-# lint-skills-data.sh — permanent mechanical gates for skills/ (plan-v2 §11).
+# lint-skills-data.sh — permanent mechanical gates for packages/skills/ (plan-v2 §11).
 #
 # Checks:
 #   per-skill, for skills in STRICT_SKILLS:
@@ -22,7 +22,7 @@
 set -eu
 
 ROOT=${1:-$(cd "$(dirname "$0")/.." && pwd)}
-SKILLS="$ROOT/skills"
+SKILLS="$ROOT/packages/skills"
 ATLAS=${ATLAS_ROOT:-"$HOME/projects/shell-atlas"}
 STRICT_SKILLS=${STRICT_SKILLS:-"shell-taste"}
 MAX_SKILL_LINES=100
@@ -165,9 +165,7 @@ check_paths() {
 
 # strict per-skill gates
 for s in $STRICT_SKILLS; do
-	if [ -f "$SKILLS/$s/SKILL.md" ]; then sdir="$SKILLS/$s"
-	elif [ -f "packages/skills/$s/SKILL.md" ]; then sdir="packages/skills/$s"
-	else sdir="$SKILLS/$s"; fi
+	sdir="$SKILLS/$s"
 	f="$sdir/SKILL.md"
 	[ -f "$f" ] || {
 		fail "$s: SKILL.md missing"
