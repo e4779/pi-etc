@@ -35,14 +35,20 @@ import { createMemorySourceClient } from "@e4779/pi-fabric/memory";
 const PACKAGE_ROOT = path.join(import.meta.dir, "..");
 const BIN = path.join(PACKAGE_ROOT, "bin", "pi-recall");
 
-const writeSession = (file: string, sessionId: string, texts: string[]): void => {
+// `idPrefix` lets a fixture rewrite a session with fresh entry ids.
+const writeSession = (
+  file: string,
+  sessionId: string,
+  texts: string[],
+  idPrefix = "entry",
+): void => {
   const lines = [
     JSON.stringify({ type: "session", version: 3, id: sessionId, timestamp: "2026-11-11T00:00:00.000Z", cwd: "/tmp/recall-proj" }),
     ...texts.map((text, position) =>
       JSON.stringify({
         type: "message",
-        id: `entry${position}`,
-        parentId: position === 0 ? null : `entry${position - 1}`,
+        id: `${idPrefix}${position}`,
+        parentId: position === 0 ? null : `${idPrefix}${position - 1}`,
         timestamp: `2026-11-11T00:0${position % 10}:00.000Z`,
         message: { role: "user", content: text },
       }),
@@ -132,11 +138,15 @@ describe("expand id resolution and continuations", () => {
     expect(matches).toHaveLength(1);
     expect(matches[0]!.sourceHash).toBeString();
 
-    writeSession(sessionA, "session-a", ["rewritten session carries different entry ids"]);
+    // A rewrite that dropped the entry: index 0 still exists, but it is a
+    // different entry. The id is re-resolved against the current source and
+    // refused, rather than trusting the cached index or its file hash.
+    writeSession(sessionA, "session-a", ["rewritten session carries different entry ids"], "fresh");
     const result = await runExpandCall({ id: "entry0", idx: [] }, context());
     expect(result.ok).toBe(false);
-    const codes = result.lines.join("\n");
-    expect(codes.includes("stale_pointer") || codes.includes("address_not_found")).toBe(true);
+    expect(result.lines.join("\n")).toContain("address_not_found");
+    expect(result.lines.join("\n")).not.toContain("# entry");
+    expect(result.lines.join("\n")).not.toContain("rewritten session carries");
   });
 
   test("the same id in two sessions is ambiguous, not silently newest-wins", async () => {

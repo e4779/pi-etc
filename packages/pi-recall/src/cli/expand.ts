@@ -307,12 +307,17 @@ export const runExpandCall = async (
     }
     const match = matches[0]!;
     sessionFile = match.sessionFile;
-    // The index only names the session; selecting by entry id (with the
-    // index-time source hash as the staleness guard) verifies that the id
-    // still identifies the same entry instead of trusting a cached index
-    // into a session that may have changed.
+    // The index only names the session; the entry is re-selected by its id in
+    // the current source, so a stale index cannot pick whatever now sits at
+    // the cached index — the engine refuses an id the source no longer carries.
     entryId = call.id;
-    expectedSourceHash ??= match.sourceHash;
+    // A caller that passes an expectation gets the strict binding, the
+    // index-time hash included. A bare id lookup forwards no index-time hash:
+    // the session may have been appended to since it was indexed (the
+    // caller's own live session), and an append cannot change what an id means.
+    if (call.expectedSourceHash !== undefined || call.expectedLineageFingerprint !== undefined) {
+      expectedSourceHash ??= match.sourceHash;
+    }
     indices = [];
   } else if (call.session !== undefined) {
     sessionFile = resolveSessionFile(call.session, context);
