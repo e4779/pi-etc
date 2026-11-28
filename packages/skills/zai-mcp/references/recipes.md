@@ -52,7 +52,7 @@ await pi.write({ path: "/tmp/src-article-2.md", text: String(s2.text ?? s2) });
 it to `/tmp/` and `read`-ing (with offset/limit) keeps your context lean; you
 can also `rg` the saved files for specific facts.
 
-**When to narrow:** add `search_recency_filter: "month"` for news, or
+**When to narrow:** add `search_recency_filter: "oneMonth"` for news, or
 `search_domain_filter: "site:arxiv.org"` for papers.
 
 ---
@@ -71,7 +71,7 @@ await mcp.zai_zread.get_repo_structure({ repo_name: "9fans/go" })
 await mcp.zai_zread.search_doc({
   repo_name: "9fans/go",
   query: "9p protocol attach handshake",
-  language: "go",
+  language: "en",
 })
 
 // 3. confirm — read the exact file

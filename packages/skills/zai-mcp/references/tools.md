@@ -36,7 +36,7 @@ await mcp.zai_search.web_search_prime({ search_query: "GLM-4.6 benchmarks" })
 await mcp.zai_search.web_search_prime({
   search_query: "tokio runtime internals site:github.com",
   content_size: "high",
-  search_recency_filter: "month",
+  search_recency_filter: "oneMonth",
 })
 ```
 Returns JSON array `[{title, link, content, refer}, ...]`.
@@ -45,7 +45,7 @@ Returns JSON array `[{title, link, content, refer}, ...]`.
 |---|---|---|---|
 | `search_query` | string | ✓ | the query |
 | `content_size` | string | | `low` \| `medium` \| `high` (detail/volume of results) |
-| `search_recency_filter` | string | | `day` \| `week` \| `month` \| `year` |
+| `search_recency_filter` | string | | `oneDay` \| `oneWeek` \| `oneMonth` \| `oneYear` \| `noLimit` (default) |
 | `search_domain_filter` | string | | e.g. `site:github.com` |
 | `location` | string | | geo |
 
@@ -109,14 +109,14 @@ await mcp.zai_zread.search_doc({
 await mcp.zai_zread.search_doc({
   repo_name: "9fans/go",
   query: "...",
-  language: "go",
+  language: "en",
 })
 ```
 | param | type | req | notes |
 |---|---|---|---|
 | `repo_name` | string | ✓ | `owner/repo` |
 | `query` | string | ✓ | natural-language query |
-| `language` | string | | hint the result language |
+| `language` | string | | `zh` \| `en` — the context language to answer in |
 
 ### `read_file` — fetch one file's content
 ```ts
