@@ -1,14 +1,13 @@
 # zai-mcp skill
 
 Web search, page-to-markdown, semantic GitHub-repo reads, and image/video
-analysis — four Z.AI MCP servers called as **fabric natives**
-(`mcp.zai_search.*` etc. inside `fabric_exec`), without the ~8k-token schema
-dump that MCP tool listings load into context every turn.
+analysis — four Z.AI MCP servers called through the **mcporter CLI**
+(`mcporter call zai-search.web_search_prime --args '{…}'` etc.), without the
+~8k-token schema dump that MCP tool listings load into context every turn.
 
-Under fabric the MCP runtime is mcporter-based: servers live in
-`~/.mcporter/mcporter.json`, fabric discovers them automatically and binds
-each tool as `mcp.<server>.<tool>()` (hyphens → underscores). No CLI spawn,
-no shell quoting — results come back as values.
+The servers live in `~/.mcporter/mcporter.json`; the CLI is the only door —
+every call is one `mcporter call` (a process spawn per call, results on
+stdout, which is why the skill parks them on disk).
 
 ## Prerequisites
 
@@ -17,10 +16,10 @@ no shell quoting — results come back as values.
 - **`Z_AI_API_KEY`** in `zai-vision`'s `env`; `Authorization` header on the
   HTTP servers
 
-Verify inside any `fabric_exec`:
+Verify from any shell:
 
-```ts
-await tools.call({ ref: "mcp.$servers" });
+```sh
+mcporter list
 ```
 
 ## What it does
@@ -30,8 +29,8 @@ await tools.call({ ref: "mcp.$servers" });
 - **OCR screenshots**, analyze charts/diagrams, compare UI screenshots, and
   summarize videos (`zai-vision`, GLM-4.6V)
 
-All as native calls inside `fabric_exec`; the `mcporter call` CLI remains a
-break-glass fallback. No daemon — these are stateless HTTP/STDIO servers.
+All through the `mcporter call` CLI — search + reader are stateless HTTP
+servers, `zai-vision` is STDIO; no Chrome involved.
 
 ## Structure
 
@@ -56,7 +55,7 @@ zai-mcp/
 
 - **`chrome-devtools`** skill — live JS pages that need clicks / login / network inspection
 - Upstream: Z.AI MCP servers (`zai-search`, `zai-reader`, `zai-zread`, `zai-vision`)
-- MCP runtime config: `~/.mcporter/mcporter.json` (mcporter format, consumed by fabric)
+- MCP runtime config: `~/.mcporter/mcporter.json` (mcporter format); the [mcporter](../mcporter/SKILL.md) skill is the overview
 
 ## License
 
