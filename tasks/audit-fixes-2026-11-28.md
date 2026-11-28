@@ -67,7 +67,9 @@ Ticked means closed on main. Unticked means still open, with the reason.
   Addressed in c034a9b and b7f6d28. Its re-check found two sentences still
   imprecise (what keeps a file stale after a write; which position answers
   which code) and a machine path still defaulted in the lint — corrected in
-  cbb937b and b3e76d0.
+  cbb937b and b3e76d0. Its final pass at 1485051 passed the round; the one
+  warning it left (which tools re-sync a changed file) is corrected in
+  353d6ea.
 - The wasm fallback of shell-gate was unsafe inside the agent process: it
   crashed after back-to-back lints, and a dropped crashed instance left an
   unhandled rejection that ended the process. It now runs one lint per child
