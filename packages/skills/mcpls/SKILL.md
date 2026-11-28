@@ -148,9 +148,8 @@ Three rules:
 ## Applying edits
 
 `rename_symbol` and `format_document` return text edits. Nothing is applied
-by the tool — and nothing here applies it for you. (`get_code_actions`
-returns edits on some servers; on TypeScript it returns commands — see
-Troubleshooting.)
+by the tool — and nothing here applies it for you. (`get_code_actions` on
+TypeScript returns commands, not edits — see Troubleshooting.)
 
 An edit is `{range: {start: {line, character}, end: {line, character}},
 new_text}` under a `uri` (the file); positions are 1-based, the end is
@@ -184,21 +183,26 @@ guard that script would have to rebuild.
 
 ## After a write
 
-Waiting alone does not bring the session up to date. Measured here (mcpls
-0.9.1, typescript-language-server 6.0.3):
+What the session answers after a file changed on disk depends on whether
+it had read that file before the change. Measured here (mcpls 0.9.1,
+typescript-language-server 6.0.3):
 
-- A request made right after a write can be answered from the old content,
-  and so can the requests after it, until a call names the edited file.
-  Hover through an import kept the old signature that way.
-- `get_diagnostics` is a cache the server pushes to. After a write the first
-  answer can still list a diagnostic that is already fixed, and a first-ever
-  ask answers `"availability": "pending"` with `"diagnostics": []` while
-  the file has errors.
+- A file the session had read before keeps its old content after any
+  change — yours or another process's (git, a formatter) — until a call
+  names it again. Hover through an import kept the old signature 30 s
+  after the write, and the diagnostics of the importing file stayed `[]`
+  where an error belonged.
+- A file the session had not read is taken from the disk when it is first
+  needed.
+- `get_diagnostics` is a cache the server pushes to. Its answer can be one
+  call behind your last fix, and a first ask can answer
+  `"availability": "pending"` with `"diagnostics": []` while the file has
+  errors.
 
-So after you write a file: give it a few seconds, call a tool once for each
-file you changed (that call re-syncs the file; do not trust its answer),
-then ask again and read the second answer. Name an edited file before you
-trust hover or diagnostics in the files that import it.
+So after a file changes, give it a few seconds, call a tool once for that
+file (any tool re-syncs it; do not trust that answer), then ask again and
+read the next answer. Name an edited file before you trust hover or
+diagnostics in the files that import it.
 
 ## Top tools
 
@@ -312,9 +316,9 @@ After editing a file:
 | `"path outside workspace"` | The file is under no workspace root. Use a path relative to the project root, or an absolute one inside it; verify `[workspace] roots` in `mcpls.toml` covers the file. |
 | `"LSP server not available for file type"` | No server configured for that extension. Install one (see Prerequisites). |
 | Empty `[]` from Rust `get_definition` / `get_references` | rust-analyzer still indexing. Wait 20-30s, retry. Check `get_server_logs`. |
-| `get_diagnostics` lists an error that is already fixed, or answers `pending` with `[]` | The answer is one call behind your write: diagnostics are a cache the server pushes to. Ask once more, read `availability` — see "After a write". |
+| `get_diagnostics` lists an error that is already fixed, or answers `pending` with `[]` | The answer is one call behind your write: diagnostics are a cache the server pushes to. Ask again (it can take more than one ask) and read `availability` — see "After a write". |
 | `"server is still initializing"` / `-32051` | The call landed before the server was up (large project loading). Wait and call again; raise `timeout_seconds` in config. `mcporter call` does not retry. |
-| `MCP operation failed (-32602)` or `(-32603)` from a position | A line past the end of the file answers `-32602` (hover) or `-32603` (rename, code actions); an end position past its line answers `-32603`. Verify the line. |
+| `MCP operation failed (-32602)` or `(-32603)` from a position | `-32602`: a line past the end of the file (any tool). `-32603`: a column, or an end, past its line (rename, code actions). Verify the line and count the column — positions are 1-based. |
 | Hover or definition answers nothing at a symbol | Count the column — positions are 1-based, and a column that lands on a space answers nothing. |
 | TypeScript: one file answers local-only or not at all while others work | `get_diagnostics` on that file: an import that does not resolve (the imported file has no `export`) leaves the file without semantic information (`TS2306 … is not a module`). |
 | Rust: symbols/diagnostics fine, hover/definition/references empty | `workspace.roots` has only umbrella directories — none is a cargo root, so rust-analyzer treats files as detached. Add the project root (dir with `Cargo.toml`) to `roots` and restart. TS tolerates umbrellas (tsserver finds nested tsconfig); Rust does not. |
@@ -326,7 +330,7 @@ After editing a file:
 | `get_code_actions` answers commands, no edits (TypeScript) | The server offers refactorings as commands (`_typescript.applyRefactoring`); no tool of mcpls runs a command. Read the title and edit by hand. |
 | The `edit` tool cannot find the text of an edit | The file changed after the edits were computed. Call the tool again for fresh edits; do not guess. |
 | mcporter: `"retirement is unverified"` | Keep-alive patch (openclaw/mcporter#499) missing. The session works while it lives; the server may outlive its idle timeout. |
-| Call hierarchy returns an error or `isError` on TS | typescript-language-server does not support it (code actions do work on TS). Check `get_tool_support` before relying on a capability for a given language. |
+| Call hierarchy returns an error or `isError` on TS | typescript-language-server does not support it. Check `get_tool_support` before relying on a capability for a given language. |
 | Completions return `[]` | Cursor position must be inside the document (line beyond end → empty). |
 
 ## When you need more
