@@ -12,11 +12,11 @@ Close the 20 findings of the 2026-11-28 audit of this repository.
 
 Ticked means closed on main. Unticked means still open, with the reason.
 
-- [ ] 1 leak in a public repo — tree neutralized (25ac56e, 1d0b72b), machine wiring moved to the private machine profile; the history was rewritten on 2026-11-28 (see Notes). OPEN: the npm tarballs published before that day still carry the old text, and npm refuses an unpublish later than 72 h after publication. Both hosts also still serve the rewritten-away commits to anyone who knows a full hash, until they collect garbage or the repositories are recreated.
+- [x] 1 leak in a public repo — tree neutralized (25ac56e, 1d0b72b), machine wiring moved to the private machine profile; the history was rewritten and force-pushed on 2026-11-28 (see Notes). The operator accepted the two residuals the same day: the npm tarballs published before the rewrite, and the rewritten-away commits both hosts still serve by full hash until they collect garbage.
 - [x] 2 type-check — the root tsconfig covers the extension packages, `npm run typecheck` adds pi-recall, `npm test` runs every suite (fcd5cdc); the CLI body moved under src so tsc reads it (95dcb81).
 - [x] 3 shell-gate retry valve — keyed on the whole command (0dd16a5), pinned by a test (073c364).
 - [x] 4 shell-gate info-level blocks — noisy notes suppressed for commands only (fc8ae34); SC2164 keeps blocking (e3e7c7c); the wasm engine runs in a child process, one per lint (073c364); it reports every severity like the host binary, and an engine that answers nothing is no answer (c7e5106, f354e83, 94529c3, 2616dcd, 705e27e).
-- [ ] 5 pi-recall nested sessions — outline and expand address nested runs and forks by id (6bd3895). OPEN: `recall --scope global|project` still ranks top-level sessions only; that enumeration lives in the @e4779/pi-fabric dependency.
+- [ ] 5 pi-recall nested sessions — outline and expand address nested runs and forks by id (6bd3895). OPEN: `recall --scope global|project` still ranks top-level sessions only; that enumeration lives in the upstream `pi-fabric` dependency.
 - [x] 6 pi-recall maxEntryChars — default 100 000 (085d949).
 - [x] 7 pi-recall --regex — an invalid pattern exits 1, a capped run says so on stderr (947dba8).
 - [x] 8 layout-check — pastes as a function body, cap of 30 elements, bounded markdown and TOON output (3e63c77, ea765a7, 2988ae8, ef9108f).
@@ -25,7 +25,7 @@ Ticked means closed on main. Unticked means still open, with the reason.
 - [x] 11 skills speaking the retired fabric contour — mcporter, chrome-devtools, gh-cli, mindmap, grill (6a54b7e, 47b2caa, d5b79dc, 0a06660, e062214); zai-mcp (dda8091, 3418475, 1ebea8d, 6f8c059).
 - [x] 12 skill texts naming flags and values that do not exist — mcpls, zai-mcp, skill-author, layout-check, pi-recall (ff42177, 90bce7b, ab0f690, 2ddcf4f, 048c93a, 039e8d1, 1159ddd, e5f3e8f, 339c2e7); the mcpls scripts went with the operator's ruling that a skill carries none (63b7d32, fe06c2b), and the skill's prose was corrected against the live tool (fe6a0b6).
 - [x] 13 pi-recall silently smaller corpus with exit 0 — scope validated; an unknown target and a missing root exit 1 for recall and sessions; an unparsable fabric.json says so; usage errors exit 2 and unsupported flags are refused (947dba8, ed7dbc4, 9c7b526, f609d64, 34fb79b, 68ef270, 42764e6).
-- [ ] 14 pi-recall speed — OPEN: every call re-reads and re-hashes the store; that lives in the @e4779/pi-fabric dependency (about 2.1 s and 0.85 GiB per call on the audit machine).
+- [ ] 14 pi-recall speed — OPEN: every call re-reads and re-hashes the store; that lives in the upstream `pi-fabric` dependency (about 2.1 s and 0.85 GiB per call on the audit machine).
 - [x] 15 gates that do not gate — the validator is pinned and skips an unmatched glob; the data gates read packages/skills; the manifest is checked against the disk; gate.sh runs bash -n, node --check, typecheck and tests; publish.yml checks before packing (70a088e, fda281f, a68e03d, dc62bc2, e5d5cdf, 72b8486).
 - [x] 16 whoami profiles — dead entries and the catch-all gone, the registry name wins (9aa0ad0, 861df71), pinned by a test (6f1a319).
 - [x] 17 co-author — trailer after the matched commit, no shell text from the model id (4d20852, 9f64f80, 9788281), the handler pinned by a test (6f1a319).
@@ -91,6 +91,17 @@ Ticked means closed on main. Unticked means still open, with the reason.
   the way: `pi update` skips exact versions by design, so it reports a
   changed pin as already up to date; `pi install <source>` applies it, and
   a plain start installs it too.
+- pi-recall depends on upstream `pi-fabric` 0.140.2 since c73b639 and
+  ships it as 0.5.1. The fork's one change for pi-recall went upstream as
+  PR #448 (2026-11-20, first in 0.139.0); 43 import specifiers in 10
+  files changed with the dependency line. Checked after a real install of
+  the workspaces and again on an installed machine: the whole suite, the
+  type-check, a recall probe with the same hits and scores as the
+  fork-backed build, and the four CLI doors. The two open limits above are
+  upstream code and did not move. Measured cost on a host that runs Pi
+  1.5: the package directory grew by 73 MB, of which 72 MB are nested Pi
+  1.6.0 SDK packages and their dependencies, which the memory module
+  never loads.
 - The wasm fallback of shell-gate was unsafe inside the agent process: it
   crashed after back-to-back lints, and a dropped crashed instance left an
   unhandled rejection that ended the process. It now runs one lint per child
