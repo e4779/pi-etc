@@ -8,9 +8,11 @@
 // ones); characters are UTF-16 code units (node strings are UTF-16 — no
 // conversion needed).
 // Usage: mcpls-apply [--dry-run] [file.json]   (stdin when no file)
-// Exit: 0 applied (or dry-run); 1 nothing written — a range was stale (the
-//       file changed after the edits were computed), and every file of the
+// Exit: 0 applied (or dry-run); 1 nothing was written because a range was
+//       stale (the files changed after the edits were computed) — the whole
 //       set stays as it is; 2 bad input (malformed edit, no uri, bad JSON).
+//       A write error on one file aborts with that error; files already
+//       written by then stay written.
 // After applying, verify with rg — rename can miss macro/generated usages.
 const fs = require('node:fs');
 
@@ -47,10 +49,13 @@ const offsetsOf = lines => {
   return acc;
 };
 // A position is valid only on an existing line and inside it — the end of
-// the line included, one past it not. Anything else is NaN.
+// the line included, one past it not. A line ending (\r before \n) is not
+// part of the line: LSP positions never point inside it. Anything else is NaN.
 const offsetOf = (pos, lines, off) => {
   const line = pos.line, character = pos.character;
-  const length = line >= 1 && line <= lines.length ? lines[line - 1].length : NaN;
+  if (!(line >= 1 && line <= lines.length)) return NaN;
+  const content = lines[line - 1];
+  const length = content.endsWith('\r') ? content.length - 1 : content.length;
   if (!(character >= 1) || character > length + 1) return NaN;
   return off[line - 1] + character - 1;
 };
@@ -58,11 +63,15 @@ const isPosition = p => p && Number.isInteger(p.line) && Number.isInteger(p.char
 
 // Plan every file first, write nothing yet: one stale range anywhere means
 // the whole set is out of date, and half a rename is worse than none.
-const planned = [];
-let stale = 0;
+// Two entries for one file are one edit set: computed against the same text.
+const editsByPath = new Map();
 for (const change of changes) {
   const path = toPath(change.uri);
-  const edits = change.edits || [];
+  editsByPath.set(path, [...(editsByPath.get(path) || []), ...(change.edits || [])]);
+}
+const planned = [];
+let stale = 0;
+for (const [path, edits] of editsByPath) {
   if (!edits.length) continue;
   for (const e of edits) {
     if (!e || !e.range || !isPosition(e.range.start) || !isPosition(e.range.end) || typeof e.new_text !== 'string') {
