@@ -355,6 +355,19 @@ function analyzeStyleIssues(elements, containerSelector, threshold) {
  * @param {ProbeResult} result
  * @returns {string}
  */
+// Print caps keep both renderings small for the model; `layoutProbe.structured`
+// keeps every relation and issue.
+const MAX_PRINTED_RELATIONS = 200;
+const MAX_PRINTED_ISSUES = 100;
+
+const cut = (items, max, what) =>
+  items.length > max
+    ? [
+        ...items.slice(0, max),
+        `… +${items.length - max} more not shown — narrow the selectors, or filter \`${what}\` from \`layoutProbe.structured\``,
+      ]
+    : items;
+
 function formatToon({ elements, relations, issues = [] }) {
   const keys = 'name,text,top,left,bottom,right,w,h';
   const lines = [`[${elements.length}]{${keys}}:`];
@@ -363,23 +376,18 @@ function formatToon({ elements, relations, issues = [] }) {
   }
   if (relations.length > 0) {
     lines.push('', `# Relations [${relations.length}]`);
-    for (const r of relations) {
+    for (const r of cut(relations, MAX_PRINTED_RELATIONS, 'relations')) {
       lines.push(`  ${r}`);
     }
   }
   if (issues.length > 0) {
     lines.push('', `# Issues [${issues.length}]`);
-    for (const issue of issues) {
+    for (const issue of cut(issues, MAX_PRINTED_ISSUES, 'issues')) {
       lines.push(`  ${issue.replace(/\n  /g, ' | ')}`);
     }
   }
   return lines.join('\n');
 }
-
-// Print caps keep the markdown small for the model; `layoutProbe.structured`
-// keeps every relation and issue.
-const MAX_PRINTED_RELATIONS = 200;
-const MAX_PRINTED_ISSUES = 100;
 
 /**
  * Рендерит structured data в markdown.
@@ -394,10 +402,6 @@ function formatMarkdown({ elements, relations, issues = [] }) {
   for (const e of elements) {
     lines.push(`| ${e.name} | ${e.text} | ${e.top} | ${e.left} | ${e.bottom} | ${e.right} | ${e.w} | ${e.h} |`);
   }
-  const cut = (items, max, what) =>
-    items.length > max
-      ? [...items.slice(0, max), `… +${items.length - max} more not shown — narrow the selectors, or filter \`${what}\` from \`layoutProbe.structured\``]
-      : items;
   if (relations.length > 0) {
     lines.push('', '### Relations', '');
     for (const r of cut(relations, MAX_PRINTED_RELATIONS, 'relations')) {

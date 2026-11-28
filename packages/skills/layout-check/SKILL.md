@@ -389,7 +389,7 @@ layoutProbe.row('.form-row', { styleAware: false })
 
 ### TOON Format
 
-For token-sensitive contexts, use `format: 'toon'` — outputs in TOON notation (~30% more compact than markdown):
+For token-sensitive contexts, use `format: 'toon'` — outputs in TOON notation (~30% more compact than markdown). Both formats cut the Relations and Issues lists at 200 and 100 lines with a count of the rest; `layoutProbe.structured` returns everything:
 
 ```js
 layoutProbe({ selectors: { btn: '.btn' }, format: 'toon' })
