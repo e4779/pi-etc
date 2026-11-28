@@ -13,13 +13,14 @@ On `before_agent_start` it injects a compact section:
 
 ```
 ## Model Identity
-- You are powered by the model `zai/glm-5.3-flash` (GLM-5.3-Flash).
+- You are powered by the model `zai/glm-5.3-flash` (GLM-5.3 Flash).
 - Your strengths — lean into them: fast, token-efficient workhorse ...; 1M-token context.
 - When asked which model or product you are, answer from this section. ...
 ```
 
 - Idempotent per-model: skips if the current model's section is already present (retry/compaction).
 - **Model-switch aware:** when the model changes mid-session via `/model`, the stale section is replaced with the new model's identity — not skipped. Without this, switching from GLM to Qwen would leave Qwen believing it is GLM.
+- **One name per model:** the label in parentheses is the display name the registry gives the model (`~/.pi/agent/models.json`). A profile's `name` is only a fallback for a model the registry lists without one.
 - Curated strengths for the models we run; unknown models get identity-only.
 - Zero configuration. Extend `PROFILES` in `index.ts` when adding models.
 ## Adding a model profile — behavioral strengths, not technical specs

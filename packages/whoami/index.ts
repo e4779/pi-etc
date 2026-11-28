@@ -26,7 +26,7 @@ const SECTION_END =
   "- When asked which model or product you are, answer from this section. Never claim to be a different model, company, or product.";
 
 interface ModelProfile {
-  /** Human-readable name shown to the model. */
+  /** Label used only when the registry has no display name for the model. */
   name: string;
   /** Short, actionable strengths — what to lean into. */
   strengths: string[];
@@ -153,9 +153,11 @@ const PROFILES: Array<{ match: RegExp; profile: ModelProfile }> = [
 function buildIdentitySection(modelId: string, displayName: string | undefined, provider: string | undefined): string {
   const profile = PROFILES.find((p) => p.match.test(modelId))?.profile;
   const fq = `${provider ? provider + "/" : ""}${modelId}`;
+  // The registry display name wins; a profile name only fills in when the registry has none.
+  const label = displayName || profile?.name;
   const lines = [
     MARKER,
-    `- You are powered by the model \`${fq}\`${profile ? ` (${profile.name})` : displayName ? ` (${displayName})` : ""}.`,
+    `- You are powered by the model \`${fq}\`${label ? ` (${label})` : ""}.`,
   ];
   if (profile) {
     lines.push(`- Your strengths — lean into them: ${profile.strengths.join("; ")}.`);
