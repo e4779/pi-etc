@@ -8,8 +8,9 @@
 // ones); characters are UTF-16 code units (node strings are UTF-16 — no
 // conversion needed).
 // Usage: mcpls-apply [--dry-run] [file.json]   (stdin when no file)
-// Exit: 0 applied (or dry-run), 1 a file was left unwritten because an edit
-//       range was stale (the file changed since the edits were computed), 2 bad input.
+// Exit: 0 applied (or dry-run); 1 nothing written — a range was stale (the
+//       file changed after the edits were computed), and every file of the
+//       set stays as it is; 2 bad input (malformed edit, no uri, bad JSON).
 // After applying, verify with rg — rename can miss macro/generated usages.
 const fs = require('node:fs');
 
@@ -45,42 +46,65 @@ const offsetsOf = lines => {
   for (let i = 0; i < lines.length; i++) acc.push(acc[i] + lines[i].length + 1);
   return acc;
 };
-let total = 0;
-let rejected = 0;
+// A position is valid only on an existing line and inside it — the end of
+// the line included, one past it not. Anything else is NaN.
+const offsetOf = (pos, lines, off) => {
+  const line = pos.line, character = pos.character;
+  const length = line >= 1 && line <= lines.length ? lines[line - 1].length : NaN;
+  if (!(character >= 1) || character > length + 1) return NaN;
+  return off[line - 1] + character - 1;
+};
+const isPosition = p => p && Number.isInteger(p.line) && Number.isInteger(p.character);
+
+// Plan every file first, write nothing yet: one stale range anywhere means
+// the whole set is out of date, and half a rename is worse than none.
+const planned = [];
+let stale = 0;
 for (const change of changes) {
   const path = toPath(change.uri);
   const edits = change.edits || [];
   if (!edits.length) continue;
-  let text = fs.readFileSync(path, 'utf8');
-  const lines = text.split('\n');
+  for (const e of edits) {
+    if (!e || !e.range || !isPosition(e.range.start) || !isPosition(e.range.end) || typeof e.new_text !== 'string') {
+      console.error(`mcpls-apply: malformed edit for ${path}: ${JSON.stringify(e)} — need range.start and range.end as {line, character} and a string new_text`);
+      process.exit(2);
+    }
+  }
+  const original = fs.readFileSync(path, 'utf8');
+  const lines = original.split('\n');
   const off = offsetsOf(lines);
   const sorted = [...edits].sort((a, b) =>
     a.range.start.line - b.range.start.line ||
     a.range.start.character - b.range.start.character).reverse();
+  let text = original;
   let n = 0, bad = 0;
   for (const e of sorted) {
-    const s = off[e.range.start.line - 1] + e.range.start.character - 1;
-    const t = off[e.range.end.line - 1] + e.range.end.character - 1;
-    // A line past EOF (or line 0) makes off[...] undefined and both offsets
-    // NaN — and NaN passes a plain comparison, so test the integers as such.
-    if (!Number.isInteger(s) || !Number.isInteger(t) || s < 0 || s > t || t > text.length) {
-      console.error(`mcpls-apply: bad range in ${path}: ${JSON.stringify(e.range)}`);
+    const s = offsetOf(e.range.start, lines, off);
+    const t = offsetOf(e.range.end, lines, off);
+    // NaN passes a plain comparison, so the integers are tested as such.
+    if (!Number.isInteger(s) || !Number.isInteger(t) || s > t) {
+      console.error(`mcpls-apply: stale range in ${path}: ${JSON.stringify(e.range)}`);
       bad++;
       continue;
     }
     text = text.slice(0, s) + e.new_text + text.slice(t);
     n++;
   }
-  // One stale range means the file changed since the edits were computed:
-  // applying the rest would leave it half-edited, so the file stays as it is.
   if (bad) {
-    console.error(`mcpls-apply: ${path} NOT written — ${bad} of ${edits.length} ranges are stale; redo the call`);
-    rejected++;
+    console.error(`mcpls-apply: ${path} — ${bad} of ${edits.length} ranges are stale`);
+    stale++;
     continue;
   }
+  planned.push({ path, text, n });
+}
+if (stale) {
+  console.error(`mcpls-apply: nothing written — ${stale} file(s) carry stale ranges; the files changed after the edits were computed, redo the call`);
+  process.exit(1);
+}
+let total = 0;
+for (const { path, text, n } of planned) {
   if (!dry && n) fs.writeFileSync(path, text);
   console.log(`${dry ? '[dry] ' : ''}${path}: ${n} edits applied`);
   total += n;
 }
 console.log(`total: ${total} edits${dry ? ' (dry-run, nothing written)' : ''}; verify: rg the new symbol`);
-if (rejected) process.exit(1);
