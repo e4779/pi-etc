@@ -32,37 +32,50 @@ load on demand from `references/`.
 
 ## How to call
 
+Park output in a private directory, never under a shared name — `/tmp/hits.json`
+is one file for every session on the machine, so two concurrent sessions
+overwrite each other's sources. pi runs each shell block in a fresh shell, so
+the block that parks files makes its own directory first and prints it last:
+
 ```sh
+d=$(mktemp -d)
+
 # search — arg names are part of the contract:
 mcporter call zai-search web_search_prime \
   --args '{"search_query":"GLM-4.6 release notes","content_size":"high"}' \
-  > /tmp/zai-search.json
+  > "$d/search.json"
 
 # reader — page to markdown:
 mcporter call zai-reader webReader \
-  --args '{"url":"https://example.com/post"}' > /tmp/zai-page.json
+  --args '{"url":"https://example.com/post"}' > "$d/page.json"
+
+echo "$d"    # a later shell block reaches these files only through this path
 ```
 
-Park on disk, slice on demand — the shell IS the context discipline:
+Park on disk, slice on demand — the shell IS the context discipline. Slice in
+the same block (`$d` still set), or in a later one with the printed path:
 
 ```sh
-jq -RR 'fromjson | fromjson' /tmp/zai-search.json |
+jq -RR 'fromjson | fromjson' "$d/search.json" |
   jq -r '.[] | "• \(.title)\n  \(.link | .[:100])\n  \(.content[:180])"' | head
 ```
 
 Batch independent calls as a shell fan-out (one round trip of attention):
 
 ```sh
-( mcporter call zai-reader webReader --args '{"url":"https://first.example"}' > /tmp/a.json ) &
-( mcporter call zai-reader webReader --args '{"url":"https://second.example"}' > /tmp/b.json ) &
+d=$(mktemp -d)
+( mcporter call zai-reader webReader --args '{"url":"https://first.example"}' > "$d/a.json" ) &
+( mcporter call zai-reader webReader --args '{"url":"https://second.example"}' > "$d/b.json" ) &
 wait
 ```
 
 ⚠️ **Double-encoding quirk** (server-side, hits every transport; seen
 2026-09-08): the search envelope arrives as a JSON string wrapping a JSON
-array — decode twice (`fromjson | fromjson` in jq, recursive JSON.parse in
-ts). A silent `[]` or a string where you expect an array is almost always
-this, not a broken search — the call itself answers in ~2s.
+array — decode twice (`fromjson | fromjson` in jq). A *string* where you expect
+an array is this quirk. A silent empty `[]` (5 bytes, exit 0) right after a
+burst of calls is not: that is the rate limit — the same query returns its hits
+a few seconds later. Sleep and retry the same call, and never conclude "no
+results" from it (see Troubleshooting).
 
 Computed refs and raw hyphenated server names:
 
@@ -93,7 +106,7 @@ while (typeof v === 'string') { try { v = JSON.parse(v); } catch { break; } }
 
 ### `zai-search.web_search_prime` — web search (41% of calls)
 Returns `[{title, link, content, refer}, ...]`. Optional: `content_size`
-(low|medium|high), `search_recency_filter` (day|week|month|year),
+(low|medium|high), `search_recency_filter` (oneDay|oneWeek|oneMonth|oneYear|noLimit),
 `search_domain_filter` (e.g. `site:github.com`), `location`.
 
 ### `zai-reader.webReader` — page → markdown (46%, the single most-used tool)
@@ -103,16 +116,20 @@ Optional: `return_format` (markdown|html|text), `retain_images`, `no_gfm`,
 
 ### The research loop (search → read → park → synthesize)
 ```sh
+d=$(mktemp -d)
 mcporter call zai-search web_search_prime \
-  --args '{"search_query":"…","content_size":"high"}' > /tmp/hits.json
-jq -RR 'fromjson | fromjson' /tmp/hits.json | jq -r '.[].link' | head -2 > /tmp/links
-( mcporter call zai-reader webReader --args "{\"url\":\"$(sed -n 1p /tmp/links)\"}" > /tmp/source-1.md.json ) &
-( mcporter call zai-reader webReader --args "{\"url\":\"$(sed -n 2p /tmp/links)\"}" > /tmp/source-2.md.json ) &
+  --args '{"search_query":"…","content_size":"high"}' > "$d/hits.json"
+jq -RR 'fromjson | fromjson' "$d/hits.json" | jq -r '.[].link' | head -2 > "$d/links"
+[ -s "$d/links" ] || { echo "search gave no links — rate limit or no hits, see Troubleshooting"; exit 1; }
+( mcporter call zai-reader webReader --args "{\"url\":\"$(sed -n 1p "$d/links")\"}" > "$d/source-1.md.json" ) &
+( mcporter call zai-reader webReader --args "{\"url\":\"$(sed -n 2p "$d/links")\"}" > "$d/source-2.md.json" ) &
 wait
+echo "$d"
 ```
 Parking on disk keeps the raw bytes out of context — the pattern behind the
 heaviest real sessions (research-llm-wiki: 114 reader calls; invest-research:
-finam/MOEX/dohod).
+finam/MOEX/dohod). The `[ -s ]` line is what stops a rate-limited search (a
+bare `[]`) from fanning out two reader calls with an empty `url`.
 
 ## ⚠️ Tool names are EXACT — the #1 agent error
 
@@ -153,7 +170,8 @@ Load these only when the task needs them — that's the whole point.
 | `Unknown MCP server 'X'` | not in `~/.mcporter/mcporter.json` — add it; `mcporter list` to verify |
 | `401` / auth error | `Z_AI_API_KEY` (vision env) or `Authorization` header (http servers) wrong in mcporter.json |
 | `429` / quota | rate/quota limit — wait and retry, or lower `content_size` |
-| search returns `[]` / string | not broken: double-encoded JSON — parse twice (see quirk above) |
+| search output is a string where an array is expected | not broken: double-encoded JSON — parse twice (see quirk above) |
+| search returns `MCP error -429 … Rate limit reached` or a bare `[]` right after a burst of calls | rate limit, not "no results" — sleep a few seconds and retry the same call. Check the exit status *and* the payload: the `MCP error` form fails, the `[]` form exits 0 with 5 bytes |
 | `Tool X not found` | name is exact — see the anti-pattern table; `mcporter list` shows the server, references/tools.md the tools |
 | `repo not found` on zread | `repo_name` is not a github.com `owner/repo` — other forges are not indexed |
 | Empty / truncated reader output | retry with `no_cache: true`, or raise `timeout`; some sites block bots |
