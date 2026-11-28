@@ -159,33 +159,37 @@ describe("the wasm engine (no host binary on PATH)", () => {
     }
   }, 60_000);
 
-  test("an engine that prints nothing is no answer: one debug line, fail-open", () => {
-    // A broken install of the dependency: the helper dies before it prints,
-    // exits 1 — the code that means "issues found" — and must not read as clean.
-    const bin = withoutHostShellcheck();
-    const copy = mkdtempSync(join(tmpdir(), "sg-silent-"));
-    try {
-      symlinkSync(join(import.meta.dir, "..", "..", "node_modules"), join(copy, "node_modules"));
-      copyFileSync(join(import.meta.dir, "index.ts"), join(copy, "index.ts"));
-      writeFileSync(join(copy, "wasm-lint.ts"), "process.exit(1);\n");
-      const script = `const gate = await import(${JSON.stringify(join(copy, "index.ts"))});\n${DRIVE}`;
-      const child = Bun.spawnSync([process.execPath, "-e", script], {
-        env: { ...process.env, PATH: bin, PI_SHELL_GATE_CONFIG: "/nonexistent", PI_SHELL_GATE_DEBUG: "1" },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const err = child.stderr.toString();
-      expect(child.exitCode).toBe(0);
-      expect(child.stdout.toString()).toMatch(/PASSED_UNCHECKED=25/);
-      // Fail-open comes from "no answer", never from a report that says clean.
-      expect(child.stdout.toString()).toMatch(/ANSWER=null/);
-      const warnings = err.match(/printed no JSON report/g) ?? [];
-      expect(warnings).toHaveLength(1);
-    } finally {
-      rmSync(bin, { recursive: true, force: true });
-      rmSync(copy, { recursive: true, force: true });
-    }
-  }, 60_000);
+  // A helper that dies before it prints: exit 1 is what a runtime that fails
+  // to load the module gives, exit 3 is the helper's own "no answer".
+  test.each(["process.exit(1);", "process.exit(3);"])(
+    "an engine that prints nothing (%s) is no answer: one debug line, fail-open",
+    (helper) => {
+      const bin = withoutHostShellcheck();
+      const copy = mkdtempSync(join(tmpdir(), "sg-silent-"));
+      try {
+        symlinkSync(join(import.meta.dir, "..", "..", "node_modules"), join(copy, "node_modules"));
+        copyFileSync(join(import.meta.dir, "index.ts"), join(copy, "index.ts"));
+        writeFileSync(join(copy, "wasm-lint.ts"), `${helper}\n`);
+        const script = `const gate = await import(${JSON.stringify(join(copy, "index.ts"))});\n${DRIVE}`;
+        const child = Bun.spawnSync([process.execPath, "-e", script], {
+          env: { ...process.env, PATH: bin, PI_SHELL_GATE_CONFIG: "/nonexistent", PI_SHELL_GATE_DEBUG: "1" },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const err = child.stderr.toString();
+        expect(child.exitCode).toBe(0);
+        expect(child.stdout.toString()).toMatch(/PASSED_UNCHECKED=25/);
+        // Fail-open comes from "no answer", never from a report that says clean.
+        expect(child.stdout.toString()).toMatch(/ANSWER=null/);
+        const warnings = err.match(/no answer|no JSON report/g) ?? [];
+        expect(warnings).toHaveLength(1);
+      } finally {
+        rmSync(bin, { recursive: true, force: true });
+        rmSync(copy, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 });
 
 describe("engine report", () => {

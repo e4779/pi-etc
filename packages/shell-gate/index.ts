@@ -266,6 +266,8 @@ export default function shellGate(pi: ExtensionAPI): void {
 
   pi.on("session_start", async () => {
     blockCounts.clear();
+    // One warning per session, not one per process.
+    wasmWarned = false;
   });
 
   pi.on("session_shutdown", async () => {
