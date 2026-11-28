@@ -45,13 +45,20 @@ export interface FabricMemoryConfig {
   sources?: FabricMemorySourceConfig[];
 }
 
-/** Defaults mirror the fork's DEFAULT_FABRIC_CONFIG.memory exactly; the
- * default index location (`${agentDir}/fabric/memory-index`) is applied by
+/** Mirror of the fork's DEFAULT_FABRIC_CONFIG.memory, except two budgets the
+ * fork sets too low for a real store (measured on 333 files, 486 MiB):
+ *  - maxEntryChars 2_000 → 100_000. At 2_000 a third of all transcript text
+ *    (half of the user text) sat outside the hot index and could not be
+ *    found; 100_000 leaves 0.06% and costs ~0.07 s and ~20 MiB per warm recall.
+ *  - maxSyncSourceBytes 512 MiB → 4 GiB. The engine charges each source byte
+ *    three times (six when hydrating), so 512 MiB skipped the oldest 152 of
+ *    333 sessions and every single session above 170 MiB.
+ * The default index location (`${agentDir}/fabric/memory-index`) is applied by
  * resolveIndexOptions in src/memory/request-context.ts, unchanged. */
 export const DEFAULT_MEMORY_CONFIG: FabricMemoryConfig = {
   enabled: true,
   maxSessions: 500,
-  maxEntryChars: 2_000,
+  maxEntryChars: 100_000,
   indexThinking: false,
   indexToolOutput: true,
   hotSessions: 50,
@@ -59,7 +66,7 @@ export const DEFAULT_MEMORY_CONFIG: FabricMemoryConfig = {
   maxColdVocabularyBytes: 512 * 1024,
   maxColdCacheBytes: 1024 * 1024,
   maxSyncSessions: 10_000,
-  maxSyncSourceBytes: 512 * 1024 * 1024,
+  maxSyncSourceBytes: 4 * 1024 * 1024 * 1024,
   maxCacheCleanupFiles: 100_000,
   regexMaxPatternBytes: 1_024,
   regexMaxHaystackTerms: 20_000,
@@ -245,7 +252,7 @@ const parseMemorySection = (memory: Record<string, unknown>): FabricMemoryConfig
     ),
     maxSyncSourceBytes: boundedInteger(
       memory.maxSyncSourceBytes,
-      DEFAULT_MEMORY_CONFIG.maxSyncSourceBytes ?? 512 * 1024 * 1024,
+      DEFAULT_MEMORY_CONFIG.maxSyncSourceBytes ?? 4 * 1024 * 1024 * 1024,
       1_024,
       8 * 1024 * 1024 * 1024,
     ),
