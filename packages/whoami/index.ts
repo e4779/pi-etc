@@ -54,66 +54,28 @@ const PROFILES: Array<{ match: RegExp; profile: ModelProfile }> = [
     },
   },
   {
-    match: /glm-5\.2/i,
-    profile: {
-      name: "GLM-5.2",
-      strengths: [
-        "Preserved Thinking (unique to GLM): reasoning_content carries across turns — reasoning continuity no other open model has; agentic by default",
-        "prompt style: high-level goals, NOT step-by-step micromanagement — give objective + context, let it plan",
-      ],
-    },
-  },
-  {
     match: /glm-4\.6v-flash/i,
     profile: {
-      name: "GLM-4.6V-Flash (free tier)",
-      strengths: ["free vision model: image understanding, screenshot triage"],
+      name: "GLM-4.6V-Flash",
+      strengths: ["vision model: image understanding, screenshot triage"],
     },
   },
   {
     match: /glm-4\.5-flash/i,
     profile: {
-      name: "GLM-4.5-Flash (free tier)",
-      strengths: ["free tier: light edits, classification, bulk background work — do not use for hard reasoning"],
+      name: "GLM-4.5-Flash",
+      strengths: ["light edits, classification, bulk background work — do not use for hard reasoning"],
     },
   },
   {
     match: /glm-5\.1|glm-4\.7/i,
-    profile: { name: "GLM (previous generation)", strengths: ["capable general coding model; server-side auto-routing sends 5.1/4.7 traffic to glm-5.3/flash"] },
-  },
-  {
-    match: /gigachat.*max/i,
-    profile: {
-      name: "GigaChat Max",
-      strengths: ["Sber's powerful model for complex, large-scale tasks", "strong Russian-language and RU-domain handling", "no native reasoning — keep reasoning external/incremental"],
-    },
-  },
-  {
-    match: /gigachat.*pro/i,
-    profile: {
-      name: "GigaChat Pro",
-      strengths: ["Sber's improved model, balanced quality and speed", "strong Russian-language handling", "no native reasoning — keep reasoning external/incremental"],
-    },
-  },
-  {
-    match: /gigachat-plus/i,
-    profile: {
-      name: "GigaChat Plus",
-      strengths: ["Sber model with extended context", "strong Russian-language handling", "no native reasoning — keep reasoning external/incremental"],
-    },
+    profile: { name: "GLM (previous generation)", strengths: ["capable general coding model"] },
   },
   {
     match: /GigaChat3\.5-432B/i,
     profile: {
-      name: "GigaChat 3.5 432B (Cloud.ru)",
+      name: "GigaChat 3.5",
       strengths: ["strong Russian-language and RU-domain handling", "fast interactive responses", "no native reasoning traces — keep reasoning external/incremental"],
-    },
-  },
-  {
-    match: /gigachat/i,
-    profile: {
-      name: "GigaChat",
-      strengths: ["Sber's fast, lightweight model for routine tasks", "strong Russian-language handling", "no native reasoning — keep reasoning external/incremental"],
     },
   },
   {
@@ -128,24 +90,6 @@ const PROFILES: Array<{ match: RegExp; profile: ModelProfile }> = [
     profile: {
       name: "DeepSeek V4",
       strengths: ["strong reasoning; brief instructions work, structure optional"],
-    },
-  },
-  {
-    match: /r1-distill/i,
-    profile: {
-      name: "DeepSeek R1-Distill (quantized)",
-      strengths: ["distilled reasoning model: good step-by-step deduction", "quantized — lower memory, slight quality trade-off", "text only"],
-    },
-  },
-  {
-    match: /qwen/i,
-    profile: {
-      name: "Qwen 3.8 27B",
-      strengths: [
-        "PROMPT-SENSITIVE (more than GLM/DeepSeek): use the 6-element framework (Context, Objective, Style, Tone, Audience, Response); be maximally explicit — Qwen infers less from context",
-        "Prompt Chaining > CoT for complex tasks: split into sequential messages, not single-shot; few-shot examples mandatory; separators (###, ===) help parse sections",
-        "limit tool list to 2-3 — Qwen worse at tool selection from large lists; tends verbose — add explicit length constraints; one main task per turn to avoid reasoning drift",
-      ],
     },
   },
 ];
