@@ -4,7 +4,7 @@ description: >-
   Socratic refinement sessions that grow a visual mindmap. Use when the user
   wants to think through, elaborate, or de-fog an idea, task, or project
   before execution — interview rounds with one question at a time, each round
-  growing a drawio mindmap canvas via the drawio MCP. Ends with a text outline
+  growing a drawio mindmap canvas. Ends with a text outline
   ready for downstream specs or task cards. Not for implementation work.
   RU: распарировать идею, продумать вслух до реализации, прояснить задачу вопросами.
 ---
@@ -22,7 +22,7 @@ and [../mindmap/references/drawio-recipe.md](../mindmap/references/drawio-recipe
 1. Canvas location: reuse an existing file the user names, or create
    `<project>/docs/grill/<topic>.drawio` (ask if unclear).
 2. Missing/empty → create the skeleton: one central node with the idea in
-   native mindmap styles (recipe, step "skeleton").
+   native mindmap styles (recipe, "Generation").
 3. If the file is open in draw.io Desktop, ask the user to SAVE before each
    of your write rounds — unsaved app edits clobber MCP writes and vice versa.
 
@@ -34,8 +34,11 @@ Each round:
    highest-leverage one — the answer that clears the most fog.
 2. Ask exactly ONE question. State your recommended answer with it, so the
    user can reply "yes/no". Never stack multiple questions in one message.
-3. On answer: update the canvas via drawio MCP — get_page, modify the cell
-   list, set_page. Add branches as nodes with cloned native mindmap styles.
+3. On answer: update the canvas — through the drawio MCP if one is
+   configured (`mcporter list drawio`): get_page, modify the cell list,
+   set_page; otherwise edit the .drawio XML directly and validate it with
+   the recipe's one-line parse (recipe, "QA loop"). Add branches as nodes
+   with cloned native mindmap styles.
    Resolved → settle the node; new fog → child nodes as questions-in-waiting.
 4. Narrate one line of what changed on the map.
 
@@ -59,7 +62,8 @@ reading order matters — both are legitimate layouts.
 
 When the frontier empties:
 
-1. Export PNG at `-s 2`, vision-check the layout, fix coordinates, re-export.
+1. Render if a path exists (recipe, "QA loop"): export PNG at `-s 2`,
+   vision-check the layout, fix coordinates, re-export.
 2. Extract the outline: walk the tree depth-first, emit an indented list.
 3. Offer downstream: code work → draft an OpenSpec proposal from the outline;
    other → task cards for agent dispatch.
