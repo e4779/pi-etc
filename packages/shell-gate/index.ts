@@ -37,7 +37,7 @@
  * Kill switch: PI_SHELL_GATE=off
  */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -189,7 +189,7 @@ function hostBinaryIssues(
   const base = cfg.suppressedCodes ?? DEFAULT_SUPPRESSED;
   const cmdExtra = opts?.command ? (cfg.commandSuppressedCodes ?? DEFAULT_CMD_SUPPRESSED) : [];
   const suppressed = new Set([...base, ...cmdExtra].map((c) => c.replace(/^SC/, "")));
-  let r: ReturnType<typeof spawnSync>;
+  let r: SpawnSyncReturns<string>; // spawned with encoding utf8: stdout is a string
   try {
     // "-" reads the script from stdin; exit 0 = clean, 1 = issues found.
     r = spawnSync("shellcheck", ["-f", "json", "-s", detectDialect(script), "-"], {
