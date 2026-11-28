@@ -2,7 +2,7 @@
  * co-author extension — auto-appends `Co-authored-by:` trailer to git commits.
  *
  * Intercepts `git commit` bash tool calls and appends
- *   --trailer "Co-authored-by: <Name> <model@<work-hub>>"
+ *   --trailer "Co-authored-by: <Name> <model@ai.local>"
  * based on the current model.id. Identity is resolved from
  * ~/.pi/agent/coauthors.json (model.id → { name, email }), with a
  * fallback derived from the model.id itself.

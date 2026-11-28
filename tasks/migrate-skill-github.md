@@ -8,7 +8,7 @@ Verdict OVERTURNED by operator 2026-11-19: DELETE.
 
 Same doctrine as gh-cli through mcp.github.* natives; written for a
 contour without gh installed ("Never gh CLI (not installed)"), and no
-machine has the github MCP server configured anymore (<host> mcporter:
+machine has the github MCP server configured anymore (mcporter lists
 chrome/mcpls/memos/zai only). gh-cli won the transport war.
 
 - [x] git rm skills/github/

@@ -35,7 +35,7 @@ status: done
 ## Verified
 
 - [x] Live probes: recall (ranked hits over the live session index),
-      outline (role=user skeleton), --source <laptop> (shared store),
+      outline (role=user skeleton), --source <another machine> (shared store),
       expand (stale_pointer on a live-written session = integrity
       binding working as designed)
 - [x] bun test: 67/67 green

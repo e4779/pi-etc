@@ -18,7 +18,7 @@ Verdicts already final (settings.json minus-lists die with this card):
 ## Done notes (2026-11-19)
 
 extensions/ emptied completely. co-author (never loaded) carried
-model@<work-hub> — a work-hub domain the first sanitize pass missed
-(different string than <employer>/<surname>); history re-scrubbed in the
-same session (second filter-branch pass, <work-hub> → <work-hub>).
+a work-hub placeholder domain the first sanitize pass missed (a
+different string than the work identity); history re-scrubbed in the
+same session (second filter-branch pass).
 Manifest now lists only packages/shell-gate + packages/whoami.

@@ -15,8 +15,8 @@ matter now.
 ## Checklist
 
 - [ ] LEAK AUDIT FIRST (non-negotiable): pi-fresh AGENTS.md/PLAN.md
-      mention machines (<host>) — run the same scan pi-etc got
-      (work email, LAN proxy IP, <host>/<laptop>) on the whole pi-fresh
+      name machines — run the same scan pi-etc got
+      (work identity, LAN addresses, machine names) on the whole pi-fresh
       history. Sanitize before anything merges into the public umbrella.
 - [ ] fREW merge recipe, history preserved: `git fetch
       ~/projects/pi-fresh` → branch → rearrange files under `docs/`
