@@ -1,0 +1,121 @@
+// Drives the real default export with a fake pi object — nothing is executed.
+// The config is pinned to a missing file, so what is tested is the defaults.
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.PI_SHELL_GATE_CONFIG = "/nonexistent";
+delete process.env.PI_SHELL_GATE;
+const gate = await import("./index.ts");
+
+type Block = { block?: boolean; reason?: string };
+type Handler = (event: unknown, ctx: unknown) => Promise<Block | undefined>;
+
+const toolCall = async (): Promise<Handler> => {
+  const handlers = new Map<string, Handler>();
+  gate.default({
+    on(event: string, handler: Handler) {
+      handlers.set(event, handler);
+      return () => undefined;
+    },
+  } as never);
+  return handlers.get("tool_call")!;
+};
+
+// Every command goes through one module-level valve Map: keep them unique.
+let n = 0;
+const bash = (command: string) =>
+  ({ type: "tool_call", toolName: "bash", toolCallId: `c${++n}`, input: { command } }) as never;
+const write = (path: string, text: string) =>
+  ({ type: "tool_call", toolName: "write", toolCallId: `w${++n}`, input: { path, text } }) as never;
+
+describe("retry valve", () => {
+  test("keys on the whole command: a changed tail is checked again, an identical retry passes", () => {
+    const head = `cat > /tmp/notes-${++n}.md <<'EOF'\n${"x".repeat(320)}\nEOF\n`;
+    const clean = `${head}wc -l /tmp/notes.md`;
+    const samePrefixBrokenTail = `${head}if [ x ; then echo "unterminated`;
+    expect(gate.shouldPassRepeat(clean)).toBe(false);
+    expect(gate.shouldPassRepeat(samePrefixBrokenTail)).toBe(false);
+    expect(gate.shouldPassRepeat(clean)).toBe(true);
+  });
+});
+
+describe("defaults, through the handler", () => {
+  test("what must stay blocked", async () => {
+    const call = await toolCall();
+    const cases: [string, RegExp][] = [
+      ["cd /tmp; ls", /SC2164/],
+      [`rm -rf $UNSET_DIR_${++n}/`, /SC(2086|2115)/],
+      ['echo "unterminated', /bash cannot parse/],
+      ["cat <<EOF\nno terminator", /SC\d+/],
+    ];
+    for (const [command, expected] of cases) {
+      const result = await call(bash(command), {});
+      expect(result?.block).toBe(true);
+      expect(result?.reason).toMatch(expected);
+    }
+  });
+
+  test("notes that fire on correct one-off commands do not block", async () => {
+    const call = await toolCall();
+    for (const command of [
+      `ls dir-${++n} | grep y`,
+      "echo '$HOME'",
+      "wc -l ./*.ts",
+      "cd /tmp && ls",
+      "true && echo ok || echo retry",
+    ]) {
+      expect((await call(bash(command), {}))?.block).toBeUndefined();
+    }
+  });
+
+  test(".sh writes keep the strictness the commands are forgiven for", async () => {
+    const call = await toolCall();
+    const result = await call(write(`/tmp/sg-${++n}.sh`, "#!/bin/bash\nls x | grep y\ncp $a $b\n"), {});
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toMatch(/SC2010/);
+    expect(result?.reason).toMatch(/SC2086/);
+  });
+});
+
+describe("shellcheck-wasm fallback (no host binary on PATH)", () => {
+  // The wasm engine of 0.3.3 dies every few lints; without the recovery each
+  // death let one dirty command through. Run in a child process so PATH and
+  // the module's cached engine state do not leak into the tests above.
+  test("a crashed lint does not let a dirty command through", () => {
+    const bin = mkdtempSync(join(tmpdir(), "sg-path-"));
+    for (const dir of (process.env.PATH ?? "").split(":")) {
+      if (!dir || !existsSync(dir)) continue;
+      for (const entry of readdirSync(dir)) {
+        if (entry === "shellcheck" || existsSync(join(bin, entry))) continue;
+        try {
+          symlinkSync(join(dir, entry), join(bin, entry));
+        } catch {
+          /* not linkable: not needed here */
+        }
+      }
+    }
+    const script = [
+      `const gate = await import(${JSON.stringify(join(import.meta.dir, "index.ts"))});`,
+      "const handlers = new Map();",
+      "gate.default({ on(ev, h) { handlers.set(ev, h); return () => {}; } });",
+      'console.log("HOST=" + (Bun.which("shellcheck") ?? "none"));',
+      "let passed = 0;",
+      "for (let i = 0; i < 25; i++) {",
+      '  const r = await handlers.get("tool_call")({ type: "tool_call", toolName: "bash", toolCallId: "x", input: { command: "cp $src" + i + " $dst" + i } }, {});',
+      "  if (!r?.block) passed++;",
+      "}",
+      'console.log("PASSED_UNCHECKED=" + passed);',
+    ].join("\n");
+    const child = Bun.spawnSync([process.execPath, "-e", script], {
+      env: { ...process.env, PATH: bin, PI_SHELL_GATE_CONFIG: "/nonexistent" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const out = child.stdout.toString();
+    expect(child.exitCode).toBe(0);
+    expect(out).toMatch(/HOST=none/);
+    expect(out).toMatch(/PASSED_UNCHECKED=0/);
+  }, 60_000);
+});

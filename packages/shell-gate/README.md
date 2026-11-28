@@ -15,16 +15,19 @@ is one turn, with SC codes in hand.
    broken heredocs, parse errors. The "unexpected EOF" class.
 2. ShellCheck — semantic layer (word splitting, quoting, `rm -rf` on empty
    variables). Host `shellcheck` binary first (BSD hosts ship it at
-   /usr/local/bin); `shellcheck-wasm` (npm dep of pi-etc) as the fallback
-   for machines without the binary, executed inside the pi bun runtime.
-   Skips silently when no engine is available.
+   /usr/local/bin); on a machine without it, `shellcheck-wasm` (this
+   package's npm dependency), run by `wasm-lint.ts` in a child process, one
+   per lint. In-process that runtime crashed after a run of back-to-back
+   lints and its crash could end the agent process; in its own process every
+   crash dies with the lint that caused it, which alone is skipped, silently.
 
 Both layers fail open: any internal error passes the command through.
 
 Bash commands start from a wider suppression list than `.sh` writes: the
 notes that fire on correct one-off commands (unused variables, bare globs,
-`ls | grep`, single-quoted `$x`, `cd x; …`) do not block a command, while
-word splitting and `rm -rf` on an unquoted variable still do. The list is
+`ls | grep`, single-quoted `$x`, `a && b || c`) do not block a command,
+while word splitting, `rm -rf` on an unquoted variable and `cd x; …` (a
+failed `cd` runs the next command in the wrong directory) still do. The list is
 `DEFAULT_CMD_SUPPRESSED` in `index.ts`; `commandSuppressedCodes` in the
 config replaces it.
 

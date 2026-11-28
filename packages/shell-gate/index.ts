@@ -10,10 +10,10 @@
  * Layers (fail-open everywhere — a broken gate never wedges the agent):
  *   1. bash --norc -n parse check. Always available; catches unbalanced
  *      quotes, broken heredocs, parse errors ("unexpected EOF" class).
- *   2. ShellCheck semantics: host `shellcheck` binary first (BSD hosts
- *      ship it at /usr/local/bin), shellcheck-wasm (npm dep of pi-etc) as
- *      the fallback for machines without the binary. Catches word
- *      splitting, unquoted variables, rm -rf on empty variables.
+ *   2. ShellCheck semantics: the host `shellcheck` binary first, or — on a
+ *      machine without it — `shellcheck-wasm`, run by wasm-lint.ts in a child
+ *      process, one per lint. Catches word splitting, unquoted variables,
+ *      rm -rf on empty variables.
  *
  * Blocked calls return { block: true, reason }. Escape hatch: prepend a
  * "# shellcheck disable=SCxxxx" directive line (a plain bash comment,
@@ -41,9 +41,9 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { LintOptions, LintResult } from "shellcheck-wasm";
 
 interface Issue {
   severity: string;
@@ -65,10 +65,6 @@ interface ShellGateConfig {
   suppressedCodes?: string[];
   commandSuppressedCodes?: string[];
 }
-
-type WasmInstance = {
-  lintWithOptions(script: string, options: LintOptions): Promise<LintResult[]>;
-};
 
 const DEFAULT_SUPPRESSED = ["SC1090", "SC1091", "SC2148"];
 // Commands only; `.sh` writes keep full strictness. The added codes fire on
@@ -126,172 +122,100 @@ function bashParseError(cmd: string): string | null {
   return out.length > 0 ? out.slice(0, 600) : "bash refused to parse the command";
 }
 
-let wasmInit: Promise<WasmInstance> | null = null;
-let wasmReset: (() => void) | null = null;
 let wasmWarned = false;
-
-let consolePatched = false;
-let origWarn: ((...a: unknown[]) => void) | null = null;
-let origLog: ((...a: unknown[]) => void) | null = null;
-const WASM_CHATTER = /^\[shellcheck std(?:out|err)\]/;
-
-/**
- * shellcheck-wasm wires the WASI fds to console.log/console.warn with
- * "[shellcheck stdout/stderr]" prefixes. In pi those calls render as error
- * events and shred the TUI. Drop exactly that prefix globally; every other
- * message passes through untouched. PI_SHELL_GATE_DEBUG=1 keeps the chatter.
- */
-export function patchConsole(): void {
-  if (consolePatched || process.env.PI_SHELL_GATE_DEBUG === "1") return;
-  origWarn = console.warn;
-  origLog = console.log;
-  console.warn = (...args: unknown[]) => {
-    if (WASM_CHATTER.test(String(args[0] ?? ""))) return;
-    origWarn?.(...args);
-  };
-  console.log = (...args: unknown[]) => {
-    if (WASM_CHATTER.test(String(args[0] ?? ""))) return;
-    origLog?.(...args);
-  };
-  consolePatched = true;
-}
 
 function warnOnce(msg: string): void {
   // Silent by default: console.error renders as an error event in the TUI.
   if (!wasmWarned && process.env.PI_SHELL_GATE_DEBUG === "1") {
-    wasmWarned = true;
     console.error("[shell-gate] " + msg);
   }
   wasmWarned = true;
 }
 
 /**
- * Host `shellcheck` binary — preferred engine (full version, no wasm init).
- * Returns issues (possibly empty), or undefined when no usable binary —
- * the caller falls back to the wasm engine. Fail-open on any error.
+ * Two engines behind one wire format — ShellCheck's JSON on stdout: the host
+ * `shellcheck` binary, or one child process per lint around `shellcheck-wasm`
+ * (wasm-lint.ts). The wasm runtime is not safe to keep inside the agent
+ * process: 0.3.3 crashes after a run of back-to-back lints and leaves
+ * unhandled rejections that end the process. Its own process per lint means
+ * every crash dies with the lint that caused it.
  */
-let hostAvailable: boolean | null = null;
+type Engine = "host" | "wasm";
+const WASM_LINT = fileURLToPath(new URL("./wasm-lint.ts", import.meta.url));
+let engine: Engine | undefined;
 
-function hostBinaryIssues(
-  script: string,
-  cfg: ShellGateConfig,
-  opts?: { command?: boolean },
-): Issue[] | undefined {
-  if (hostAvailable === null) {
-    let v: ReturnType<typeof spawnSync>;
+function resolveEngine(): Engine {
+  if (engine === undefined) {
+    let available = false;
     try {
-      v = spawnSync("shellcheck", ["--version"], { timeout: 5000, encoding: "utf8" });
+      const v = spawnSync("shellcheck", ["--version"], { timeout: 5000, encoding: "utf8" });
+      available = !v.error && v.status === 0;
     } catch {
-      v = { error: new Error("spawn failed") } as ReturnType<typeof spawnSync>;
+      /* no host binary */
     }
-    hostAvailable = !v.error && v.status === 0;
+    engine = available ? "host" : "wasm";
   }
-  if (!hostAvailable) return undefined;
-  const floor = SEVERITY_RANK[cfg.minSeverity ?? "info"] ?? SEVERITY_RANK.info;
-  const base = cfg.suppressedCodes ?? DEFAULT_SUPPRESSED;
-  const cmdExtra = opts?.command ? (cfg.commandSuppressedCodes ?? DEFAULT_CMD_SUPPRESSED) : [];
-  const suppressed = new Set([...base, ...cmdExtra].map((c) => c.replace(/^SC/, "")));
-  let r: SpawnSyncReturns<string>; // spawned with encoding utf8: stdout is a string
+  return engine;
+}
+
+/** One lint. undefined = no answer (the caller fails open), [] = clean. */
+function lint(script: string, cfg: ShellGateConfig): Issue[] | undefined {
+  const dialect = detectDialect(script);
+  let r: SpawnSyncReturns<string>;
   try {
-    // "-" reads the script from stdin; exit 0 = clean, 1 = issues found.
-    r = spawnSync("shellcheck", ["-f", "json", "-s", detectDialect(script), "-"], {
-      input: script,
-      timeout: 10000,
-      encoding: "utf8",
-    });
+    r =
+      resolveEngine() === "host"
+        ? // "-" reads the script from stdin; exit 0 = clean, 1 = issues found.
+          spawnSync("shellcheck", ["-f", "json", "-s", dialect, "-"], {
+            input: script,
+            timeout: 10000,
+            encoding: "utf8",
+          })
+        : spawnSync(process.execPath, [WASM_LINT, dialect, cfg.minSeverity ?? "info"], {
+            input: script,
+            timeout: 20000,
+            encoding: "utf8",
+          });
   } catch {
     return undefined;
   }
-  if (r.error || (r.status !== 0 && r.status !== 1)) return undefined;
+  if (r.error || (r.status !== 0 && r.status !== 1)) {
+    warnOnce(`${resolveEngine()} shellcheck gave no answer — semantic layer skipped for this call`);
+    return undefined;
+  }
   let parsed: Array<{ line?: number; column?: number; level?: string; code?: number; message?: string }>;
   try {
     parsed = JSON.parse(r.stdout || "[]");
   } catch {
+    warnOnce(`${resolveEngine()} shellcheck printed no JSON — semantic layer skipped for this call`);
     return undefined;
   }
-  const issues: Issue[] = (parsed ?? []).map((i) => ({
+  return (parsed ?? []).map((i) => ({
     severity: i.level ?? "style",
     line: i.line ?? 0,
     col: i.column ?? 0,
     message: i.message ?? "",
     code: "SC" + String(i.code ?? 0),
   }));
-  return issues.filter(
-    (i) => (SEVERITY_RANK[i.severity] ?? 0) >= floor && !suppressed.has(i.code.replace(/^SC/, "")),
-  );
 }
 
-async function getWasm(): Promise<WasmInstance | null> {
-  patchConsole();
-  if (!wasmInit) {
-    try {
-      const mod = await import("shellcheck-wasm");
-      wasmReset = () => mod.resetShellCheck();
-      wasmInit = mod.createShellCheck();
-    } catch {
-      wasmInit = null;
-    }
-  }
-  if (!wasmInit) {
-    warnOnce("shellcheck-wasm unavailable — semantic layer skipped, parse layer stays active");
-    return null;
-  }
-  try {
-    return await wasmInit;
-  } catch {
-    wasmInit = null;
-    warnOnce("shellcheck-wasm failed to initialise — semantic layer skipped");
-    return null;
-  }
-}
-
-function toIssues(results: LintResult[]): Issue[] {
-  return results.map((r) => ({
-    severity: r.severity,
-    line: r.line,
-    col: r.column,
-    message: r.message,
-    code: "SC" + String(r.code),
-  }));
-}
-
-/** Returns issues, or null when no engine is available (fail-open). */
+/** Returns issues, or null when no engine answered (fail-open). */
 export async function shellCheckIssues(
   script: string,
   cfg: ShellGateConfig,
   opts?: { command?: boolean },
 ): Promise<Issue[] | null> {
-  const host = hostBinaryIssues(script, cfg, opts);
-  if (host !== undefined) return host;
-  const inst = await getWasm();
-  if (!inst) return null;
+  const issues = lint(script, cfg);
+  if (issues === undefined) return null;
   const floor = SEVERITY_RANK[cfg.minSeverity ?? "info"] ?? SEVERITY_RANK.info;
   const base = cfg.suppressedCodes ?? DEFAULT_SUPPRESSED;
   const cmdExtra = opts?.command ? (cfg.commandSuppressedCodes ?? DEFAULT_CMD_SUPPRESSED) : [];
   const suppressed = new Set([...base, ...cmdExtra].map((c) => c.replace(/^SC/, "")));
-  const options: LintOptions = {
-    shell: detectDialect(script) as LintOptions["shell"],
-    severity: (cfg.minSeverity as LintOptions["severity"]) ?? "info",
-  };
-  try {
-    const results = await inst.lintWithOptions(script, options);
-    return toIssues(results).filter(
-      (i) => (SEVERITY_RANK[i.severity] ?? 0) >= floor && !suppressed.has(i.code.replace(/^SC/, "")),
-    );
-  } catch {
-    // A crashed instance keeps throwing for the rest of the process, and the
-    // module caches it: drop both so the next call builds a fresh one instead
-    // of failing open for good.
-    wasmInit = null;
-    try {
-      wasmReset?.();
-    } catch {
-      /* nothing to reset */
-    }
-    warnOnce("shellcheck lint call failed — skipping this check");
-    return null;
-  }
+  return issues.filter(
+    (i) => (SEVERITY_RANK[i.severity] ?? 0) >= floor && !suppressed.has(i.code.replace(/^SC/, "")),
+  );
 }
+
 
 export function formatReason(what: string, issues: Issue[], maxIssues: number): string {
   const shown = issues.slice(0, Math.max(1, maxIssues));
@@ -332,11 +256,6 @@ export default function shellGate(pi: ExtensionAPI): void {
 
   pi.on("session_shutdown", async () => {
     blockCounts.clear();
-    if (consolePatched && origWarn && origLog) {
-      console.warn = origWarn;
-      console.log = origLog;
-    }
-    consolePatched = false;
   });
 
   pi.on("tool_call", async (event) => {
