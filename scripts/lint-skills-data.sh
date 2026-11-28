@@ -222,6 +222,29 @@ if [ -e "$SKILLS/shell-taste/references/wild-taxonomy.md" ]; then
 	fi
 fi
 
+# manifest <-> disk: a skill ships only when the directory and its pi.skills entry
+# both exist; a miss either way would ship a broken package (or drop a skill)
+# with a green lint. Entries and directory names carry no spaces.
+skills_pkg="$ROOT/packages/skills"
+if [ -f "$skills_pkg/package.json" ]; then
+	manifest_issues=$(node -e '
+		const fs = require("node:fs"), path = require("node:path");
+		const dir = process.argv[1];
+		const listed = (JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).pi || {}).skills || [];
+		for (const entry of listed) {
+			if (!fs.existsSync(path.join(dir, entry, "SKILL.md"))) console.log("missing:" + entry);
+		}
+		for (const name of fs.readdirSync(dir)) {
+			if (fs.existsSync(path.join(dir, name, "SKILL.md")) && !listed.includes("./" + name)) console.log("unlisted:" + name);
+		}' "$skills_pkg")
+	for issue in $manifest_issues; do
+		case $issue in
+		missing:*) fail "pi.skills entry '${issue#missing:}' has no SKILL.md" ;;
+		unlisted:*) fail "skill directory '${issue#unlisted:}' is not in pi.skills" ;;
+		esac
+	done
+fi
+
 if [ "$fails" -eq 0 ]; then
 	echo "lint-skills: OK (strict: $STRICT_SKILLS)"
 	exit 0

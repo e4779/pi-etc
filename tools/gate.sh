@@ -23,6 +23,15 @@ for f in $(printf '%s\n' "$staged" | grep '\.sh$' || true); do
 	}
 done
 
+# scripts: a syntax check for the JS files tsc never reads — .mjs, .js and
+# the extensionless launchers and skill scripts (a basename without a dot)
+for f in $(printf '%s\n' "$staged" | grep -E -e '^packages/(.*/)?[^/.][^/.]*$' -e '^packages/(.*/)?[^/.][^/]*\.(mjs|js)$' || true); do
+	node --check "$f" >/dev/null 2>&1 || {
+		echo "gate: FAIL node --check: $f" >&2
+		fail=1
+	}
+done
+
 # types: one source file can break any package, so the workspace is checked whole
 if printf '%s\n' "$staged" | grep -Eq '^packages/.*\.(ts|mjs)$'; then
 	npm run --silent typecheck || {
