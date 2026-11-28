@@ -47,11 +47,14 @@ The most common error: `Nested mappings are not allowed in compact mappings at l
 
 ## Validation
 
-**Always validate before committing.** `skills-ref` is installed globally:
+**Always validate before committing.** The repository does not install the
+validator: `npm run lint:skills` has `npx` fetch a pinned copy
+(`skills-ref@0.1.5`) for each skill file, so there is nothing on a machine to
+keep in step.
 
 ```bash
-# Single skill
-skills-ref validate path/to/SKILL.md
+# Single skill — the standalone command
+npx -y skills-ref@0.1.5 validate path/to/SKILL.md
 
 # All skills in pi-etc — from the repository root
 npm run lint:skills
@@ -68,7 +71,7 @@ Exit 0 = valid. Any other exit = read the error, fix, re-validate.
 1. Create directory: `packages/skills/<name>/SKILL.md` in pi-etc (name = kebab-case; elsewhere any directory holding a `SKILL.md`)
 2. Write frontmatter with `name` + `description` (quote if needed)
 3. Write the skill body — instructions, triggers, examples
-4. Validate: `skills-ref validate packages/skills/<name>/SKILL.md`
+4. Validate: the standalone command under Validation, on `packages/skills/<name>/SKILL.md`
 5. Add `"./<name>"` to `pi.skills` in `packages/skills/package.json`: that list is the package's inventory and pi loads only what it names — an unlisted skill directory is installed nowhere, whatever the repo contains
 6. `npm run lint:skills` from the repository root checks all skills together
 7. Commit
