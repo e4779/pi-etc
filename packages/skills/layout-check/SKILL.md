@@ -14,11 +14,8 @@ Verify CSS layout using **exact element coordinates** instead of screenshots. Th
 - `evaluate_script` — executes `layoutProbe` in the browser
 - `take_snapshot` — gets element UIDs for uid-based checks (Step 3)
 
-If your agent doesn't have Chrome DevTools MCP, install it first:
-```bash
-# For pi:
-npm install -g @anthropic/chrome-devtools-mcp
-```
+Missing or failing? Tool schemas, pitfalls and troubleshooting live in the
+`chrome-devtools` skill (same `@e4779/skills` package) — start there.
 
 ## When to Use This Skill
 
@@ -45,8 +42,11 @@ Use `layout-check` to:
 Before first use, **read the script file**. You'll paste its contents into every `evaluate_script` call.
 
 ```
-read skills/layout-check/scripts/layoutProbe.mjs
+read <skill-dir>/scripts/layoutProbe.mjs
 ```
+
+`<skill-dir>` is the directory of this SKILL.md — wherever the `@e4779/skills`
+package is installed on the machine. It is not a path inside a repository.
 
 Save the content — you'll insert it in each `evaluate_script` call.
 
@@ -337,8 +337,9 @@ Look at Issues for `overlap=` or `voverlap=`.
 |---------|----------|
 | Empty Elements table | Check selectors. Run `document.querySelectorAll('.your-selector')` in browser console |
 | No Relations section | Need at least 2 elements. Check `relations: true` |
-| Wrong coordinates | Elements might be hidden (display:none) — coordinates are 0 |
+| An element is missing from the table | It is not rendered (`display:none` gives a zero rect) — such elements are skipped, they carry no layout |
 | `layoutProbe is not defined` | Forgot to paste code from `layoutProbe.mjs` into function body |
+| `layoutProbe: 1000 elements match, the cap is 60` | Relations are computed for every pair (n²). At most 60 elements per call: narrow the selectors — one row or column of the table instead of the whole table — or pass fewer `elements` |
 | Too many misalign | Increase `threshold` (e.g., `threshold: 5`) |
 
 ---
