@@ -290,14 +290,17 @@ export function formatReason(what: string, issues: Issue[], maxIssues: number): 
  * diagnostics if dirty). An IDENTICAL retry passes unchecked — the model
  * already got its lesson, and re-blocking the same string only spams the
  * TUI event tail and burns turns. A genuinely fixed command has a different
- * string and gets checked fresh. Counters reset per session.
+ * string and gets checked fresh.
+ *
+ * The key is the whole command and every call counts, clean or blocked: only
+ * a byte-identical repeat skips both layers. The counters are module state,
+ * cleared on session_start and session_shutdown.
  */
 const blockCounts = new Map<string, number>();
 
 export function shouldPassRepeat(cmd: string): boolean {
-  const key = cmd.slice(0, 300);
-  const n = (blockCounts.get(key) ?? 0) + 1;
-  blockCounts.set(key, n);
+  const n = (blockCounts.get(cmd) ?? 0) + 1;
+  blockCounts.set(cmd, n);
   return n > 1;
 }
 
