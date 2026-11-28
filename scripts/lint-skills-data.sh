@@ -23,7 +23,6 @@ set -eu
 
 ROOT=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 SKILLS="$ROOT/packages/skills"
-ATLAS=${ATLAS_ROOT:-"$HOME/projects/shell-atlas"}
 STRICT_SKILLS=${STRICT_SKILLS:-"shell-taste"}
 MAX_SKILL_LINES=100
 MAX_DESC_CHARS=1024
@@ -127,7 +126,7 @@ check_desc() {
 # every path-like token in SKILL.md body must resolve on disk.
 # candidates: ~/..., known prefixes (references|work|scripts|skills)/...,
 # or any slashed token whose last segment carries an extension (work/cards.toon).
-# relative tokens are tried against: skill dir, repo root, atlas root.
+# relative tokens are tried against: skill dir, repo root.
 # system-absolute prose paths (etc/..., bin/..., usr/...) are machine-dependent
 # and are NOT gate targets — they are dropped after extraction.
 check_paths() {
@@ -151,13 +150,13 @@ check_paths() {
 		/*) [ -e "$tok" ] || fail "$s: path '$tok' does not exist" ;;
 		*)
 			found=0
-			for base in "$skilldir" "$ROOT" "$ATLAS"; do
+			for base in "$skilldir" "$ROOT"; do
 				[ -e "$base/$tok" ] && {
 					found=1
 					break
 				}
 			done
-			[ "$found" -eq 1 ] || fail "$s: path '$tok' does not exist (skilldir|repo|atlas)"
+			[ "$found" -eq 1 ] || fail "$s: path '$tok' does not exist (skilldir|repo)"
 			;;
 		esac
 	done
