@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// mcpls-apply — apply text edits returned by mcpls rename_symbol / format_document.
+// Input: JSON from the tool result — {changes: [{uri, edits: [...]}]}, a bare
+// changes array, or {uri, edits: [...]}.
+// A format_document result carries no uri (mcpls 0.9.1 returns {edits} only):
+// add it first — jq --arg uri "file://$PWD/<file>" '. + {uri: $uri}'.
+// Positions are 1-based line/character (mcpls normalizes the LSP's 0-based
+// ones); characters are UTF-16 code units (node strings are UTF-16 — no
+// conversion needed).
+// Usage: mcpls-apply [--dry-run] [file.json]   (stdin when no file)
+// Exit: 0 applied (or dry-run), 2 bad input.
+// After applying, verify with rg — rename can miss macro/generated usages.
+const fs = require('node:fs');
+
+let dry = false, arg = null;
+for (const a of process.argv.slice(2)) {
+  if (a === '--dry-run' || a === '-n') dry = true;
+  else arg = a;
+}
+const raw = arg ? fs.readFileSync(arg, 'utf8') : fs.readFileSync(0, 'utf8');
+let doc;
+try { doc = JSON.parse(raw); } catch (e) {
+  console.error('mcpls-apply: bad JSON: ' + e.message);
+  process.exit(2);
+}
+if (doc.positions_degraded) {
+  console.error('mcpls-apply: WARNING — positions_degraded on input; offsets may be inexact');
+}
+const changes = Array.isArray(doc) ? doc
+  : Array.isArray(doc.changes) ? doc.changes
+  : Array.isArray(doc.edits) ? [{ uri: doc.uri, edits: doc.edits }]
+  : null;
+if (!changes) {
+  console.error('mcpls-apply: no `changes`/`edits` in input — pass the rename_symbol result JSON');
+  process.exit(2);
+}
+const toPath = uri => decodeURIComponent(uri.replace(/^file:\/\//, ''));
+const offsetsOf = lines => {
+  const acc = [0];
+  for (let i = 0; i < lines.length; i++) acc.push(acc[i] + lines[i].length + 1);
+  return acc;
+};
+let total = 0;
+for (const change of changes) {
+  const path = toPath(change.uri);
+  const edits = change.edits || [];
+  if (!edits.length) continue;
+  let text = fs.readFileSync(path, 'utf8');
+  const lines = text.split('\n');
+  const off = offsetsOf(lines);
+  const sorted = [...edits].sort((a, b) =>
+    a.range.start.line - b.range.start.line ||
+    a.range.start.character - b.range.start.character).reverse();
+  let n = 0;
+  for (const e of sorted) {
+    const s = off[e.range.start.line - 1] + e.range.start.character - 1;
+    const t = off[e.range.end.line - 1] + e.range.end.character - 1;
+    if (s > t || t > text.length) {
+      console.error(`mcpls-apply: skipping bad range in ${path}: ${JSON.stringify(e.range)}`);
+      continue;
+    }
+    text = text.slice(0, s) + e.new_text + text.slice(t);
+    n++;
+  }
+  if (!dry && n) fs.writeFileSync(path, text);
+  console.log(`${dry ? '[dry] ' : ''}${path}: ${n} edits applied`);
+  total += n;
+}
+console.log(`total: ${total} edits${dry ? ' (dry-run, nothing written)' : ''}; verify: rg the new symbol`);

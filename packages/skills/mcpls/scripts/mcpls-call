@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// mcpls-call — one-shot MCP client for the local mcpls bridge (MCP<->LSP).
+// Why not `mcporter call mcpls.*`: mcporter fires tools/call within ms of
+// the spawn and never retries — always before the ~100ms LSP init; mcpls
+// answers -32051 "wait and retry" and mcporter treats it as terminal. Here
+// the session persists, so the in-session retry lands after the LSP server
+// is warm.
+// Usage: mcpls-call TOOL [key=value ...]   (cwd = mcpls workspace)
+// `mcpls` is looked up on PATH.
+// Debug: MCPLS_CALL_DEBUG=1
+// Exit: 0 answer on stdout (a rejected argument list comes back there as text,
+//       also exit 0), 1 mcpls error on stderr, 2 usage, 127 mcpls not on PATH.
+const { spawn } = require('node:child_process');
+const tool = process.argv[2];
+if (!tool || tool.startsWith('-')) {
+  console.error('usage: mcpls-call TOOL [key=value ...]');
+  process.exit(2);
+}
+const args = {};
+for (const a of process.argv.slice(3)) {
+  const i = a.indexOf('=');
+  if (i < 1) { console.error('bad arg: ' + a); process.exit(2); }
+  let v = a.slice(i + 1);
+  if (/^-?\d+(\.\d+)?$/.test(v)) v = Number(v);
+  else if (v === 'true' || v === 'false') v = v === 'true';
+  args[a.slice(0, i)] = v;
+}
+const debug = !!process.env.MCPLS_CALL_DEBUG;
+const p = spawn('mcpls', [], {
+  stdio: ['pipe', 'pipe', debug ? 'inherit' : 'ignore'],
+  cwd: process.cwd(),
+});
+// ENOENT: not on PATH. EACCES: found, not executable
+p.on('error', e => {
+  console.error(`mcpls-call: cannot start mcpls (${e.code}) — it must be on PATH. Install: cargo install mcpls --locked`);
+  process.exit(127);
+});
+let id = 0, buf = '';
+const waiters = new Map();
+const send = (method, params) => new Promise(res => {
+  const i = ++id; waiters.set(i, res);
+  p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n');
+});
+p.stdout.on('data', d => {
+  buf += d.toString();
+  let nl;
+  while ((nl = buf.indexOf('\n')) >= 0) {
+    const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+    if (!line) continue;
+    let m; try { m = JSON.parse(line); } catch { continue; }
+    if (m.id && waiters.has(m.id)) { waiters.get(m.id)(m); waiters.delete(m.id); }
+  }
+});
+p.on('exit', c => { console.error('mcpls exited unexpectedly: ' + c); process.exit(1); });
+(async () => {
+  const deadline = Date.now() + 25000;
+  await send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mcpls-call', version: '1' } });
+  p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  for (let attempt = 1; ; attempt++) {
+    const r = await send('tools/call', { name: tool, arguments: args });
+    if (!r.error) {
+      const sc = r.result && r.result.structuredContent;
+      if (sc !== undefined) console.log(JSON.stringify(sc, null, 1));
+      else if (r.result && r.result.content) console.log(r.result.content.map(c => c.text || '').join('\n'));
+      else console.log(JSON.stringify(r.result));
+      p.kill(); process.exit(0);
+    }
+    const retryable = r.error.code === -32051 || /still initializing/i.test(r.error.message || '');
+    if (!retryable || Date.now() > deadline) {
+      console.error('mcpls error: ' + JSON.stringify(r.error));
+      p.kill(); process.exit(1);
+    }
+    if (debug) console.error('[retry ' + attempt + '] ' + r.error.message);
+    await new Promise(w => setTimeout(w, 400));
+  }
+})();
