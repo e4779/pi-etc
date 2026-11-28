@@ -14,19 +14,27 @@ changes; the bytes stay on disk.
 
 Park in one directory per session. Fixed names such as `/tmp/r.md` were
 shared by every concurrent session on the machine, so one session's recall
-overwrote another's. Every recipe below assumes `d` is set — a new shell
-needs the first line again.
+overwrote another's. Every bash call is a fresh shell, so each block below
+sets `d` again. pi passes `PI_SESSION_ID` to bash (on by default in 1.5): it
+is stable for the whole session and differs per session and subagent, so the
+directory below is one per session and needs no path copying between calls.
 
-    d=$(mktemp -d)
+    d=/tmp/pi-recall/$PI_SESSION_ID; mkdir -p "$d"   # first line of every block that parks files
     pi-recall recall 'pi-durable chord WP8' --scope global --limit 20 > "$d/r.md"
     grep -E '^\[' "$d/r.md" | head            # ranked hits: id=, score, snippet
-    sed -n '12,40p' "$d/r.md"                 # read any slice on demand
+    sed -n '12,40p' "$d/r.md"                 # read any slice on demand, from any later call too
     pi-recall outline session=<sid> | head -30    # foreign session skeleton (0.3.0+)
     pi-recall outline session=<sid> role=user     # the jq select(role==user) idiom, encoded
 
+Where `PI_SESSION_ID` is empty (the exposeSessionEnvironment option is off),
+fall back to `d=$(mktemp -d)` per block and never read a parked file from a
+later call.
+
 ## Two-step idiom: recall navigates, expand reads
 
+    d=/tmp/pi-recall/$PI_SESSION_ID; mkdir -p "$d"
     pi-recall recall 'contour guard vitest' --scope global --limit 5 > "$d/r.md"
+    grep -E '^\[' "$d/r.md" | head             # pick a hit; the next call opens with the same first line
     pi-recall expand id=<8-hex id from a hit> > "$d/e.md"
     wc -c "$d/e.md"; sed -n '1,60p' "$d/e.md"  # long entries — read in chunks
 
@@ -35,18 +43,21 @@ textOffset hint it prints). Never grep session JSONL by hand.
 
 ## Recipe 1 — topic dig before domain work
 
+    d=/tmp/pi-recall/$PI_SESSION_ID; mkdir -p "$d"
     pi-recall recall 'shell-lab fabric-exec выкорчёвывание' --scope global --limit 20 > "$d/r.md"
     grep -E '^\[' "$d/r.md" | head            # pick hits by score + snippet
     pi-recall expand id=<hex> > "$d/e.md"     # full entries for the chosen ones
 
 ## Recipe 1b — open a foreign session by id (the "look at session X" case)
 
+    d=/tmp/pi-recall/$PI_SESSION_ID; mkdir -p "$d"
     pi-recall outline session=<sid> | head -30     # ordered skeleton: index/type/role/tool/preview
     pi-recall outline session=<sid> role=user      # only user rows — the jq select idiom, encoded
     pi-recall expand session=<sid> idx=<picked indices> > "$d/e.md"   # full entries at the picked points
 
 ## Recipe 2 — read a known long entry in chunks
 
+    d=/tmp/pi-recall/$PI_SESSION_ID; mkdir -p "$d"
     pi-recall expand session=<path|sid> idx=146 maxChars=20000 > "$d/e.md"
     wc -c "$d/e.md"                           # total size, then slice:
     sed -n '1,80p' "$d/e.md"                  # head, continue with next ranges
@@ -82,6 +93,7 @@ level deeper, so recall does not rank them. What works:
       {"memory": {"sources": [{"id": "nested", "kind": "fs",
                                "root": "/home/<you>/.pi/agent/sessions"}]}}
 
+      d=/tmp/pi-recall/$PI_SESSION_ID; mkdir -p "$d"
       pi-recall recall <terms> --source nested --limit 20 > "$d/r.md"
       pi-recall expand session=<sid from a hit> idx=<idx from the hit> > "$d/e.md"
 
