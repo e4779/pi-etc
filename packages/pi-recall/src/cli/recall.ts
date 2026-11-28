@@ -21,6 +21,24 @@ const recallCache = async (): Promise<MemoryRequestCache> => {
   return defaultCache;
 };
 
+/** An absent sessions root would otherwise answer from an empty corpus with
+ *  a green exit, which reads as "nothing in memory". A source-qualified call
+ *  reads elsewhere and skips the check. */
+export const assertSessionsRoot = (
+  args: Record<string, unknown>,
+  context: MemoryProviderContext,
+): void => {
+  if (typeof args.source === "string" && args.source.length > 0) return;
+  const sessionsRoot = join(context.agentDir, "sessions");
+  let present = false;
+  try {
+    present = statSync(sessionsRoot).isDirectory();
+  } catch {
+    /* absent */
+  }
+  if (!present) throw new Error(`no sessions directory at ${sessionsRoot}`);
+};
+
 export const runRecall = async (
   rawArgs: Record<string, unknown>,
   context: MemoryProviderContext,
@@ -30,18 +48,7 @@ export const runRecall = async (
   const args = normalizeMemoryArgs("recall", rawArgs);
   const sourceQualified = typeof args.source === "string" && args.source.length > 0;
   const scope = typeof args.scope === "string" ? args.scope.trim() : undefined;
-  if (!sourceQualified) {
-    // An absent sessions root would otherwise answer from an empty corpus with
-    // a green exit, which reads as "nothing in memory".
-    const sessionsRoot = join(context.agentDir, "sessions");
-    let present = false;
-    try {
-      present = statSync(sessionsRoot).isDirectory();
-    } catch {
-      /* absent */
-    }
-    if (!present) throw new Error(`no sessions directory at ${sessionsRoot}`);
-  }
+  assertSessionsRoot(args, context);
   const requestCache = cache ?? (await recallCache());
   const invocation = {
     update: () => undefined,
