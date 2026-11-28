@@ -12,7 +12,7 @@ Close the 20 findings of the 2026-11-28 audit of this repository.
 
 Ticked means closed on main. Unticked means still open, with the reason.
 
-- [ ] 1 leak in a public repo — tree neutralized (25ac56e, 1d0b72b), machine wiring moved to the private machine profile; the history was rewritten on 2026-11-28 (see Notes). OPEN: the npm tarballs published before that day still carry the old text, and npm refuses an unpublish later than 72 h after publication.
+- [ ] 1 leak in a public repo — tree neutralized (25ac56e, 1d0b72b), machine wiring moved to the private machine profile; the history was rewritten on 2026-11-28 (see Notes). OPEN: the npm tarballs published before that day still carry the old text, and npm refuses an unpublish later than 72 h after publication. Both hosts also still serve the rewritten-away commits to anyone who knows a full hash, until they collect garbage or the repositories are recreated.
 - [x] 2 type-check — the root tsconfig covers the extension packages, `npm run typecheck` adds pi-recall, `npm test` runs every suite (fcd5cdc); the CLI body moved under src so tsc reads it (95dcb81).
 - [x] 3 shell-gate retry valve — keyed on the whole command (0dd16a5), pinned by a test (073c364).
 - [x] 4 shell-gate info-level blocks — noisy notes suppressed for commands only (fc8ae34); SC2164 keeps blocking (e3e7c7c); the wasm engine runs in a child process, one per lint (073c364); it reports every severity like the host binary, and an engine that answers nothing is no answer (c7e5106, f354e83, 94529c3, 2616dcd, 705e27e).
@@ -79,6 +79,18 @@ Ticked means closed on main. Unticked means still open, with the reason.
   was left as it was. Every hash before this bullet changed with it, and the
   card carries the new ones. Then the five packages were bumped — 0.2.0,
   pi-recall 0.5.0 — for the publish that a push to main runs.
+- The release of 2026-11-28. The first publish run refused four names
+  with `ENEEDAUTH`: their trusted-publisher registrations had been made
+  on 2026-11-20 but never validated by a publish, so npm expired them;
+  `skills` was validated the day it was registered. The workflow now
+  publishes each package on its own and lists what npm refused. After the
+  operator re-registered the four, one run published them all — 0.2.0 for
+  skills, shell-gate, whoami and co-author, 0.5.0 for pi-recall, each with
+  provenance — and the pins moved in the machine profiles. For the next
+  release: re-register right before publishing. One harness quirk met on
+  the way: `pi update` skips exact versions by design, so it reports a
+  changed pin as already up to date; `pi install <source>` applies it, and
+  a plain start installs it too.
 - The wasm fallback of shell-gate was unsafe inside the agent process: it
   crashed after back-to-back lints, and a dropped crashed instance left an
   unhandled rejection that ended the process. It now runs one lint per child
