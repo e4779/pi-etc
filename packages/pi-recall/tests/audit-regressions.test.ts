@@ -157,6 +157,13 @@ describe("scope and store validation", () => {
     expect(new TextDecoder().decode(proc.stderr)).toContain(
       `pi-recall: no sessions directory at ${path.join(store.root, "no-such-agent", "sessions")}`,
     );
+
+    // A path that exists but is not a session file is not a corpus either:
+    // the engine accepts only *.jsonl paths and would answer an empty page.
+    const notASession = runBin(store, "recall", "zetaqux", "--scope", `session:${store.cwd}`);
+    expect(notASession.code).toBe(1);
+    expect(notASession.stdout).toBe("");
+    expect(notASession.stderr).toBe(`pi-recall: no session file matches ${store.cwd}\n`);
   });
 });
 
