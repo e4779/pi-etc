@@ -21,6 +21,13 @@ is one turn, with SC codes in hand.
 
 Both layers fail open: any internal error passes the command through.
 
+Bash commands start from a wider suppression list than `.sh` writes: the
+notes that fire on correct one-off commands (unused variables, bare globs,
+`ls | grep`, single-quoted `$x`, `cd x; …`) do not block a command, while
+word splitting and `rm -rf` on an unquoted variable still do. The list is
+`DEFAULT_CMD_SUPPRESSED` in `index.ts`; `commandSuppressedCodes` in the
+config replaces it.
+
 ## What it does NOT catch
 
 Syntactically clean but operationally dangerous commands (`git clean -fd`,

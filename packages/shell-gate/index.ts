@@ -31,6 +31,8 @@
  *     "scriptSuffixes": [".sh"],
  *     "minWriteLines": 3,
  *     "suppressedCodes": ["SC1090", "SC1091", "SC2148"]
+ *     // commandSuppressedCodes: codes suppressed for bash commands only
+ *     // (.sh writes keep full strictness); replaces DEFAULT_CMD_SUPPRESSED
  *   }
  * Kill switch: PI_SHELL_GATE=off
  */
@@ -69,7 +71,11 @@ type WasmInstance = {
 };
 
 const DEFAULT_SUPPRESSED = ["SC1090", "SC1091", "SC2148"];
-const DEFAULT_CMD_SUPPRESSED = ["SC2154", "SC2012", "SC1083", "SC2009"];
+// Commands only; `.sh` writes keep full strictness. The added codes fire on
+// correct one-off agent commands (single-quoted `$x`, bare globs, unused
+// variables, `ls | grep`, `a && b || c`, `cd x; ...`). Word splitting
+// (SC2086) and `rm -rf /` (SC2115) must never land here.
+const DEFAULT_CMD_SUPPRESSED = ["SC2154", "SC2012", "SC1083", "SC2009", "SC2016", "SC2035", "SC2034", "SC2010", "SC2015", "SC2164"];
 const SEVERITY_RANK: Record<string, number> = { style: 0, info: 1, warning: 2, error: 3 };
 // `=` included: shellcheck flags metachar-free commands too (SC2284 on bare
 // `==` words, e.g. `echo ===SEP===`), so skipTrivial must not hide them.
