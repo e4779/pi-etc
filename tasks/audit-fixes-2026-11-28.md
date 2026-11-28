@@ -69,11 +69,12 @@ Ticked means closed on main. Unticked means still open, with the reason.
 Five review rounds found a new way for mcpls-apply to write the wrong
 bytes in each pass (a stale range, a line past the end, a lone CR, a
 duplicate edit). The fifth left five items open; all of them closed with
-the script (95ef0a1). The skill now documents two doors — `mcporter call
-mcpls.<tool>` with the project-level entry that keeps a session, and a
-one-shot client when the machine has one — and how to apply edits by
-hand; both doors and the hand-applied flow were run against the
+the script (95ef0a1). The skill now documents one door — `mcporter call
+mcpls.<tool>` with the project-level entry that keeps a session (the
+operator's own setup: a mcporter config in the project) — and how to apply
+edits by hand; the door and the hand-applied flow were run against the
 TypeScript language server.
 
-Outside this repository: the machine's toolbelt still holds the original
-`mcpls-apply` (65 lines, no validation) next to `mcpls-call`.
+Outside this repository: the operator removed the toolbelt's `mcpls-apply`
+and `mcpls-call` on 2026-11-28. `mcpls-ensure`, an HTTP-daemon starter the
+skill never used, is still there.
