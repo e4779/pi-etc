@@ -73,9 +73,10 @@ type WasmInstance = {
 const DEFAULT_SUPPRESSED = ["SC1090", "SC1091", "SC2148"];
 // Commands only; `.sh` writes keep full strictness. The added codes fire on
 // correct one-off agent commands (single-quoted `$x`, bare globs, unused
-// variables, `ls | grep`, `a && b || c`, `cd x; ...`). SC2086 (word
-// splitting) and SC2115 (`rm -rf` that may expand to `/`) must never land here.
-const DEFAULT_CMD_SUPPRESSED = ["SC2154", "SC2012", "SC1083", "SC2009", "SC2016", "SC2035", "SC2034", "SC2010", "SC2015", "SC2164"];
+// variables, `ls | grep`, `a && b || c`). Never land these here: SC2086 (word
+// splitting), SC2115 (`rm -rf` that may expand to `/`), SC2164 (`cd x; ...` —
+// a failed cd runs the next command in the wrong directory).
+const DEFAULT_CMD_SUPPRESSED = ["SC2154", "SC2012", "SC1083", "SC2009", "SC2016", "SC2035", "SC2034", "SC2010", "SC2015"];
 const SEVERITY_RANK: Record<string, number> = { style: 0, info: 1, warning: 2, error: 3 };
 // `=` included: shellcheck flags metachar-free commands too (SC2284 on bare
 // `==` words, e.g. `echo ===SEP===`), so skipTrivial must not hide them.
@@ -126,6 +127,7 @@ function bashParseError(cmd: string): string | null {
 }
 
 let wasmInit: Promise<WasmInstance> | null = null;
+let wasmReset: (() => void) | null = null;
 let wasmWarned = false;
 
 let consolePatched = false;
@@ -224,6 +226,7 @@ async function getWasm(): Promise<WasmInstance | null> {
   if (!wasmInit) {
     try {
       const mod = await import("shellcheck-wasm");
+      wasmReset = () => mod.resetShellCheck();
       wasmInit = mod.createShellCheck();
     } catch {
       wasmInit = null;
@@ -276,6 +279,15 @@ export async function shellCheckIssues(
       (i) => (SEVERITY_RANK[i.severity] ?? 0) >= floor && !suppressed.has(i.code.replace(/^SC/, "")),
     );
   } catch {
+    // A crashed instance keeps throwing for the rest of the process, and the
+    // module caches it: drop both so the next call builds a fresh one instead
+    // of failing open for good.
+    wasmInit = null;
+    try {
+      wasmReset?.();
+    } catch {
+      /* nothing to reset */
+    }
     warnOnce("shellcheck lint call failed — skipping this check");
     return null;
   }
