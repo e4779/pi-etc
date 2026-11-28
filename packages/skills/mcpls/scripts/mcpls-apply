@@ -8,7 +8,8 @@
 // ones); characters are UTF-16 code units (node strings are UTF-16 — no
 // conversion needed).
 // Usage: mcpls-apply [--dry-run] [file.json]   (stdin when no file)
-// Exit: 0 applied (or dry-run), 2 bad input.
+// Exit: 0 applied (or dry-run), 1 a file was left unwritten because an edit
+//       range was stale (the file changed since the edits were computed), 2 bad input.
 // After applying, verify with rg — rename can miss macro/generated usages.
 const fs = require('node:fs');
 
@@ -45,6 +46,7 @@ const offsetsOf = lines => {
   return acc;
 };
 let total = 0;
+let rejected = 0;
 for (const change of changes) {
   const path = toPath(change.uri);
   const edits = change.edits || [];
@@ -55,19 +57,30 @@ for (const change of changes) {
   const sorted = [...edits].sort((a, b) =>
     a.range.start.line - b.range.start.line ||
     a.range.start.character - b.range.start.character).reverse();
-  let n = 0;
+  let n = 0, bad = 0;
   for (const e of sorted) {
     const s = off[e.range.start.line - 1] + e.range.start.character - 1;
     const t = off[e.range.end.line - 1] + e.range.end.character - 1;
-    if (s > t || t > text.length) {
-      console.error(`mcpls-apply: skipping bad range in ${path}: ${JSON.stringify(e.range)}`);
+    // A line past EOF (or line 0) makes off[...] undefined and both offsets
+    // NaN — and NaN passes a plain comparison, so test the integers as such.
+    if (!Number.isInteger(s) || !Number.isInteger(t) || s < 0 || s > t || t > text.length) {
+      console.error(`mcpls-apply: bad range in ${path}: ${JSON.stringify(e.range)}`);
+      bad++;
       continue;
     }
     text = text.slice(0, s) + e.new_text + text.slice(t);
     n++;
+  }
+  // One stale range means the file changed since the edits were computed:
+  // applying the rest would leave it half-edited, so the file stays as it is.
+  if (bad) {
+    console.error(`mcpls-apply: ${path} NOT written — ${bad} of ${edits.length} ranges are stale; redo the call`);
+    rejected++;
+    continue;
   }
   if (!dry && n) fs.writeFileSync(path, text);
   console.log(`${dry ? '[dry] ' : ''}${path}: ${n} edits applied`);
   total += n;
 }
 console.log(`total: ${total} edits${dry ? ' (dry-run, nothing written)' : ''}; verify: rg the new symbol`);
+if (rejected) process.exit(1);
