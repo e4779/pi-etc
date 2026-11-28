@@ -172,10 +172,12 @@ Only `$TMPDIR` works. Verified 2026-10-28 on macOS 15.7.
 Resolve it once in the shell and reuse it:
 
 ```bash
-# Resolve the workspace root ONCE
-tmp=$(node -p 'require("os").tmpdir()')
-# Linux:  /tmp
-# macOS: /var/folders/0t/4rsp…/T/
+# One directory per session under the only workspace root (os.tmpdir()).
+# A bare /tmp/<name> is shared by every concurrent session on the machine.
+tmp="$(node -p 'require("os").tmpdir()')/chrome-devtools-$PI_SESSION_ID"
+mkdir -p "$tmp"    # pi passes PI_SESSION_ID to bash; without it: tmp=$(mktemp -d)
+# Linux:  /tmp/chrome-devtools-<session id>
+# macOS:  $TMPDIR/chrome-devtools-<session id>
 
 mcporter call chrome-devtools.take_screenshot --args "{\"pageId\":1,\"filePath\":\"$tmp/page.png\"}"
 mcporter call chrome-devtools.take_screenshot --args "{\"pageId\":1,\"uid\":\"1_5\",\"filePath\":\"$tmp/el.png\"}"

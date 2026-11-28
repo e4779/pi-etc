@@ -1,6 +1,6 @@
 ---
 name: opensource-contribution
-description: "Writing upstream messages that maintainers actually read: bug reports, PR/MR descriptions, issue comments, mailing-list posts. Anti-AI-slop rules, evidence discipline, structure templates, scale-to-change and style-audit checklists, follow-up etiquette. Not for internal QA defect documentation or tracker automation; MusicBrainz contributions live in musicbrainz-contribute. Использовать, когда готовим сообщение в опенсорс: багрепорт, написать в апстрим, PR description, письмо мейнтейнеру или в рассылку, контрибьюция."
+description: "Writing upstream messages that maintainers actually read: bug reports, PR/MR descriptions, issue comments, mailing-list posts. Anti-AI-slop rules, evidence discipline, structure templates, scale-to-change and style-audit checklists, follow-up etiquette. Not for internal QA defect documentation or tracker automation. Использовать, когда готовим сообщение в опенсорс: багрепорт, написать в апстрим, PR description, письмо мейнтейнеру или в рассылку, контрибьюция."
 ---
 
 # opensource-contribution — upstream messages without the slop

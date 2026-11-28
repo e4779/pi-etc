@@ -29,6 +29,9 @@ MOEX, dohod.ru, ЦБ РФ, FRED). Usage frequency across ~1300 recorded calls:
 - `includeSnapshot: true` on click/fill/hover returns a fresh snapshot in the
   same response — saves a round-trip.
 - First call after idle may cold-start (`-32001` timeout) → wait ~8s, retry.
+- `<tmp>` is the per-session directory under `os.tmpdir()` from `../SKILL.md`
+  (Screenshots → Where to save). Never a bare `/tmp/<name>`: every concurrent
+  session on the machine shares it.
 
 ---
 
@@ -175,7 +178,7 @@ evaluate_script({ pageId,
 
 // Too big? save to a file and read it only if needed
 evaluate_script({ pageId,
-  function: "() => document.body.innerText", filePath: "/tmp/page.txt" });
+  function: "() => document.body.innerText", filePath: "<tmp>/page.txt" });
 ```
 
 ---
@@ -269,8 +272,8 @@ list_network_requests({ pageId,
   resourceTypes: ["fetch", "xhr"] });
 // → reqid=8 GET /api/items [500]
 get_network_request({ pageId, reqid: 8,
-  responseFilePath: "/tmp/err.json" });
-// inspect /tmp/err.json offline — keeps the body out of context
+  responseFilePath: "<tmp>/err.json" });
+// inspect <tmp>/err.json offline — keeps the body out of context
 ```
 
 ---
@@ -348,7 +351,7 @@ performance_start_trace({ pageId });
 // For interactive tracing (clicks, animations):
 performance_start_trace({ pageId, reload: false, autoStop: false });
 // … <interact> …
-performance_stop_trace({ pageId, filePath: "/tmp/trace.json.gz" });
+performance_stop_trace({ pageId, filePath: "<tmp>/trace.json.gz" });
 
 // 3. Drill into an insight set (id from stop_trace output)
 performance_analyze_insight({ pageId,

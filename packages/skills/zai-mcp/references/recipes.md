@@ -226,17 +226,18 @@ chrome-devtools.new_page({
 
 // 3. scroll the target region into view, then screenshot TO A FILE.
 //    (inline base64 bloats context; a file path stays cheap and reusable
-//    across iterations and comparisons.)
+//    across iterations and comparisons.) "$d" is this block's private
+//    directory (`d=$(mktemp -d)`), never a shared /tmp name.
 chrome-devtools.evaluate_script({ pageId,
   function: '() => { const el = document.querySelector("#target");
     el.scrollIntoView({ block: "center" }); return { ok: true }; }' });
-chrome-devtools.take_screenshot({ pageId, filePath: "/tmp/shot.png" })
+chrome-devtools.take_screenshot({ pageId, filePath: "$d/shot.png" })
 
 // 4. analyze with a STRUCTURED prompt — numbered yes/no beats vague prose.
 //    Pick the prompt to match what you changed; pick the tool to match what
 //    the artifact IS (see the table below).
 zai-vision.analyze_data_visualization({
-  image_source: "/tmp/shot.png",
+  image_source: "$d/shot.png",
   prompt: "Answer each yes/no: 1) <expected visual fact>? 2) <label/axis/legend present and correct>? 3) <colors as intended>? 4) Anything clipped, overlapping, or missing? Final verdict: OK or list the concrete problems.",
 })
 ```
