@@ -401,7 +401,9 @@ function formatMarkdown({ elements, relations, issues = [] }) {
  * @param {'markdown'|'toon'} [options.format='markdown'] — формат вывода
  * @returns {string}
  */
-export function layoutProbe(options = {}) {
+// No `export`: the whole file is pasted as a function body (see SKILL.md),
+// where an export token is a SyntaxError
+function layoutProbe(options = {}) {
   const result = probe(options);
   return result.format === 'toon'
     ? formatToon(result)
