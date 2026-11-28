@@ -58,9 +58,9 @@ pyproject.toml, go.mod, ...):
 | Zig | zls | `zig build -Doptimize=ReleaseSafe` from zls source |
 
 TS/JS cross-file resolution (definitions/references beyond one file) requires
-`tsconfig.json` at the project root (`jsconfig.json` for plain JS), with
-`module` set — and the file you navigate from must import files that are
-modules (`export …`), or the server answers nothing for it.
+`tsconfig.json` at the project root (`jsconfig.json` for plain JS) — and
+the file you navigate from must import files that are modules (`export …`),
+or the server answers nothing for it.
 
 ## Installation
 
@@ -124,8 +124,8 @@ mcporter call mcpls.get_definition file_path=src/main.rs line=15 character=20   
   cold every time.
 - The project-level entry wins over a same-named home entry
   (`mcporter config list` shows `Source: local`).
-- A write to a file reaches the session within a few seconds (diagnostics
-  and hover follow the disk) — give it that long after an edit.
+- After a write the session needs a nudge before its answers can be
+  trusted — see "After a write".
 
 **Measured** (mcpls 0.9.1, typescript-language-server 6.0.3, a small
 project): once warm, hover and definition through an import, references and
@@ -147,8 +147,10 @@ Three rules:
 
 ## Applying edits
 
-`rename_symbol`, `get_code_actions` and `format_document` return text edits.
-Nothing is applied by the tool — and nothing here applies it for you.
+`rename_symbol` and `format_document` return text edits. Nothing is applied
+by the tool — and nothing here applies it for you. (`get_code_actions`
+returns edits on some servers; on TypeScript it returns commands — see
+Troubleshooting.)
 
 An edit is `{range: {start: {line, character}, end: {line, character}},
 new_text}` under a `uri` (the file); positions are 1-based, the end is
@@ -157,21 +159,46 @@ you named the file in the call.
 
 Apply them yourself, one file at a time, with the `edit` tool:
 
-1. Read the file. For each edit take the text of its range as `oldText` and
-   `new_text` as `newText`. Widen `oldText` to its line (or more) until it
-   is unique in the file — the `edit` tool refuses an ambiguous match.
-2. `oldText` must match exactly, whitespace included. **That match is the
+1. Read the file. Widen each edit to a text that is unique in the file —
+   its line, or more — and build the pair from it: `oldText` is that text
+   as it lies in the file, `newText` the same text with the edit's
+   `new_text` in place of its range. The `edit` tool refuses an ambiguous
+   match, and an empty `oldText`: the range of an insertion is empty, so an
+   insertion or a deletion goes in only through its widened line.
+2. Several edits inside one widened text — two renames on one line, most
+   `format_document` lines — go into that one `newText` together; drop the
+   edits it covers. Applied one by one, the second fails to match and looks
+   like a stale file.
+3. `oldText` must match exactly, whitespace included. **That match is the
    staleness check**: when the tool cannot find the text, the file changed
    after the edits were computed — call the tool again; never force it and
    never guess the offset.
-3. After a rename, `rg -w '<old name>'`: a rename covers the files the
+4. After a rename, `rg -w '<old name>'`: a rename covers the files the
    server had loaded; macro expansions and generated code are missed anyway.
-4. Give the session a few seconds, then `get_diagnostics` on each file.
+5. Re-sync the session before you trust it again — see "After a write".
 
 Do not write a script that trusts the positions. Between the call and the
 write a line moves or shrinks, and such a script writes the edit into the
 wrong place with a success message — the `edit` tool's exact match is the
 guard that script would have to rebuild.
+
+## After a write
+
+Waiting alone does not bring the session up to date. Measured here (mcpls
+0.9.1, typescript-language-server 6.0.3):
+
+- A request made right after a write can be answered from the old content,
+  and so can the requests after it, until a call names the edited file.
+  Hover through an import kept the old signature that way.
+- `get_diagnostics` is a cache the server pushes to. After a write the first
+  answer can still list a diagnostic that is already fixed, and a first-ever
+  ask answers `"availability": "pending"` with `"diagnostics": []` while
+  the file has errors.
+
+So after you write a file: give it a few seconds, call a tool once for each
+file you changed (that call re-syncs the file; do not trust its answer),
+then ask again and read the second answer. Name an edited file before you
+trust hover or diagnostics in the files that import it.
 
 ## Top tools
 
@@ -200,7 +227,8 @@ mcporter call mcpls.get_completions file_path=src/app.ts line=50 character=4
 ```bash
 # Real compiler errors and warnings (the file must be saved to disk first)
 mcporter call mcpls.get_diagnostics file_path=src/lib.rs
-# Quick fixes available for a range (after seeing diagnostics); kind_filter is optional
+# What the server offers for a range (after seeing diagnostics); kind_filter is optional
+# (TypeScript answers with refactoring commands, not edits — see Troubleshooting)
 mcporter call mcpls.get_code_actions file_path=src/lib.rs start_line=42 start_character=8 end_line=42 end_character=20
 # Rename. Returns edits — apply them yourself (see "Applying edits").
 # Across files once the session is warm.
@@ -254,12 +282,18 @@ Subsequent calls are fast — indexing is one-time per mcpls session.
 After editing a file:
 
 1. **Save the file to disk** — diagnostics reflect disk state, not memory.
-2. Call `get_diagnostics` on the changed file.
-3. For each error, call `get_code_actions` with its range (`start_line`,
-   `start_character`, `end_line`, `end_character`) for available fixes.
-4. A fix is an edit like any other: apply it with the `edit` tool (see
-   "Applying edits"), or edit by hand.
-5. Repeat until `get_diagnostics` returns `[]`.
+2. Re-sync (see "After a write"): one `get_diagnostics` on the changed
+   file that you do not read, then the one you do.
+3. Read `availability`: `pending` is not a result — ask again. A diagnostic
+   can also be one call behind your last fix.
+4. For each error, `get_code_actions` with its range (`start_line`,
+   `start_character`, `end_line`, `end_character`) says what the server
+   offers. An answer that carries `edit` is an edit like any other: apply
+   it with the `edit` tool (see "Applying edits"). On TypeScript the answer
+   carries commands (`_typescript.applyRefactoring` …) with a title and no
+   edit, and no tool of mcpls runs a command: read the title and make the
+   change by hand, or skip.
+5. Repeat until `diagnostics` is `[]` and `availability` is `published`.
 
 ## Anti-patterns
 
@@ -278,16 +312,18 @@ After editing a file:
 | `"path outside workspace"` | The file is under no workspace root. Use a path relative to the project root, or an absolute one inside it; verify `[workspace] roots` in `mcpls.toml` covers the file. |
 | `"LSP server not available for file type"` | No server configured for that extension. Install one (see Prerequisites). |
 | Empty `[]` from Rust `get_definition` / `get_references` | rust-analyzer still indexing. Wait 20-30s, retry. Check `get_server_logs`. |
-| `get_diagnostics` returns stale errors | The file changed on disk less than a few seconds ago, or was not saved. Diagnostics follow the disk. |
+| `get_diagnostics` lists an error that is already fixed, or answers `pending` with `[]` | The answer is one call behind your write: diagnostics are a cache the server pushes to. Ask once more, read `availability` — see "After a write". |
 | `"server is still initializing"` / `-32051` | The call landed before the server was up (large project loading). Wait and call again; raise `timeout_seconds` in config. `mcporter call` does not retry. |
-| `"Position out of bounds"`, or hover/definition answer nothing at a symbol | Verify the line and count the column — positions are 1-based. |
-| TypeScript: nothing answers in one file while others work | `get_diagnostics` on that file: an import that does not resolve (the imported file has no `export`, or `tsconfig.json` lacks `module`) leaves the file without semantic information. |
+| `MCP operation failed (-32602)` or `(-32603)` from a position | A line past the end of the file answers `-32602` (hover) or `-32603` (rename, code actions); an end position past its line answers `-32603`. Verify the line. |
+| Hover or definition answers nothing at a symbol | Count the column — positions are 1-based, and a column that lands on a space answers nothing. |
+| TypeScript: one file answers local-only or not at all while others work | `get_diagnostics` on that file: an import that does not resolve (the imported file has no `export`) leaves the file without semantic information (`TS2306 … is not a module`). |
 | Rust: symbols/diagnostics fine, hover/definition/references empty | `workspace.roots` has only umbrella directories — none is a cargo root, so rust-analyzer treats files as detached. Add the project root (dir with `Cargo.toml`) to `roots` and restart. TS tolerates umbrellas (tsserver finds nested tsconfig); Rust does not. |
 | Slow first response, fast subsequent | Normal cold start / indexing. Pre-warm with a dummy `get_document_symbols`. |
 | `get_references` returns `[]` for TypeScript | `[]` from a cold session is not evidence of "no usages": it returned `[]` in every cold probe and listed every usage once the `mcporter call` session was warm (mcpls 0.9.1, typescript-language-server 6.0.3). Warm up, then cross-check with `rg`. |
 | `rename_symbol` misses some references | A cold session (see above), or the symbol is in a macro expansion or generated code. Verify usages with `rg`. |
 | `mcporter call`: `MCP operation failed (-32602)` on a relative `file_path` | The daemon runs the server in the directory of the `mcporter.json` that defines it, not in the project (home entry: `~/.mcporter`). Add the project-level `config/mcporter.json` entry with `"cwd": ".."` — see the door. |
 | `mcporter call`: cold answers on every call | The entry has no `lifecycle` keep-alive block, so mcporter spawns a fresh server per call. Add it — see the door. |
+| `get_code_actions` answers commands, no edits (TypeScript) | The server offers refactorings as commands (`_typescript.applyRefactoring`); no tool of mcpls runs a command. Read the title and edit by hand. |
 | The `edit` tool cannot find the text of an edit | The file changed after the edits were computed. Call the tool again for fresh edits; do not guess. |
 | mcporter: `"retirement is unverified"` | Keep-alive patch (openclaw/mcporter#499) missing. The session works while it lives; the server may outlive its idle timeout. |
 | Call hierarchy returns an error or `isError` on TS | typescript-language-server does not support it (code actions do work on TS). Check `get_tool_support` before relying on a capability for a given language. |
