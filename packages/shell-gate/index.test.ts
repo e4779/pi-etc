@@ -136,6 +136,9 @@ describe("the wasm engine (no host binary on PATH)", () => {
     "  if (!r?.block) passed++;",
     "}",
     'console.log("PASSED_UNCHECKED=" + passed);',
+    // What the gate hands the handler: null is "no answer" (fail-open), [] is "clean".
+    'const answer = await gate.shellCheckIssues("cp $a $b", {}, { command: true });',
+    'console.log("ANSWER=" + (answer === null ? "null" : "issues:" + answer.map((i) => i.code).join(",")));',
   ].join("\n");
 
   test("25 dirty commands in a row: none passes, the process survives", () => {
@@ -150,6 +153,7 @@ describe("the wasm engine (no host binary on PATH)", () => {
       const out = child.stdout.toString();
       expect(child.exitCode).toBe(0);
       expect(out).toMatch(/PASSED_UNCHECKED=0/);
+      expect(out).toMatch(/ANSWER=issues:.*SC2086/);
     } finally {
       rmSync(bin, { recursive: true, force: true });
     }
@@ -173,6 +177,8 @@ describe("the wasm engine (no host binary on PATH)", () => {
       const err = child.stderr.toString();
       expect(child.exitCode).toBe(0);
       expect(child.stdout.toString()).toMatch(/PASSED_UNCHECKED=25/);
+      // Fail-open comes from "no answer", never from a report that says clean.
+      expect(child.stdout.toString()).toMatch(/ANSWER=null/);
       const warnings = err.match(/printed no JSON report/g) ?? [];
       expect(warnings).toHaveLength(1);
     } finally {
