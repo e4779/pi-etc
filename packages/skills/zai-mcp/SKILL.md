@@ -10,18 +10,17 @@ description: >
   exists. Also: fetch a page as markdown, research a topic, read a GitHub repo
   semantically, OCR a screenshot, analyze an image or video, compare UI
   screenshots. Load this skill BEFORE the first zai call — arg names are not
-  guessable (web_search_prime takes `search_query`; `query`/`num` fail
-  typecheck) and search results arrive double-encoded. RU: поищи в интернете,
+  guessable (web_search_prime takes `search_query`, not `query` or `num`) and
+  search results arrive double-encoded. RU: поищи в интернете,
   погугли, найди актуальную информацию, проверь версию/релиз/документацию,
   разбери ошибку, открой страницу как markdown, проанализуй скриншот или видео.
 ---
 
 # Z.AI MCP (zai-search / zai-reader / zai-zread / zai-vision)
 
-Four MCP servers, called through the **mcporter CLI** (the door on vanilla
-contours). Search + reader cover the bulk of real use (46% + 41% across
-~2600 recorded calls on the fabric contour); `zai-zread` and `zai-vision`
-load on demand from `references/`.
+Four MCP servers, called through the **mcporter CLI** — the only door. Search +
+reader cover the bulk of real use (46% + 41% across ~2600 recorded calls);
+`zai-zread` and `zai-vision` load on demand from `references/`.
 
 ## Prerequisites
 
@@ -84,17 +83,19 @@ mcporter call zai-zread get_repo_structure --args '{"repo_name":"9fans/go"}'
 mcporter call zai-zread read_file --args '{"repo_name":"9fans/go","file_path":"README.md"}'
 ```
 
-## On a fabric contour (secondary door)
+## How to read the examples and recipes
 
-Fabric surfaces the same servers as natives (`mcp.<server>.<tool>()`,
-hyphens → underscores, inside `fabric_exec`); prefer natives there — no
-process spawn, no quoting, results are values:
+The examples in `references/` are written in call notation —
+`server.tool({ ...args... })`, as if the tool were a function. Each call is one
+CLI command,
 
-```ts
-const hits = await mcp.zai_search.web_search_prime({ search_query: "…" });
-let v: any = hits.text;
-while (typeof v === 'string') { try { v = JSON.parse(v); } catch { break; } }
+```sh
+mcporter call <server>.<tool> --args '<args as JSON>'
 ```
+
+so `zai-search.web_search_prime({ search_query: "…" })` is
+`mcporter call zai-search.web_search_prime --args '{"search_query":"…"}'`.
+Arguments are JSON: a double quote inside a string value is written `\"`.
 
 ## When to use
 
@@ -134,7 +135,8 @@ bare `[]`) from fanning out two reader calls with an empty `url`.
 ## ⚠️ Tool names are EXACT — the #1 agent error
 
 Agents routinely invent plausible names that **do not exist** — this accounted
-for 19 logged failures. When unsure, check `tools.list({ provider: "mcp" })`.
+for 19 logged failures. When unsure, check the live schema:
+`mcporter list <server> --schema`.
 
 | ❌ Doesn't exist | ✅ Correct |
 |---|---|
@@ -150,12 +152,14 @@ reader is `webReader` (camelCase). Memorize both, or always check first.
 
 ## When you need more
 
-- **All 13 tools + full signatures** (3 `zai-zread` repo tools, 8 `zai-vision`
-  image/video tools, every optional param) → `pi.read` `skills/zai-mcp/references/tools.md`
+- **Live schemas** → `mcporter list <server> --schema --all-parameters` —
+  always current; this file documents only what a schema cannot tell (quirks,
+  traps)
 
 ### Reference loading (on demand)
 
-- **Full tool inventory** (zread/vision tools, every optional param) → read
+- **Full tool inventory** (all 13 tools + full signatures: 3 `zai-zread` repo
+  tools, 8 `zai-vision` image/video tools, every optional param) → read
   `references/tools.md` in this skill's directory
 - **Worked scenarios** (GitHub repo dive, OCR an error screenshot, chart
   analysis, UI diff, long-video summary, screenshot → HTML/CSS) → read
@@ -172,7 +176,7 @@ Load these only when the task needs them — that's the whole point.
 | `429` / quota | rate/quota limit — wait and retry, or lower `content_size` |
 | search output is a string where an array is expected | not broken: double-encoded JSON — parse twice (see quirk above) |
 | search returns `MCP error -429 … Rate limit reached` or a bare `[]` right after a burst of calls | rate limit, not "no results" — sleep a few seconds and retry the same call. Check the exit status *and* the payload: the `MCP error` form fails, the `[]` form exits 0 with 5 bytes |
-| `Tool X not found` | name is exact — see the anti-pattern table; `mcporter list` shows the server, references/tools.md the tools |
+| `Tool X not found` | name is exact — see the anti-pattern table; `mcporter list <server> --schema` shows the live tools, references/tools.md the signatures |
 | `repo not found` on zread | `repo_name` is not a github.com `owner/repo` — other forges are not indexed |
 | Empty / truncated reader output | retry with `no_cache: true`, or raise `timeout`; some sites block bots |
 | `vision` tool times out / errors | STDIO cold start — retry once; large videos need a URL, not a local path |
