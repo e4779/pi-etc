@@ -82,6 +82,6 @@ tool names, argument contracts, quirks, worked flows.
 
 | skill | servers | purpose |
 |---|---|---|
-| [chrome-devtools](../chrome-devtools/SKILL.md) | `chrome-devtools`, `chrome-devtools-proxy` | Drive a real Chrome tab (scrape, test, debug) |
+| [chrome-devtools](../chrome-devtools/SKILL.md) | `chrome-devtools` | Drive a real Chrome tab (scrape, test, debug) |
 | [zai-mcp](../zai-mcp/SKILL.md) | `zai-search`, `zai-reader`, `zai-zread`, `zai-vision` | Web search, page-to-markdown, repo knowledge, image/video analysis |
 | [mcpls](../mcpls/SKILL.md) | `mcpls` (ad-hoc stdio) | Semantic code navigation via LSP |
