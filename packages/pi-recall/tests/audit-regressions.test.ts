@@ -150,6 +150,18 @@ describe("scope and store validation", () => {
     const onlyThroughSeparator = runBin(store, "recall", "--", "--xzfquux7");
     expect(onlyThroughSeparator.code, onlyThroughSeparator.stderr).toBe(0);
     expect(firstLine(onlyThroughSeparator.stdout)).toMatch(/^total=1 /);
+    // Every term after -- is searched, not only the first: the second entry
+    // answers only when its term reaches the engine.
+    // Chained to the first one: the active lineage is the chain that ends at
+    // the last entry, and a second root would take the first entry off it.
+    appendFileSync(store.session, `${message("d000000a", "d0000009", "pack with --plughquux5 bundle")}\n`);
+    const twoTerms = runBin(store, "recall", "--", "--xzfquux7", "--plughquux5");
+    expect(twoTerms.code, twoTerms.stderr).toBe(0);
+    expect(firstLine(twoTerms.stdout)).toMatch(/^total=2 /);
+    // The separator itself is not a term: as one it would break the adjacency.
+    const phraseAfterSeparator = runBin(store, "recall", "--phrase", "--", "tar", "-xzfquux7");
+    expect(phraseAfterSeparator.code, phraseAfterSeparator.stderr).toBe(0);
+    expect(firstLine(phraseAfterSeparator.stdout)).toMatch(/^total=1 /);
     // -h alone is the help flag wherever it stands; after -- it is a term.
     const help = runBin(store, "recall", "npm", "-h");
     expect(help.code).toBe(0);

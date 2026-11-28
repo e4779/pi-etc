@@ -159,37 +159,57 @@ describe("the wasm engine (no host binary on PATH)", () => {
     }
   }, 60_000);
 
+  /** Runs `body` in a child process whose engine is a helper that dies before printing. */
+  const withSilentEngine = (helper: string, body: string) => {
+    const bin = withoutHostShellcheck();
+    const copy = mkdtempSync(join(tmpdir(), "sg-silent-"));
+    try {
+      symlinkSync(join(import.meta.dir, "..", "..", "node_modules"), join(copy, "node_modules"));
+      copyFileSync(join(import.meta.dir, "index.ts"), join(copy, "index.ts"));
+      writeFileSync(join(copy, "wasm-lint.ts"), `${helper}\n`);
+      const script = `const gate = await import(${JSON.stringify(join(copy, "index.ts"))});\n${body}`;
+      const child = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, PATH: bin, PI_SHELL_GATE_CONFIG: "/nonexistent", PI_SHELL_GATE_DEBUG: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      return { code: child.exitCode, out: child.stdout.toString(), err: child.stderr.toString() };
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+      rmSync(copy, { recursive: true, force: true });
+    }
+  };
+
   // A helper that dies before it prints: exit 1 is what a runtime that fails
   // to load the module gives, exit 3 is the helper's own "no answer".
   test.each(["process.exit(1);", "process.exit(3);"])(
     "an engine that prints nothing (%s) is no answer: one debug line, fail-open",
     (helper) => {
-      const bin = withoutHostShellcheck();
-      const copy = mkdtempSync(join(tmpdir(), "sg-silent-"));
-      try {
-        symlinkSync(join(import.meta.dir, "..", "..", "node_modules"), join(copy, "node_modules"));
-        copyFileSync(join(import.meta.dir, "index.ts"), join(copy, "index.ts"));
-        writeFileSync(join(copy, "wasm-lint.ts"), `${helper}\n`);
-        const script = `const gate = await import(${JSON.stringify(join(copy, "index.ts"))});\n${DRIVE}`;
-        const child = Bun.spawnSync([process.execPath, "-e", script], {
-          env: { ...process.env, PATH: bin, PI_SHELL_GATE_CONFIG: "/nonexistent", PI_SHELL_GATE_DEBUG: "1" },
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const err = child.stderr.toString();
-        expect(child.exitCode).toBe(0);
-        expect(child.stdout.toString()).toMatch(/PASSED_UNCHECKED=25/);
-        // Fail-open comes from "no answer", never from a report that says clean.
-        expect(child.stdout.toString()).toMatch(/ANSWER=null/);
-        const warnings = err.match(/no answer|no JSON report/g) ?? [];
-        expect(warnings).toHaveLength(1);
-      } finally {
-        rmSync(bin, { recursive: true, force: true });
-        rmSync(copy, { recursive: true, force: true });
-      }
+      const { code, out, err } = withSilentEngine(helper, DRIVE);
+      expect(code).toBe(0);
+      expect(out).toMatch(/PASSED_UNCHECKED=25/);
+      // Fail-open comes from "no answer", never from a report that says clean.
+      expect(out).toMatch(/ANSWER=null/);
+      expect(err.match(/no answer|no JSON report/g) ?? []).toHaveLength(1);
     },
     60_000,
   );
+
+  test("the warning is once per session: a new session gets its own", () => {
+    const { code, err } = withSilentEngine(
+      "process.exit(3);",
+      [
+        "const handlers = new Map();",
+        "gate.default({ on(ev, h) { handlers.set(ev, h); return () => {}; } });",
+        'const dirty = async () => { for (let i = 0; i < 25; i++) await handlers.get("tool_call")({ type: "tool_call", toolName: "bash", toolCallId: "x", input: { command: "cp $src" + i + " $dst" + i } }, {}); };',
+        "await dirty();",
+        'await handlers.get("session_start")();',
+        "await dirty();",
+      ].join("\n"),
+    );
+    expect(code).toBe(0);
+    expect(err.match(/no answer|no JSON report/g) ?? []).toHaveLength(2);
+  }, 60_000);
 });
 
 describe("engine report", () => {
