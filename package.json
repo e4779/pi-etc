@@ -1,12 +1,7 @@
 {
 	"name": "pi-etc",
 	"version": "0.1.0",
-	"description": "Personal pi coding agent extensions, skills, and themes",
-	"keywords": [
-		"pi-package",
-		"pi-extension",
-		"pi-skill"
-	],
+	"description": "Private workspaces root for the pi packages under packages/ (extensions and a skill pack)",
 	"type": "module",
 	"scripts": {
 		"lint:skills": "for f in packages/skills/*/SKILL.md packages/*/skills/*/SKILL.md; do [ -e \"$f\" ] && npx -y skills-ref validate \"$f\" || exit 1; done && sh scripts/lint-skills-data.sh",
@@ -18,13 +13,10 @@
 	"author": "e41q",
 	"license": "ISC",
 	"dependencies": {
-		"diff": "^5.2.0",
-		"nano-staged": "^1.0.2",
 		"shellcheck-wasm": "^0.3.3"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",
-		"@earendil-works/pi-tui": "*",
 		"typebox": "*"
 	},
 	"devDependencies": {
