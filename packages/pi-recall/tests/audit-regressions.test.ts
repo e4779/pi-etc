@@ -2,7 +2,7 @@
 // way the CLI used to answer from the wrong corpus with a green exit, or to
 // fail on a healthy one:
 //   - a misspelled / empty --scope, an unknown session:<target>, an absent
-//     sessions directory: total=0, exit 0
+//     sessions directory: total=0 (sessions: count=0), exit 0
 //   - an unparsable fabric.json: every override silently dropped
 //   - --regex with an invalid pattern or a timeout: "no matches", exit 0
 //   - subagent runs and forks (nested session.jsonl files): unaddressable by id
@@ -164,6 +164,41 @@ describe("scope and store validation", () => {
     expect(notASession.code).toBe(1);
     expect(notASession.stdout).toBe("");
     expect(notASession.stderr).toBe(`pi-recall: no session file matches ${store.cwd}\n`);
+  });
+
+  test("sessions names the same two errors instead of listing count=0 with a green exit", () => {
+    const store = setup();
+    const unknown = runBin(store, "sessions", "--scope", "session:nosuchsid");
+    expect(unknown.code).toBe(1);
+    expect(unknown.stdout).toBe("");
+    expect(unknown.stderr).toBe("pi-recall: no session file matches nosuchsid\n");
+
+    const proc = Bun.spawnSync(["bun", BIN, "sessions"], {
+      cwd: store.cwd,
+      env: { ...process.env, PI_CODING_AGENT_DIR: path.join(store.root, "no-such-agent"), PI_RECALL_INDEX_DIR: store.indexDir },
+    });
+    expect(proc.exitCode).toBe(1);
+    expect(new TextDecoder().decode(proc.stdout)).toBe("");
+    expect(new TextDecoder().decode(proc.stderr)).toBe(
+      `pi-recall: no sessions directory at ${path.join(store.root, "no-such-agent", "sessions")}\n`,
+    );
+
+    // A path that exists but is not a session file is not a corpus either.
+    const notASession = runBin(store, "sessions", "--scope", `session:${store.cwd}`);
+    expect(notASession.code).toBe(1);
+    expect(notASession.stderr).toBe(`pi-recall: no session file matches ${store.cwd}\n`);
+
+    // A healthy store lists as before, and a nested subagent run is listed by
+    // its id through the same resolution recall uses.
+    const healthy = runBin(store, "sessions");
+    expect(healthy.code).toBe(0);
+    expect(healthy.stderr).toBe("");
+    expect(firstLine(healthy.stdout)).toBe("scope=session branches=active count=1");
+    expect(healthy.stdout).toContain(`file=${store.session}`);
+    const nested = runBin(store, "sessions", "--scope", `session:${RUN}`);
+    expect(nested.code).toBe(0);
+    expect(firstLine(nested.stdout)).toBe(`scope=session:${RUN} branches=active count=1`);
+    expect(nested.stdout).toContain(`file=${store.runFile}`);
   });
 });
 
