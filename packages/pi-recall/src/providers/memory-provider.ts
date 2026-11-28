@@ -1,11 +1,11 @@
 // Type-only: erased at runtime, so no engine code loads with the schemas.
-import type { FabricActionDescriptor } from "@e4779/pi-fabric/protocol";
+import type { FabricActionDescriptor } from "pi-fabric/protocol";
 import {
   RECALL_DEFAULT_PAGE_SIZE,
   RECALL_DEFAULT_SNIPPET_CHARS,
   RECALL_MAX_PAGE_SIZE,
   RECALL_MAX_SNIPPET_CHARS,
-} from "@e4779/pi-fabric/memory";
+} from "pi-fabric/memory";
 import {
   EXPAND_DEFAULT_MAX_CHARS,
   EXPAND_MAX_CHARS,
@@ -14,7 +14,7 @@ import {
   EXPAND_MAX_CONTEXT,
   EXPAND_MAX_EXACT_SELECTORS,
   OUTLINE_MAX_ENTRIES,
-} from "@e4779/pi-fabric/memory";
+} from "pi-fabric/memory";
 import { actionArgNormalizer, type ArgNormalizationSpec } from "./arg-normalization.js";
 
 const errorOutputSchema = {
@@ -595,7 +595,7 @@ export const normalizeMemoryArgs = actionArgNormalizer(
   MEMORY_ARG_NORMALIZATION,
 );
 
-export type { MemoryProviderContext } from "@e4779/pi-fabric/memory";
+export type { MemoryProviderContext } from "pi-fabric/memory";
 
 /** Lightweight recall/expand/sessions action schemas for managed proxies. */
 export const memoryActionSchemas: {

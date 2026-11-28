@@ -17,20 +17,20 @@ import { INDEX_DIR_ENV } from "../src/config.js";
 import { buildCliContext } from "../src/cli/context.js";
 import { runRecall } from "../src/cli/recall.js";
 import { resolveMemoryId, runExpandCall } from "../src/cli/expand.js";
-import { presentRecall } from "@e4779/pi-fabric/memory";
-import type { DigestShard, Shard } from "@e4779/pi-fabric/memory";
-import { bm25Score } from "@e4779/pi-fabric/memory";
-import { processMemoryExpand } from "@e4779/pi-fabric/memory";
-import { processMemoryRecall } from "@e4779/pi-fabric/memory";
-import { MemoryRequestCache } from "@e4779/pi-fabric/memory";
-import { searchMemoryIndex } from "@e4779/pi-fabric/memory";
-import { planMemoryQuery } from "@e4779/pi-fabric/memory";
+import { presentRecall } from "pi-fabric/memory";
+import type { DigestShard, Shard } from "pi-fabric/memory";
+import { bm25Score } from "pi-fabric/memory";
+import { processMemoryExpand } from "pi-fabric/memory";
+import { processMemoryRecall } from "pi-fabric/memory";
+import { MemoryRequestCache } from "pi-fabric/memory";
+import { searchMemoryIndex } from "pi-fabric/memory";
+import { planMemoryQuery } from "pi-fabric/memory";
 import {
   createMemorySourceRegistry,
   defineMemorySource,
   MEMORY_SOURCE_INTERFACE_VERSION,
-} from "@e4779/pi-fabric/memory";
-import { createMemorySourceClient } from "@e4779/pi-fabric/memory";
+} from "pi-fabric/memory";
+import { createMemorySourceClient } from "pi-fabric/memory";
 
 const PACKAGE_ROOT = path.join(import.meta.dir, "..");
 const BIN = path.join(PACKAGE_ROOT, "bin", "pi-recall");

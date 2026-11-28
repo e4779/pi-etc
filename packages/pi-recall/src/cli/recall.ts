@@ -2,8 +2,8 @@
 // standalone tier and the bridge tier print identical bytes. Parsing and
 // invocation live here; the flag layer (positional query, --scope …) lives in
 // src/cli/main.ts.
-import type { MemoryProviderContext } from "@e4779/pi-fabric/memory";
-import type { MemoryRequestCache } from "@e4779/pi-fabric/memory";
+import type { MemoryProviderContext } from "pi-fabric/memory";
+import type { MemoryRequestCache } from "pi-fabric/memory";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { normalizeMemoryArgs } from "../providers/memory-provider.js";
@@ -15,7 +15,7 @@ export const RECALL_TIMEOUT_MS = 30_000;
 let defaultCache: MemoryRequestCache | undefined;
 const recallCache = async (): Promise<MemoryRequestCache> => {
   if (defaultCache === undefined) {
-    const module = await import("@e4779/pi-fabric/memory");
+    const module = await import("pi-fabric/memory");
     defaultCache = new module.MemoryRequestCache();
   }
   return defaultCache;
@@ -47,7 +47,7 @@ export const runRecall = async (
   context: MemoryProviderContext,
   cache?: MemoryRequestCache,
 ): Promise<unknown> => {
-  const { processMemoryRecall } = await import("@e4779/pi-fabric/memory");
+  const { processMemoryRecall } = await import("pi-fabric/memory");
   const args = normalizeMemoryArgs("recall", rawArgs);
   const sourceQualified = typeof args.source === "string" && args.source.length > 0;
   const scope = typeof args.scope === "string" ? args.scope.trim() : undefined;

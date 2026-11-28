@@ -18,23 +18,23 @@ import {
   RECALL_DEFAULT_PAGE_SIZE,
   RECALL_MAX_PAGE_SIZE,
   RECALL_MAX_SNIPPET_CHARS,
-} from "@e4779/pi-fabric/memory";
+} from "pi-fabric/memory";
 import {
   EXPAND_MAX_CHARS,
   EXPAND_MAX_CONTEXT,
   EXPAND_MAX_ENTRIES,
   EXPAND_MAX_EXACT_SELECTORS,
   OUTLINE_MAX_ENTRIES,
-} from "@e4779/pi-fabric/memory";
-import { MemoryRequestCache } from "@e4779/pi-fabric/memory";
-import { recallFailure, type MemoryProviderContext } from "@e4779/pi-fabric/memory";
-import { createConfiguredMemorySourceRegistry } from "@e4779/pi-fabric/memory";
-import { createMemorySourceRegistry, type PortableMemorySource } from "@e4779/pi-fabric/memory";
-import { AmbiguousSessionError } from "@e4779/pi-fabric/memory";
-import { processMemoryRecall } from "@e4779/pi-fabric/memory";
-import { processMemoryExpand } from "@e4779/pi-fabric/memory";
-import { processMemoryOutline } from "@e4779/pi-fabric/memory";
-import { processMemorySessions } from "@e4779/pi-fabric/memory";
+} from "pi-fabric/memory";
+import { MemoryRequestCache } from "pi-fabric/memory";
+import { recallFailure, type MemoryProviderContext } from "pi-fabric/memory";
+import { createConfiguredMemorySourceRegistry } from "pi-fabric/memory";
+import { createMemorySourceRegistry, type PortableMemorySource } from "pi-fabric/memory";
+import { AmbiguousSessionError } from "pi-fabric/memory";
+import { processMemoryRecall } from "pi-fabric/memory";
+import { processMemoryExpand } from "pi-fabric/memory";
+import { processMemoryOutline } from "pi-fabric/memory";
+import { processMemorySessions } from "pi-fabric/memory";
 import { normalizeMemoryArgs } from "../src/providers/memory-provider.js";
 
 const SOURCE_PARAM = Type.Optional(

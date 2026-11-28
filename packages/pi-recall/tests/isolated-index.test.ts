@@ -11,11 +11,11 @@ import { INDEX_DIR_ENV, resolveMemoryConfig } from "../src/config.js";
 import { buildCliContext } from "../src/cli/context.js";
 import { runRecall, renderRecall } from "../src/cli/recall.js";
 import { runExpandCall } from "../src/cli/expand.js";
-import { resolveIndexOptions } from "@e4779/pi-fabric/memory";
+import { resolveIndexOptions } from "pi-fabric/memory";
 // Hard compat invariant: the live index (~/.pi/agent/fabric/memory-index) is
 // MEMORY_CACHE_VERSION 6; this package must read and write exactly that.
-import { MEMORY_CACHE_VERSION, loadTieredIndex } from "@e4779/pi-fabric/memory";
-import { enumerateAllSessions } from "@e4779/pi-fabric/memory";
+import { MEMORY_CACHE_VERSION, loadTieredIndex } from "pi-fabric/memory";
+import { enumerateAllSessions } from "pi-fabric/memory";
 import { readFileSync } from "node:fs";
 
 let root: string;

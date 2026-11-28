@@ -6,8 +6,8 @@
 import { resolveAgentDir } from "../core/agent-dir.js";
 import { resolveMemoryConfig } from "../config.js";
 import type { FabricMemoryConfig } from "../config.js";
-import { createConfiguredMemorySourceRegistry } from "@e4779/pi-fabric/memory";
-import type { MemoryProviderContext } from "@e4779/pi-fabric/memory";
+import { createConfiguredMemorySourceRegistry } from "pi-fabric/memory";
+import type { MemoryProviderContext } from "pi-fabric/memory";
 
 export const buildCliContext = (
   overrides: {

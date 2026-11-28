@@ -20,7 +20,7 @@
 		]
 	},
 	"dependencies": {
-		"@e4779/pi-fabric": "0.138.1-fork.1"
+		"pi-fabric": "0.140.2"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",

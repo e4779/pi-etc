@@ -2,8 +2,8 @@
 // the fork's processMemorySessions verbatim; this is only the text rendering
 // in the same style as the recall/expand tiers. The corpus checks (an absent
 // sessions root, a session:<target> that names no file) are recall's.
-import type { MemoryProviderContext } from "@e4779/pi-fabric/memory";
-import { processMemorySessions } from "@e4779/pi-fabric/memory";
+import type { MemoryProviderContext } from "pi-fabric/memory";
+import { processMemorySessions } from "pi-fabric/memory";
 import { normalizeMemoryArgs } from "../providers/memory-provider.js";
 import { resolveSessionFile } from "./expand.js";
 import { assertSessionsRoot } from "./recall.js";

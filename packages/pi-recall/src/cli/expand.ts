@@ -3,7 +3,7 @@
 // digest→full-entry read for surfaces whose only tools are shell + recall.
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { MemoryProviderContext } from "@e4779/pi-fabric/memory";
+import type { MemoryProviderContext } from "pi-fabric/memory";
 import type { Dirent } from "node:fs";
 
 const EXPAND_ARGV_HELP = [
@@ -385,8 +385,8 @@ export const runExpandCall = async (
     return { ok: false, lines: ["expand: idx= required (or id=, which carries its own)"] };
   }
   const [{ processMemoryExpand }, { MemoryRequestCache }] = await Promise.all([
-    import("@e4779/pi-fabric/memory"),
-    import("@e4779/pi-fabric/memory"),
+    import("pi-fabric/memory"),
+    import("pi-fabric/memory"),
   ]);
   const response = (await processMemoryExpand(
     {

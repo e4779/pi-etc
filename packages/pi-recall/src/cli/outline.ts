@@ -1,7 +1,7 @@
 // `pi-recall outline` — ordered entry skeleton over the shared memory engine:
 // per entry one bounded row (index / type / role / tool / preview / size), the
 // map before `expand` reads the territory. Same session resolution as expand.
-import type { MemoryProviderContext } from "@e4779/pi-fabric/memory";
+import type { MemoryProviderContext } from "pi-fabric/memory";
 
 const OUTLINE_ARGV_HELP = [
   "outline arguments (key=value lines after the command):",
@@ -100,8 +100,8 @@ export const runOutlineCall = async (
 ): Promise<{ ok: boolean; lines: string[] }> => {
   const [{ resolveSessionFile }, { processMemoryOutline }, { MemoryRequestCache }] = await Promise.all([
     import("./expand.js"),
-    import("@e4779/pi-fabric/memory"),
-    import("@e4779/pi-fabric/memory"),
+    import("pi-fabric/memory"),
+    import("pi-fabric/memory"),
   ]);
   const sessionFile = resolveSessionFile(call.session!, context);
   const response = (await processMemoryOutline(

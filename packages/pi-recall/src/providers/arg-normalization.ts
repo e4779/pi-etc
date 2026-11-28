@@ -1,5 +1,5 @@
 // Type-only: erased at runtime, so no engine code loads with the normalizer.
-import type { FabricActionDescriptor } from "@e4779/pi-fabric/protocol";
+import type { FabricActionDescriptor } from "pi-fabric/protocol";
 
 // Argument-shape normalization shared by the stable Fabric providers,
 // mirroring the pi core tool architecture:
