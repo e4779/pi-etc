@@ -10,7 +10,7 @@
 | [`@e4779/shell-gate`](packages/shell-gate/README.md) | 0.2.0 | Расширение: проверяет команды bash (parse + ShellCheck) до их запуска |
 | [`@e4779/whoami`](packages/whoami/README.md) | 0.2.0 | Расширение: имя модели и её сильные стороны — в системный промпт |
 | [`@e4779/co-author`](packages/co-author/README.md) | 0.2.0 | Расширение: трейлер `Co-authored-by:` в `git commit` |
-| [`@e4779/pi-recall`](packages/pi-recall/README.md) | 0.5.0 | Память между сессиями: поиск по транскриптам, CLI `pi-recall` |
+| [`@e4779/pi-recall`](packages/pi-recall/README.md) | 0.5.1 | Память между сессиями: поиск по транскриптам, CLI `pi-recall` |
 
 Актуальная версия — в `packages/<name>/package.json` или в выводе `npm view @e4779/<name> version`.
 

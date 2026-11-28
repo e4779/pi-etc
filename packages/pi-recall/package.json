@@ -1,6 +1,6 @@
 {
 	"name": "@e4779/pi-recall",
-	"version": "0.5.0",
+	"version": "0.5.1",
 	"description": "Cross-session memory over pi session transcripts: BM25 recall, lossless expand, outline, catalog \u2014 a wrapper over the fabric memory primitives for machines that run vanilla pi",
 	"keywords": [
 		"pi-package"
