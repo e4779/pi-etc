@@ -1,6 +1,6 @@
 {
 	"name": "@e4779/co-author",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "pi extension: auto-append Co-authored-by trailers with the model's identity",
 	"keywords": [
 		"pi-package",

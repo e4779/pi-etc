@@ -10,7 +10,7 @@ sliced with `grep` and `sed`.
 An entry in the `packages` list of the agent's `settings.json`:
 
 ```json
-"npm:@e4779/pi-recall@0.4.0"
+"npm:@e4779/pi-recall@0.5.0"
 ```
 
 The package carries the `pi-recall` CLI (it runs under bun), an

@@ -1,6 +1,6 @@
 {
 	"name": "@e4779/shell-gate",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "pi extension: shell command valve \u2014 bash parse check + ShellCheck before bash runs",
 	"keywords": [
 		"pi-package",
