@@ -181,6 +181,10 @@ const rejectUnsupported = (command: string, seen: readonly string[], supported: 
 };
 
 const command = process.argv[2];
+if (command === "-h" || command === "--help") {
+  console.log(USAGE);
+  process.exit(0);
+}
 try {
   if (command === "recall") {
     const { args, positional, seen } = parseFlags(process.argv.slice(3), USAGE);

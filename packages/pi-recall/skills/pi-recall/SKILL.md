@@ -118,7 +118,8 @@ end of the header.
 
 Default matches any term (OR); `--phrase` = adjacency, `--regex` = pattern,
 `--all` = every term in one entry. A term with a single leading dash is a
-term (`ls -la`); a term that starts with `--` is a flag to the parser — end
+term (`ls -la`), except a lone `-h`: that is the help flag — write `-- -h`
+to search for it. A term that starts with `--` is a flag to the parser — end
 the flags first: `pi-recall recall -- git commit --amend`. Cold sessions cannot
 prove adjacency —
 probe a cold session with one rare literal term first. Page with

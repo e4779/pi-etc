@@ -146,6 +146,26 @@ describe("scope and store validation", () => {
     const escaped = runBin(store, "recall", "--", "tar", "--xzfquux7");
     expect(escaped.code, escaped.stderr).toBe(0);
     expect(firstLine(escaped.stdout)).toMatch(/^total=1 /);
+    // A term only the separator can deliver: without it the parser sees a flag.
+    const onlyThroughSeparator = runBin(store, "recall", "--", "--xzfquux7");
+    expect(onlyThroughSeparator.code, onlyThroughSeparator.stderr).toBe(0);
+    expect(firstLine(onlyThroughSeparator.stdout)).toMatch(/^total=1 /);
+    // -h alone is the help flag wherever it stands; after -- it is a term.
+    const help = runBin(store, "recall", "npm", "-h");
+    expect(help.code).toBe(0);
+    expect(firstLine(help.stdout)).toMatch(/^usage: /);
+    const helpAsTerm = runBin(store, "recall", "--", "xzfquux7", "-h");
+    expect(helpAsTerm.code, helpAsTerm.stderr).toBe(0);
+    expect(firstLine(helpAsTerm.stdout)).toMatch(/^total=1 /);
+  });
+
+  test("--help and -h before any command print the usage and exit 0", () => {
+    const store = setup();
+    for (const flag of ["--help", "-h"]) {
+      const result = runBin(store, flag);
+      expect(result.code).toBe(0);
+      expect(firstLine(result.stdout)).toMatch(/^usage: pi-recall /);
+    }
   });
 
   test("every documented scope resolves and is echoed in the recall header", () => {
