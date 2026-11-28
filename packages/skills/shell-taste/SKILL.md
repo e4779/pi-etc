@@ -75,7 +75,8 @@ pure-sh-bible (dylanaraps) · Wooledge wiki (BashPitfalls, BashFAQ/105) · kiss,
 Measured companion: idioms harvested from ~900 real-world open-source
 scripts (die/error handling, check_root, usage output, cleanup traps,
 install logic, menus, logging), with ecosystem-consensus counts and canon
-exemplars. Rebuild after atlas data changes: `mk -C ~/projects/shell-atlas handbook`.
+exemplars. The handbook is generated in the shell-atlas repository; regenerate
+it there after its data changes.
 
 | You ask | Open | You get |
 |---|---|---|

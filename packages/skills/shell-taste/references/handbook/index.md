@@ -12,7 +12,7 @@ Generated from measured data (shell-atlas: canon corpus + 900-repo wild corpus).
 - `dialect:` measured same-job pair — dialects.md; verdict words: JOB = shared task, SAME = common shape, DIFF = the stylistic delta
 - `query:` live toonq/jq recipe over atlas data; `body:` unit file by coordinate
 
-Canon and wild name spaces differ (canon "Check Root Privileges" vs wild "Privilege Check") — grep by word root and by desc words. Numbers are navigation-grade, as-of the stamp below; regenerate with `mk -C ~/projects/shell-atlas handbook`.
+Canon and wild name spaces differ (canon "Check Root Privileges" vs wild "Privilege Check") — grep by word root and by desc words. Numbers are navigation-grade, as-of the stamp below; regenerate it in the shell-atlas repository.
 
 ## Domains
 
