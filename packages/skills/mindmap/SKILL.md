@@ -38,9 +38,9 @@ Generation mechanics, MCP calls, QA loop:
    edges; related branches adjacent. Radial "sun" for exploration,
    right-flowing tree when reading order matters.
 5. **QA loop**: recipe, "QA loop" — validate, render, vision-check, fix,
-   re-render. On this machine there is no drawio CLI: validate with
-   ElementTree and round-trip through the drawio MCP
-   (`tools.search("drawio")` finds it — tools.list caps at 100 and hides it),
-   then judge via screenshot + vision if a browser path exists.
+   re-render. Validate the XML with the recipe's one-line parse; if a
+   drawio MCP server is configured (`mcporter list drawio`), round-trip
+   the page through it (set_page then get_page); then judge by screenshot
+   + vision if a render path exists.
 6. **Hand-off**: offer the extracted indented outline; commit the canvas if
    it lives in a repo.

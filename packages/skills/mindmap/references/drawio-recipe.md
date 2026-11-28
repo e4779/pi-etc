@@ -22,11 +22,12 @@ doubt.
 4. When debugging render failures, mutate a known-good file instead of
    assembling from scratch.
 
-## drawio MCP (via mcporter: mcp.drawio.*)
+## drawio MCP (via mcporter: `mcporter call drawio.<tool> key=value`)
 
-Discover refs with `tools.search("drawio")` — `tools.list` pages at 100 and
-servers sorted past the cap look missing (a whole session once "lost" drawio
-this way).
+Optional — only where a drawio MCP server is configured. Check with
+`mcporter list drawio`; on `Unknown MCP server 'drawio'` there is none:
+author the XML directly (Generation above) and validate it with the
+one-line parse in "QA loop".
 
 - list_pages {path} -> ids/names/sizes.
 - get_page {path, page: "<page NAME>"} -> page mxGraphModel text. page is
@@ -38,23 +39,24 @@ this way).
 
 ## CLI
 
+Optional — only where the draw.io Desktop binary is on PATH (`command -v drawio`).
+
 - Export: drawio -x -f png -e -b 10 -s 2 -o out.png in.drawio
 - Mermaid -> drawio and --layout (ELK: radialTree/horizontalTree/organic):
   need desktop build >= 31.x (29.7.9 lacks both — check --help).
-- Version: PowerShell (Get-Item 'C:\Program Files\draw.io\draw.io.exe').VersionInfo.ProductVersion
-- Update: download release installer, verify SHA256 against
-  Files-SHA256-Hashes.txt (match exact filename — arm64 lines share the
-  substring), taskkill draw.io.exe, install /S.
 
 ## QA loop
 
-Export at -s 2 -> multimodal critique of the PNG (overlaps, truncation,
-edges through nodes, balance) -> fix coordinates -> re-export. Judge by IHDR
-dimensions + vision, never byte size.
+Always — validate the XML with a one-line parse (raises on malformed XML):
 
-No drawio CLI on this machine (native Linux; the `drawio -x` and
-PowerShell-version notes above are Windows/WSL history). There: validate the
-XML with ElementTree, round-trip through the drawio MCP (set_page then
-get_page — drawio re-serializes and stays the authority), and screenshot +
-vision-check if a browser path exists. `pi.bash` raises on nonzero exit —
-pass `settle=True` for probing commands (a failed glob is not a crash).
+```sh
+python3 -c 'import sys, xml.etree.ElementTree as E; E.parse(sys.argv[1])' map.drawio
+```
+
+With a drawio MCP server: round-trip the page (set_page then get_page —
+drawio re-serializes and stays the authority).
+
+With a render path (drawio CLI, or a browser): export at -s 2 -> multimodal
+critique of the PNG (overlaps, truncation, edges through nodes, balance) ->
+fix coordinates -> re-export. Judge by IHDR dimensions + vision, never byte
+size.
