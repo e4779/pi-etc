@@ -1,75 +1,57 @@
-# pi-etc — agent guide
+# pi-etc — гид для агента
 
-Personal pi extensions, skills, and themes. See `README.md` for the catalog,
-install, and selective-include docs.
+Приватный корень npm-workspaces с пятью публичными пакетами. Каталог и установка — в `README.md`; здесь — где что лежит и как проверять.
 
-## Extensions
+## Расширения
 
-### whoami (`extensions/whoami/`)
+Четыре пакета, у каждого своя инструкция рядом с кодом — читать до правок:
 
-Injects model identity into the system prompt so models don't misidentify
-themselves. Profiles live in `PROFILES` in `index.ts`.
+- `packages/whoami/` — идентичность модели в системном промпте. Профили моделей — сильные стороны поведения, а не характеристики: `packages/whoami/README.md`.
+- `packages/co-author/` — трейлер `Co-authored-by:`; формат карты идентичностей: `packages/co-author/README.md`.
+- `packages/shell-gate/` — клапан для команд bash; слои, коды, выключатели: `packages/shell-gate/README.md`.
+- `packages/pi-recall/` — память между сессиями: CLI, расширение и скилл; как пользоваться: `packages/pi-recall/README.md`.
 
-**When adding or editing model profiles: read `extensions/whoami/README.md`
-first.** It documents the core rule — write *behavioral* strengths, not
-*technical specifications*. Specs (context window, max tokens, param count)
-rot when the hosting changes and duplicate `models.json`; behavior
-(prompting style, failure modes, unique features) is durable. The README has
-a Good-vs-Bad table and the reasoning.
+## Скиллы
 
-### co-author (`extensions/co-author/`)
+Скилл — директория `packages/skills/<name>/` с `SKILL.md`. Новый скилл — это две вещи: директория и строка `"./<name>"` в `pi.skills` файла `packages/skills/package.json`. Без записи в манифесте pi скилл не загрузит.
 
-Adds `Co-authored-by:` trailer to git commits based on the current model.
-Mapping lives in `~/.pi/agent/coauthors.json`, not in this repo.
-
-### lint-check, qwen, box
-
-See their source in `extensions/`. Each extension with non-trivial behavior
-has a `README.md` next to its `index.ts` — read it before editing.
-
-## PI WEB plugins
-
-Browser plugins for pi-web live in `pi-web-plugins/<id>/` and are installed
-by symlinking into `~/.pi-web/plugins/<id>` (tab reload picks up browser-only
-changes). See `pi-web-plugins/diagrams/README.md` for the diagrams panel.
-
-## Skills
-
-Skills live in `skills/<name>/SKILL.md`. Validate frontmatter before
-committing:
+## Разработка
 
 ```bash
-npm run lint:skills
+npm install          # зависимости + pre-commit хук
+npm run lint:skills  # frontmatter всех SKILL.md + данные скиллов
+npm run typecheck
+npm test
+npm run gate         # гейт по staged-файлам, как в pre-commit
 ```
 
-This checks every `skills/*/SKILL.md` with `skills-ref validate` and is
-wired into pre-commit via `tools/install-hooks.mjs`.
+Нужны node, npm и bun; для третьего шага хука — tsk (без него шаг пропускается с предупреждением).
 
-## Development
+## Гейт pre-commit
 
-```bash
-npm install          # installs deps + pre-commit hook
-npx tsc --noEmit     # type-check
-npm run lint:skills  # validate all SKILL.md frontmatter
-npm run gate         # staged quality gate (runs in pre-commit)
-```
+Хук ставит `tools/install-hooks.mjs` (запускается из `postinstall`). Три шага подряд, любой провал блокирует коммит:
 
-### Quality gate (pre-commit)
+1. `npm run lint:skills`.
+2. `npm run gate` — `tools/gate.sh` по staged-файлам: `bash -n` для `.sh`; typecheck, если среди staged есть `.ts` или `.mjs` под `packages/`; тесты, если затронут `packages/pi-recall`, `packages/co-author` или любой `*.test.ts`.
+3. `tsk check .`.
 
-The hook (installed by `tools/install-hooks.mjs`) runs `tools/gate.sh` over
-staged files: `awk -f` / `awk -safe` parse+security lint for .awk, `bash -n`
-for .sh, `tools/elisp-check` for .el, and the org-tasks smoke suite whenever
-that skill changes. Deterministic checks only - style judgment stays out of
-the hook by design.
+Хук проверяет рабочее дерево, а не индекс.
 
-### Elisp
+## Задачи — `tasks/`
 
-Любой `.el` файл проходит гейт до коммита: `elisp-check [--fix] FILE.el`
-(check-parens → canonical indent → byte-compile). Без пройденного гейта
-elisp не пишется и не коммитится.
+Карточки ведутся инструментом tsk; путь файла — идентификатор карточки.
 
-Build a single extension to verify it compiles:
+- Статусы: `pending` | `in-progress` | `done` | `cancelled`. Статус — единственный жизненный цикл.
+- Карточки не удаляют, не переименовывают и не архивируют. Решение — свободным текстом в теле.
+- Взял задачу — поставь `in-progress`; закрыл — `done` с текстом решения.
+- Перед отчётом о готовности — `tsk check .` из корня репозитория.
 
-```bash
-bun build extensions/whoami/index.ts --no-bundle
-```
+## Публичный репозиторий
+
+Репозиторий публичный: в файлах и сообщениях коммитов не бывает имён машин, путей профилей, адресов, прокси и рабочей идентичности. Всё это живёт в приватном профиле dot-pi.
+
+Коммиты: Conventional Commits, тема по-английски до 72 символов, «почему» — в теле.
+
+## Публикация
+
+Push в `main` запускает `.github/workflows/publish.yml`: typecheck, тесты, затем публикация через OIDC trusted publishing. Пакет уходит в npm, только если его версии там ещё нет: релиз — это поднятая `version` в `package.json` пакета.
