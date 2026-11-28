@@ -73,7 +73,10 @@ export const DEFAULT_MEMORY_CONFIG: FabricMemoryConfig = {
  * never at the live index of another contour. */
 export const INDEX_DIR_ENV = "PI_RECALL_INDEX_DIR";
 
-const readFabricJson = (filePath: string): Record<string, unknown> | undefined => {
+const readFabricJson = (
+  filePath: string,
+  warn: (line: string) => void,
+): Record<string, unknown> | undefined => {
   let source: string;
   try {
     source = fs.readFileSync(filePath, "utf8");
@@ -83,9 +86,15 @@ const readFabricJson = (filePath: string): Record<string, unknown> | undefined =
   if (!source.trim()) return {};
   try {
     const parsed: unknown = JSON.parse(source);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error("the document is not a JSON object");
+    }
     return parsed as Record<string, unknown>;
-  } catch {
+  } catch (error) {
+    // Dropping the file silently would also drop its indexDir, budgets and
+    // sources with no sign: recall would answer from a narrower corpus.
+    const reason = error instanceof Error ? error.message : String(error);
+    warn(`${filePath}: fabric.json ignored, defaults in effect (${reason})`);
     return undefined;
   }
 };
@@ -290,20 +299,22 @@ export interface MemoryConfigFiles {
  *  3. memory section of ${cwd}/.pi/fabric.json, deep-merged field-wise on top
  *  4. PI_RECALL_INDEX_DIR (the write-path override, unchanged behavior)
  *  5. explicit overrides (tests / embedding hosts) — highest
- * A missing or unparseable file at either location is skipped silently, and
- * only the memory section is ever consulted: this layer never writes,
- * migrates, or validates the rest of fabric.json. */
+ * A missing fabric.json is not an event; one that exists but cannot be used
+ * is reported through `warn` and skipped. Only the memory section is ever
+ * consulted: this layer never writes, migrates, or validates the rest of
+ * fabric.json. */
 export const resolveMemoryConfig = (
   overrides: Partial<FabricMemoryConfig> = {},
   files: MemoryConfigFiles = {},
+  warn: (line: string) => void = () => undefined,
 ): FabricMemoryConfig => {
   let memoryDocument: Record<string, unknown> = {};
   const plans = [
     files.agentDir !== undefined
-      ? readFabricJson(path.join(files.agentDir, "fabric.json"))
+      ? readFabricJson(path.join(files.agentDir, "fabric.json"), warn)
       : undefined,
     files.cwd !== undefined
-      ? readFabricJson(path.join(files.cwd, ".pi", "fabric.json"))
+      ? readFabricJson(path.join(files.cwd, ".pi", "fabric.json"), warn)
       : undefined,
   ].filter((document): document is Record<string, unknown> => document !== undefined);
   for (const document of plans) {

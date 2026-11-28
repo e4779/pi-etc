@@ -2,7 +2,7 @@
 // validation, and an end-to-end recall through a configured fs source with no
 // env vars. The parser is a port of the fork's normalizeFabricConfig memory
 // subsection (commit ef0c4ceb); these tests pin the ported coordinates,
-// clamp tables, and the read-only layer's silence on missing/corrupt files.
+// clamp tables, and the read-only layer's one-line report on unusable files.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,17 +138,29 @@ describe("fabric.json memory section parsing", () => {
     }
   });
 
-  test("corrupt, empty, and non-object fabric.json files are skipped silently", () => {
+  test("an unparsable fabric.json warns once per file and falls back to defaults", () => {
     const corruptAgent = path.join(root, "corrupt-agent");
     const corruptProject = path.join(root, "corrupt-project");
     writeRawFabric(path.join(corruptAgent, "fabric.json"), "{not json at all");
     writeRawFabric(path.join(corruptProject, ".pi", "fabric.json"), "[1, 2, 3]");
+    const warnings: string[] = [];
+    const warn = (line: string): void => {
+      warnings.push(line);
+    };
+    const config = resolveMemoryConfig({}, { agentDir: corruptAgent, cwd: corruptProject }, warn);
+    expect(config.enabled).toBe(DEFAULT_MEMORY_CONFIG.enabled);
+    // One line per unusable file, naming the file.
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain(path.join(corruptAgent, "fabric.json"));
+    expect(warnings[0]).toContain("defaults in effect");
+    expect(warnings[1]).toContain(path.join(corruptProject, ".pi", "fabric.json"));
+
     const emptyAgent = path.join(root, "empty-agent");
     writeRawFabric(path.join(emptyAgent, "fabric.json"), "   \n");
-    const config = resolveMemoryConfig({}, { agentDir: corruptAgent, cwd: corruptProject });
-    expect(config.enabled).toBe(DEFAULT_MEMORY_CONFIG.enabled);
-    const emptyConfig = resolveMemoryConfig({}, { agentDir: emptyAgent });
+    const emptyConfig = resolveMemoryConfig({}, { agentDir: emptyAgent }, warn);
     expect(emptyConfig.maxSessions).toBe(DEFAULT_MEMORY_CONFIG.maxSessions);
+    // An empty file is "no overrides", not an error.
+    expect(warnings).toHaveLength(2);
   });
 
   test("wrong-typed memory section and scalars stay silently at defaults", () => {
@@ -337,8 +349,10 @@ describe("CLI end-to-end over a configured fs source", () => {
       const follow = response.hits?.[0]?.follow?.args;
       expect(follow?.source).toBe("laptop");
       expect(follow?.session?.startsWith("memory-source:laptop/")).toBe(true);
-      const rendered = renderRecall(response);
+      const rendered = renderRecall(response, "source:laptop");
       expect(rendered.ok).toBe(true);
+      // A source-qualified call names its source where a scoped one names the scope.
+      expect(rendered.lines[0]).toMatch(/ scope=source:laptop$/);
       expect(rendered.lines.some((line) => line.includes("tsuki-orbit"))).toBe(true);
     } finally {
       if (previousIndexDir !== undefined) process.env[INDEX_DIR_ENV] = previousIndexDir;

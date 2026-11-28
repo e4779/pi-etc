@@ -12,6 +12,9 @@
  * Reads the agent tree (~/.pi/agent by default, PI_CODING_AGENT_DIR honored)
  * and the memory index (${agentDir}/fabric/memory-index, PI_RECALL_INDEX_DIR
  * honored — point that at a temp dir to isolate index writes).
+ *
+ * Exit codes: 0 = answered (stderr may still say "partial coverage"),
+ * 1 = error or a query that could not run, 2 = usage error.
  */
 import { buildCliContext } from "../src/cli/context.js";
 import { renderRecall, runRecall } from "../src/cli/recall.js";
@@ -27,8 +30,8 @@ const USAGE = [
   "  outline session=…     ordered entry skeleton (role=… filters; --json)",
   "  sessions              list known sessions in scope",
   "flags (recall/sessions):",
-  "  --scope <scope>       session | project | global (recall default: global,",
-  "                        sessions default: session)",
+  "  --scope <scope>       session[:<sid|path>] | project | global (recall",
+  "                        default: global, sessions default: session)",
   "  --branches <b>        active | all",
   "  --limit <n>           page size (recall) / cap (sessions)",
   "  --offset <n>          ranked-hit offset (recall)",
@@ -127,6 +130,34 @@ const parseFlags = (input: string[], usage: string): ParsedFlags => {
   return { args, positional };
 };
 
+// A misspelled --scope used to fall through to "the newest session in this
+// cwd": one file searched, exit 0 — a wrong corpus that reads as empty memory.
+const SCOPE_PATTERN = /^(?:global|project|session(?::\s*\S.*)?)$/;
+const validateScope = (scope: unknown): string | undefined => {
+  if (scope === undefined) return undefined;
+  const trimmed = typeof scope === "string" ? scope.trim() : "";
+  if (!SCOPE_PATTERN.test(trimmed)) {
+    console.error(
+      `pi-recall: --scope must be session | project | global | session:<target>, got ${JSON.stringify(scope)}\n${USAGE}`,
+    );
+    process.exit(2);
+  }
+  return trimmed;
+};
+
+// Config-layer diagnostics (an unparsable fabric.json) go to stderr, never
+// into the result stream.
+const buildContext = () =>
+  buildCliContext({}, (line) => console.error(`pi-recall: ${line}`));
+
+// What the engine was asked to search, echoed in the recall header: a
+// source-qualified call names its source, otherwise the scope as the engine
+// defaults it.
+const scopeLabel = (args: Record<string, unknown>): string =>
+  typeof args.scope === "string" ? args.scope
+  : typeof args.source === "string" ? `source:${args.source}`
+  : "session";
+
 const command = process.argv[2];
 try {
   if (command === "recall") {
@@ -139,9 +170,11 @@ try {
     // Global default only for filesystem-scope recall; a source-qualified
     // call must omit scope (the service derives scope from the selected
     // source) or name that source/session explicitly.
+    args.scope = validateScope(args.scope);
     if (args.source === undefined && args.scope === undefined) args.scope = "global";
-    const response = await runRecall(args, buildCliContext());
-    const rendered = renderRecall(response);
+    const response = await runRecall(args, buildContext());
+    const rendered = renderRecall(response, scopeLabel(args));
+    for (const line of rendered.stderr) console.error(`pi-recall: ${line}`);
     for (const line of rendered.lines) console.log(line);
     process.exit(rendered.ok ? 0 : 1);
   }
@@ -152,7 +185,7 @@ try {
       ? [`id=${input[0]}`]
       : input;
     const call = parseExpandArgv(normalized);
-    const result = await runExpandCall(call, buildCliContext());
+    const result = await runExpandCall(call, buildContext());
     for (const line of result.lines) console.log(line);
     process.exit(result.ok ? 0 : 1);
   }
@@ -178,7 +211,7 @@ try {
     if (unsupported.length > 0) {
       throw new Error(`outline does not support --${unsupported.join(", --")}\n${USAGE}`);
     }
-    const result = await runOutlineCall(call, buildCliContext(), json);
+    const result = await runOutlineCall(call, buildContext(), json);
     for (const line of result.lines) console.log(line);
     process.exit(result.ok ? 0 : 1);
   }
@@ -186,7 +219,8 @@ try {
     const { args } = parseFlags(process.argv.slice(3), USAGE);
     if (typeof args.pageSize === "number") args.limit = args.pageSize;
     delete args.pageSize;
-    const result = await runSessions(args, buildCliContext());
+    args.scope = validateScope(args.scope);
+    const result = await runSessions(args, buildContext());
     for (const line of result.lines) console.log(line);
     process.exit(result.ok ? 0 : 1);
   }

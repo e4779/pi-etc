@@ -17,10 +17,12 @@ export const buildCliContext = (
     sessionId?: string;
     sessionFile?: string;
   } = {},
+  /** Receives one line per fabric.json that exists but cannot be used. */
+  warn: (line: string) => void = () => undefined,
 ): MemoryProviderContext => {
   const agentDir = overrides.agentDir ?? resolveAgentDir();
   const cwd = overrides.cwd ?? process.cwd();
-  const config = resolveMemoryConfig(overrides.config, { agentDir, cwd });
+  const config = resolveMemoryConfig(overrides.config, { agentDir, cwd }, warn);
   return {
     agentDir,
     cwd,

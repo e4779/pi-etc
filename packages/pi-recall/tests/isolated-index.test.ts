@@ -93,8 +93,10 @@ describe("PI_RECALL_INDEX_DIR write isolation", () => {
       { query: "quokka-lighthouse", scope: "global" },
       buildCliContext({ agentDir }),
     );
-    const rendered = renderRecall(response);
+    const rendered = renderRecall(response, "global");
     expect(rendered.ok).toBe(true);
+    expect(rendered.stderr).toEqual([]);
+    expect(rendered.lines[0]).toMatch(/ scope=global$/);
     expect(rendered.lines.some((line) => line.includes("quokka-lighthouse"))).toBe(true);
     // The write proof: shard bytes exist only under the override dir.
     const files = readdirSync(indexDir);
