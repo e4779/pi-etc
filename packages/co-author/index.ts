@@ -44,22 +44,34 @@ function loadCoauthors(): CoauthorMap {
 
 /**
  * Derive a { name, email } from a model.id when no explicit mapping exists.
- * "zai-org/GLM-5.2" → { name: "GLM-5.2", email: "model@ai.local" }
- * "Qwen/Qwen3.6-27B" → { name: "Qwen3.6-27B", email: "qwen3.6-27b@ai.local" }
+ * "zai-org/GLM-5.2" → { name: "glm-5.2", email: "glm-5.2@ai.local" }
  */
-function deriveIdentity(modelId: string): CoauthorEntry | null {
+export function deriveIdentity(modelId: string): CoauthorEntry | null {
   if (!modelId) return null;
   // Take the last path segment, after any '/'
   const base = modelId.split("/").pop() ?? modelId;
   if (!base) return null;
   const slug = base.toLowerCase().replace(/[^a-z0-9.-]+/g, "-").replace(/^-+|-+$/g, "");
   if (!slug) return null;
-  return { name: base, email: `${slug}@${FALLBACK_DOMAIN}` };
+  // Both fields come from the slug: a model.id is registry data that ends up
+  // inside a double-quoted word on the command line.
+  return { name: slug, email: `${slug}@${FALLBACK_DOMAIN}` };
 }
 
-/** Resolve identity for a model: explicit map first, then derivation. */
-function resolveIdentity(modelId: string, map: CoauthorMap): CoauthorEntry | null {
-  if (map[modelId]) return map[modelId];
+/** True for a string that cannot break out of double quotes on the command line. */
+function isShellSafe(value: unknown): value is string {
+  return typeof value === "string" && !/["$`\\]/.test(value);
+}
+
+/**
+ * Resolve identity for a model: explicit map first, then derivation.
+ * A map entry counts only when it is two strings without a quote, a `$`, a
+ * backtick or a backslash — anything else is config that would end the
+ * quoted trailer early, so it is ignored.
+ */
+export function resolveIdentity(modelId: string, map: CoauthorMap): CoauthorEntry | null {
+  const { name, email } = (map[modelId] ?? {}) as { name?: unknown; email?: unknown };
+  if (isShellSafe(name) && isShellSafe(email)) return { name, email };
   return deriveIdentity(modelId);
 }
 

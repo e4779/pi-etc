@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { appendTrailer, shouldAugment } from "./index.ts";
+import { appendTrailer, deriveIdentity, resolveIdentity, shouldAugment } from "./index.ts";
 
 const IDENTITY = { name: "glm-5.4", email: "glm-5.4@ai.local" };
 const TRAILER = '--trailer "Co-authored-by: glm-5.4 <glm-5.4@ai.local>"';
+
+/** The model's entry in coauthors.json — `entry` may be any wrong shape on purpose. */
+const withEntry = (entry: unknown) => ({ "zai/glm-5.4": entry }) as never;
+const DERIVED = { name: "glm-5.4", email: "glm-5.4@ai.local" };
 
 describe("shouldAugment", () => {
   test.each([
@@ -53,5 +57,60 @@ describe("appendTrailer", () => {
 
   test("a command without a commit subcommand comes back unchanged", () => {
     expect(appendTrailer("git log --grep commit -5", IDENTITY)).toBe("git log --grep commit -5");
+  });
+});
+
+describe("deriveIdentity", () => {
+  test("derives both fields from the last path segment", () => {
+    expect(deriveIdentity("zai-org/GLM-5.2")).toEqual({ name: "glm-5.2", email: "glm-5.2@ai.local" });
+    expect(deriveIdentity("deepseek-v4-pro")).toEqual({ name: "deepseek-v4-pro", email: "deepseek-v4-pro@ai.local" });
+  });
+
+  test("shell text in a model id never reaches the command line", () => {
+    for (const modelId of ["x$(touch${IFS}PWNED)y", "x`touch PWNED`y", 'x"y', "x\\y"]) {
+      const identity = deriveIdentity(modelId);
+      expect(identity?.name).toMatch(/^[a-z0-9.-]+$/);
+      expect(identity?.email).toMatch(/^[a-z0-9.-]+@ai\.local$/);
+    }
+    expect(deriveIdentity("x$(touch${IFS}PWNED)y")).toEqual({
+      name: "x-touch-ifs-pwned-y",
+      email: "x-touch-ifs-pwned-y@ai.local",
+    });
+  });
+
+  test("no identity when nothing is left", () => {
+    expect(deriveIdentity("")).toBeNull();
+    expect(deriveIdentity("///")).toBeNull();
+  });
+});
+
+describe("resolveIdentity", () => {
+  test("a plain map entry wins over derivation", () => {
+    const entry = { name: "GLM-5.4", email: "glm@example.invalid" };
+    expect(resolveIdentity("zai/glm-5.4", withEntry(entry))).toEqual(entry);
+  });
+
+  test.each([
+    ['a double quote in the name', { name: 'GLM "5.4"', email: "glm@example.invalid" }],
+    ["a dollar-paren in the email", { name: "GLM-5.4", email: "glm$(touch PWNED)@example.invalid" }],
+    ["a backtick in the name", { name: "GLM `5.4`", email: "glm@example.invalid" }],
+    ["a backslash in the name", { name: "GLM-5\\4", email: "glm@example.invalid" }],
+    ["a non-string email", { name: "GLM-5.4", email: 54 }],
+    ["a bare string instead of an object", "GLM-5.4"],
+  ])("falls back to derivation on %s", (_label, entry) => {
+    expect(resolveIdentity("zai/glm-5.4", withEntry(entry))).toEqual(DERIVED);
+  });
+
+  test("a model without an entry derives; an empty id has no identity", () => {
+    expect(resolveIdentity("zai/glm-5.4", {})).toEqual(DERIVED);
+    expect(resolveIdentity("", {})).toBeNull();
+  });
+
+  test("the rewritten command carries no shell text from the model id", () => {
+    const identity = resolveIdentity("x$(touch${IFS}PWNED)y", {});
+    expect(identity).not.toBeNull();
+    expect(appendTrailer('git commit -m "x"', identity ?? IDENTITY)).toBe(
+      'git commit --trailer "Co-authored-by: x-touch-ifs-pwned-y <x-touch-ifs-pwned-y@ai.local>" -m "x"',
+    );
   });
 });
