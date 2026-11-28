@@ -26,7 +26,7 @@ Ticked means closed on main. Unticked means still open, with the reason.
 - [x] 12 skill texts naming flags and values that do not exist — mcpls, zai-mcp, skill-author, layout-check, pi-recall (54e8536, 1de0005, 93c9663, 2944eec, aca6ba3, 13ab13a, 045167a, 83661e9, 9a33a1c); the mcpls scripts went with the operator's ruling that a skill carries none (95ef0a1, e053a65), and the skill's prose was corrected against the live tool (c034a9b).
 - [x] 13 pi-recall silently smaller corpus with exit 0 — scope validated; an unknown target and a missing root exit 1 for recall and sessions; an unparsable fabric.json says so; usage errors exit 2 and unsupported flags are refused (eca38d0, efd3e5d, a6d19ac, d2e4426, 1ae9ae4, 2c64df6, a08993c).
 - [ ] 14 pi-recall speed — OPEN: every call re-reads and re-hashes the store; that lives in the @e4779/pi-fabric dependency (about 2.1 s and 0.85 GiB per call on the audit machine).
-- [x] 15 gates that do not gate — the validator is pinned and skips an unmatched glob; the data gates read packages/skills; the manifest is checked against the disk; gate.sh runs bash -n, node --check, typecheck and tests; publish.yml checks before packing (43ed290, 0ce5bc5, 68a9096, c6cbaed, 736d331).
+- [x] 15 gates that do not gate — the validator is pinned and skips an unmatched glob; the data gates read packages/skills; the manifest is checked against the disk; gate.sh runs bash -n, node --check, typecheck and tests; publish.yml checks before packing (43ed290, 0ce5bc5, 68a9096, c6cbaed, 736d331, b3e76d0).
 - [x] 16 whoami profiles — dead entries and the catch-all gone, the registry name wins (56645c7, cd2d30a), pinned by a test (7d7c805).
 - [x] 17 co-author — trailer after the matched commit, no shell text from the model id (6fa5ea8, 3aa4d13, a042178), the handler pinned by a test (7d7c805).
 - [ ] 18 shell-taste handbook without exemplar code — OPEN: the generator lives in a private repository and needs its owner's go there. The skill no longer names that repository's location on one machine, which made `lint:skills` fail on every other machine (b7f6d28); the generated index was corrected by hand, and its emitter should stop printing the path too.
@@ -64,7 +64,10 @@ Ticked means closed on main. Unticked means still open, with the reason.
   (how a write reaches the session, code actions on TypeScript, two missing
   steps for applying edits, a tsconfig condition that is none) and an owner
   path in shell-taste that made `lint:skills` fail on any other machine.
-  Addressed in c034a9b and b7f6d28.
+  Addressed in c034a9b and b7f6d28. Its re-check found two sentences still
+  imprecise (what keeps a file stale after a write; which position answers
+  which code) and a machine path still defaulted in the lint — corrected in
+  cbb937b and b3e76d0.
 - The wasm fallback of shell-gate was unsafe inside the agent process: it
   crashed after back-to-back lints, and a dropped crashed instance left an
   unhandled rejection that ended the process. It now runs one lint per child
