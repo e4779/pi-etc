@@ -23,7 +23,7 @@ Ticked means closed on main. Unticked means still open, with the reason.
 - [x] 9 sobesednik journal — under the agent dir; grounding through the CLI (359c1cc, b7dccc9).
 - [x] 10 README / AGENTS.md / TODO.md / docs / package READMEs — rewritten for the current tree (5c6e3dd, a86f324, 89c0e8a).
 - [x] 11 skills speaking the retired fabric contour — mcporter, chrome-devtools, gh-cli, mindmap, grill (aa7eba9, fff9206, f48a772, 7d23d15, ae6cb5c); zai-mcp (2098d9d, 1ff4d6a, 617e751, b41ab26).
-- [x] 12 skill texts naming flags and values that do not exist — mcpls, zai-mcp, skill-author, layout-check, pi-recall (54e8536, 1de0005, 93c9663, 2944eec, aca6ba3, 13ab13a, 045167a, 83661e9, 9a33a1c, 2712c16, 457d987, 87de6b5).
+- [x] 12 skill texts naming flags and values that do not exist — mcpls, zai-mcp, skill-author, layout-check, pi-recall (54e8536, 1de0005, 93c9663, 2944eec, aca6ba3, 13ab13a, 045167a, 83661e9, 9a33a1c); the mcpls scripts went with the operator's ruling that a skill carries none (95ef0a1).
 - [x] 13 pi-recall silently smaller corpus with exit 0 — scope validated; an unknown target and a missing root exit 1 for recall and sessions; an unparsable fabric.json says so; usage errors exit 2 and unsupported flags are refused (eca38d0, efd3e5d, a6d19ac, d2e4426, 1ae9ae4, 2c64df6, a08993c).
 - [ ] 14 pi-recall speed — OPEN: every call re-reads and re-hashes the store; that lives in the @e4779/pi-fabric dependency (about 2.1 s and 0.85 GiB per call on the audit machine).
 - [x] 15 gates that do not gate — the validator is pinned and skips an unmatched glob; the data gates read packages/skills; the manifest is checked against the disk; gate.sh runs bash -n, node --check, typecheck and tests; publish.yml checks before packing (43ed290, 0ce5bc5, 68a9096, c6cbaed, 736d331).
@@ -54,40 +54,26 @@ Ticked means closed on main. Unticked means still open, with the reason.
   704eb32.
 - The fifth review refused that pass on one finding, and the fix-and-review
   loop was stopped there, as promised to the operator after two rounds in
-  which a fix carried a regression: report first, not another pass. What it
-  left is listed below.
+  which a fix carried a regression: report first, not another pass.
+- The operator's ruling on that report (2026-11-28): a skill tells how to
+  use the tool and carries no scripts. mcpls-apply and mcpls-call left the
+  skill (95ef0a1); an edit a tool returns is applied by the agent with the
+  `edit` tool. It closed everything the fifth review had left open.
 - The wasm fallback of shell-gate was unsafe inside the agent process: it
   crashed after back-to-back lints, and a dropped crashed instance left an
   unhandled rejection that ended the process. It now runs one lint per child
   process.
 
-## Open after five reviews
+## Resolution: the mcpls scripts
 
-All of it is in `packages/skills/mcpls/scripts/mcpls-apply`, a script that
-validated nothing before this round. The state on main is safer than the
-state before the round in every shape the reviews examined, except the two
-of the second item.
+Five review rounds found a new way for mcpls-apply to write the wrong
+bytes in each pass (a stale range, a line past the end, a lone CR, a
+duplicate edit). The fifth left five items open; all of them closed with
+the script (95ef0a1). The skill now documents two doors — `mcporter call
+mcpls.<tool>` with the project-level entry that keeps a session, and a
+one-shot client when the machine has one — and how to apply edits by
+hand; both doors and the hand-applied flow were run against the
+TypeScript language server.
 
-1. CRITICAL, older than the round: the TypeScript server counts U+2028 and
-   U+2029 as line breaks too. 87de6b5 refuses a lone CR only; in a file with
-   one U+2028 a real rename still rewrites the wrong lines with exit 0.
-   Fix: refuse such a file like one with a lone CR (exit 1, nothing written).
-2. Regression of 87de6b5, on shapes mcpls was not seen to produce: edits
-   that share a start. An insertion at the start of a replaced range is
-   refused as "overlapping" when it is listed first (it applied before), and
-   two insertions at one point land in reverse array order (silent change).
-   Fix: sort by start descending, then end descending, and among equal
-   ranges reverse the array order.
-3. The test "one file under two spellings of its uri" compares a uri with
-   itself (`path.join` normalizes the spelling away). The behavior is right.
-4. Older than the round: a file that is not UTF-8 is written back with U+FFFD
-   outside every range. mcpls itself refuses such a file, so only a
-   hand-assembled set reaches it.
-5. Not pinned by a test: the per-session reset of the shell-gate warning,
-   "same range, different text", a second term after `--`, the guard on an
-   edit that is not an object. `null` as input and a missing argument file
-   still answer with a stack trace.
-
-Next action is the operator's: one more pass over these five with the live
-TypeScript server and the reviewers' shape probe run before the hand-off —
-or take mcpls-apply out of the skill.
+Outside this repository: the machine's toolbelt still holds the original
+`mcpls-apply` (65 lines, no validation) next to `mcpls-call`.
