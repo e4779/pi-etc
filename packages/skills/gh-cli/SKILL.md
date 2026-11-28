@@ -7,9 +7,8 @@ description: >
   Use for ANY github.com touchpoint: a repo URL in the message, "check CI
   runs", "latest release of X", "who maintains Y", "what changed in Z",
   "who uses pattern P across GitHub". gh is pre-authenticated — check
-  "gh auth status" when calls fail. The github skill covers the MCP
-  natives (homelab only); this is the CLI path for every machine. Not for
-  local git work — use git CLI. RU: поищи на гитхабе, открой
+  "gh auth status" when calls fail. Not for local git work — use git CLI.
+  RU: поищи на гитхабе, открой
   файл/репозиторий без клонирования, проверь релизы или CI, найди issue
   или PR, создай issue/PR.
 ---
@@ -18,7 +17,7 @@ description: >
 
 gh is the primary GitHub interface: installed and authenticated
 (`gh auth status` shows account and token scopes). Every recipe runs
-as-is in `pi.bash`; prefer `--json` + `--jq` for structured output,
+as-is in a shell block; prefer `--json` + `--jq` for structured output,
 pipe long lists through toonq/jq and return a digest.
 
 ## When to use
@@ -71,13 +70,11 @@ gh api "repos/o/r/commits?sha=main&per_page=5" --jq '.[].commit.message'
   workflow triggers and pushes touching `.github/workflows` fail with 403;
   fix: `gh auth refresh -s workflow`.
 - **Structured output**: prefer `--json a,b,c` (+ `--jq`) over text output.
-- **In fabric_exec**: batch independent gh calls in one `pi.bash` (several
-  commands) or `Promise.all` of `pi.bash` calls.
+- **Batching**: independent gh calls share one shell block — several
+  commands in sequence, or a `( … ) & ( … ) & wait` fan-out.
 - **Rate limits**: same REST API underneath; `gh api rate_limit` to check.
 
 ## Related
 
-- The `github` skill covers the MCP natives (`mcp.github.*`) — configured
-  on homelab only. Prefer gh for uniformity across machines.
 - Remote GitHub MCP (api.githubcopilot.com) is geo-blocked from RU IPs
   (403) — do not suggest it on RU machines.
