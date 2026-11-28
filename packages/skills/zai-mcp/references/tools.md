@@ -1,5 +1,6 @@
-> **Transport note.** Scenarios below use fabric-native syntax (mcp.<server>.<tool>()).
-> On vanilla contours the same calls map 1:1 to: mcporter call <server> <tool> --args '<same JSON>'.
+> **Call notation.** `server.tool({ ...args... })` below is one
+> `mcporter call <server>.<tool> --args '<args as JSON>'` (legend: `../SKILL.md`,
+> "How to read the examples and recipes").
 
 # Z.AI MCP — Full Tool Reference
 
@@ -17,14 +18,12 @@
 | `zai-vision` | STDIO | 8 | image/video analysis (GLM-4.6V) |
 | | | **13** | |
 
-**Confirm what's live on your box:**
-```ts
-await tools.call({ ref: "mcp.$servers" });  // live servers + tool counts
-await tools.list({ provider: "mcp" });   // full catalog with schemas
+**Confirm what's live:**
+```sh
+mcporter list                                           # every configured server, live status
+mcporter list zai-search --schema --all-parameters      # one server's tools + schemas
 ```
 If a tool is missing, the server isn't configured in `~/.mcporter/mcporter.json`.
-
-All calls inside `fabric_exec`: `await mcp.zai_<server>.<tool>({ key: value, ... })` — server hyphens become underscores.
 
 ---
 
@@ -32,8 +31,8 @@ All calls inside `fabric_exec`: `await mcp.zai_<server>.<tool>({ key: value, ...
 
 ### `web_search_prime` — web search
 ```ts
-await mcp.zai_search.web_search_prime({ search_query: "GLM-4.6 benchmarks" })
-await mcp.zai_search.web_search_prime({
+zai-search.web_search_prime({ search_query: "GLM-4.6 benchmarks" })
+zai-search.web_search_prime({
   search_query: "tokio runtime internals site:github.com",
   content_size: "high",
   search_recency_filter: "oneMonth",
@@ -55,8 +54,8 @@ Returns JSON array `[{title, link, content, refer}, ...]`.
 
 ### `webReader` — fetch a URL as markdown/html/text
 ```ts
-await mcp.zai_reader.webReader({ url: "https://example.com/post" })
-await mcp.zai_reader.webReader({
+zai-reader.webReader({ url: "https://example.com/post" })
+zai-reader.webReader({
   url: "https://example.com/post",
   return_format: "markdown",
   with_links_summary: true,
@@ -89,8 +88,8 @@ answers structurally. Best for large repos or quick "how does X work" questions.
 
 ### `get_repo_structure` — list a directory
 ```ts
-await mcp.zai_zread.get_repo_structure({ repo_name: "9fans/go" })
-await mcp.zai_zread.get_repo_structure({
+zai-zread.get_repo_structure({ repo_name: "9fans/go" })
+zai-zread.get_repo_structure({
   repo_name: "9fans/go",
   dir_path: "9p",
 })
@@ -102,11 +101,11 @@ await mcp.zai_zread.get_repo_structure({
 
 ### `search_doc` — semantic search of the repo's docs/code
 ```ts
-await mcp.zai_zread.search_doc({
+zai-zread.search_doc({
   repo_name: "9fans/go",
   query: "9p attach handshake",
 })
-await mcp.zai_zread.search_doc({
+zai-zread.search_doc({
   repo_name: "9fans/go",
   query: "...",
   language: "en",
@@ -120,7 +119,7 @@ await mcp.zai_zread.search_doc({
 
 ### `read_file` — fetch one file's content
 ```ts
-await mcp.zai_zread.read_file({
+zai-zread.read_file({
   repo_name: "9fans/go",
   file_path: "README.md",
 })
@@ -143,7 +142,7 @@ adds a second or two on the first call.
 
 ### `analyze_image` — describe / answer questions about an image
 ```ts
-await mcp.zai_vision.analyze_image({
+zai-vision.analyze_image({
   image_source: "/tmp/diagram.png",
   prompt: "What does this architecture show? List each component.",
 })
@@ -155,7 +154,7 @@ await mcp.zai_vision.analyze_image({
 
 ### `analyze_video` — analyze / summarize a video
 ```ts
-await mcp.zai_vision.analyze_video({
+zai-vision.analyze_video({
   video_source: "/tmp/demo.mp4",
   prompt: "Summarize the workflow shown, step by step.",
 })
@@ -167,11 +166,11 @@ await mcp.zai_vision.analyze_video({
 
 ### `extract_text_from_screenshot` — OCR (with optional language hint)
 ```ts
-await mcp.zai_vision.extract_text_from_screenshot({
+zai-vision.extract_text_from_screenshot({
   image_source: "/tmp/err.png",
   prompt: "Transcribe every visible character, preserving layout.",
 })
-await mcp.zai_vision.extract_text_from_screenshot({
+zai-vision.extract_text_from_screenshot({
   image_source: "/tmp/snippet.png",
   prompt: "Transcribe the code.",
   programming_language: "python",
@@ -185,7 +184,7 @@ await mcp.zai_vision.extract_text_from_screenshot({
 
 ### `understand_technical_diagram` — architecture / flow / schema diagrams
 ```ts
-await mcp.zai_vision.understand_technical_diagram({
+zai-vision.understand_technical_diagram({
   image_source: "/tmp/arch.png",
   prompt: "Explain data flow end to end.",
   diagram_type: "architecture",
@@ -199,7 +198,7 @@ await mcp.zai_vision.understand_technical_diagram({
 
 ### `analyze_data_visualization` — charts / plots / dashboards
 ```ts
-await mcp.zai_vision.analyze_data_visualization({
+zai-vision.analyze_data_visualization({
   image_source: "/tmp/chart.png",
   prompt: "What is the trend? Read off the key values.",
   analysis_focus: "trend",
@@ -213,7 +212,7 @@ await mcp.zai_vision.analyze_data_visualization({
 
 ### `diagnose_error_screenshot` — read an error screen with context
 ```ts
-await mcp.zai_vision.diagnose_error_screenshot({
+zai-vision.diagnose_error_screenshot({
   image_source: "/tmp/panic.png",
   prompt: "What crashed and why?",
   context: "rust build, nightly",
@@ -227,12 +226,12 @@ await mcp.zai_vision.diagnose_error_screenshot({
 
 ### `ui_to_artifact` — screenshot → code / spec / description
 ```ts
-await mcp.zai_vision.ui_to_artifact({
+zai-vision.ui_to_artifact({
   image_source: "/tmp/ui.png",
   output_type: "code",
   prompt: "Produce a self-contained HTML+CSS recreation.",
 })
-await mcp.zai_vision.ui_to_artifact({
+zai-vision.ui_to_artifact({
   image_source: "/tmp/ui.png",
   output_type: "spec",
   prompt: "Write a component spec a dev can implement from.",
@@ -246,7 +245,7 @@ await mcp.zai_vision.ui_to_artifact({
 
 ### `ui_diff_check` — compare two screenshots
 ```ts
-await mcp.zai_vision.ui_diff_check({
+zai-vision.ui_diff_check({
   expected_image_source: "/tmp/expected.png",
   actual_image_source: "/tmp/actual.png",
   prompt: "List every visual difference.",

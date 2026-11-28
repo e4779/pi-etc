@@ -1,9 +1,10 @@
-> **Transport note.** Scenarios below use fabric-native syntax (mcp.<server>.<tool>()).
-> On vanilla contours the same calls map 1:1 to: mcporter call <server> <tool> --args '<same JSON>'.
+> **Call notation.** `server.tool({ ...args... })` below is one
+> `mcporter call <server>.<tool> --args '<args as JSON>'` (legend: `../SKILL.md`,
+> "How to read the examples and recipes").
 
 # Z.AI MCP — Recipes
 
-> **Read on demand.** Worked scenarios using fabric natives (`mcp.zai_*`).
+> **Read on demand.** Worked scenarios in call notation (`server.tool({ ...args... })`).
 > Tools are in `tools.md`; the core workflow (search → reader) is in `../SKILL.md`.
 
 **Drawn from real sessions**: the research loop is the heaviest pattern
@@ -12,10 +13,11 @@
 
 ## Conventions
 
-- Save large outputs to `/tmp/*.md` or `/tmp/*.json` and `read` what you need —
-  keeps raw bytes out of context.
+- Park large outputs under a private directory (`d=$(mktemp -d)`, never a
+  shared `/tmp` name — see "How to call" in `../SKILL.md`) and read what you
+  need — keeps raw bytes out of context.
 - Tool names are **EXACT** (`web_search_prime` vs `webReader`). When unsure,
-  `tools.list({ provider: "mcp" })`.
+  `mcporter list <server> --schema`.
 - `image_source` / `video_source` accepts a URL **or** a local path.
 
 ---
@@ -29,28 +31,25 @@ Goal: research a topic and produce a synthesis (wiki page, report, summary).
 
 ```ts
 // 1. SEARCH — cast a wide net
-const hits = await mcp.zai_search.web_search_prime({
+zai-search.web_search_prime({
   search_query: "GLM-4.6V vision benchmarks 2026",
   content_size: "high",
 });
 // inspect the hits (title, link, content snippet per result)
 // pick 2–4 promising URLs
 
-// 2. READ — each URL → markdown, parked on disk
-const [s1, s2] = await Promise.all([
-  mcp.zai_reader.webReader({ url: "https://example.com/article-1" }),
-  mcp.zai_reader.webReader({ url: "https://example.com/article-2",
-    with_links_summary: true }),
-]);
-await pi.write({ path: "/tmp/src-article-1.md", text: String(s1.text ?? s1) });
-await pi.write({ path: "/tmp/src-article-2.md", text: String(s2.text ?? s2) });
+// 2. READ — each URL → markdown, parked on disk: the call's stdout is the file
+//    (`> "$d/src-article-1.md.json"`); independent URLs fan out in the shell
+zai-reader.webReader({ url: "https://example.com/article-1" });
+zai-reader.webReader({ url: "https://example.com/article-2",
+  with_links_summary: true });
 
-// 3. SYNTHESIZE — pi.read the saved files, cross-reference, write
+// 3. SYNTHESIZE — read the saved files, cross-reference, write
 ```
 
-**Why save to disk:** a single `webReader` call can return tens of KB. Writing
-it to `/tmp/` and `read`-ing (with offset/limit) keeps your context lean; you
-can also `rg` the saved files for specific facts.
+**Why park on disk:** a single `webReader` call can return tens of KB. Sending
+it to a file under `$d` and reading that (with offset/limit) keeps your context
+lean; you can also `rg` the saved files for specific facts.
 
 **When to narrow:** add `search_recency_filter: "oneMonth"` for news, or
 `search_domain_filter: "site:arxiv.org"` for papers.
@@ -65,17 +64,17 @@ can also `rg` the saved files for specific facts.
 
 ```ts
 // 1. orient — what's at the root?
-await mcp.zai_zread.get_repo_structure({ repo_name: "9fans/go" })
+zai-zread.get_repo_structure({ repo_name: "9fans/go" })
 
 // 2. find — semantic search for the concept
-await mcp.zai_zread.search_doc({
+zai-zread.search_doc({
   repo_name: "9fans/go",
   query: "9p protocol attach handshake",
   language: "en",
 })
 
 // 3. confirm — read the exact file
-await mcp.zai_zread.read_file({
+zai-zread.read_file({
   repo_name: "9fans/go",
   file_path: "9p/9p.go",
 })
@@ -96,7 +95,7 @@ await mcp.zai_zread.read_file({
 > *User pastes a screenshot of a crash / log / stack trace.*
 
 ```ts
-await mcp.zai_vision.extract_text_from_screenshot({
+zai-vision.extract_text_from_screenshot({
   image_source: "/tmp/error.png",
   prompt: "Transcribe the full stack trace verbatim, preserving indentation.",
   programming_language: "rust",
@@ -107,7 +106,7 @@ Then read the transcription into your reasoning. If it's a build/runtime error,
 `diagnose_error_screenshot` adds a diagnosis on top of OCR:
 
 ```ts
-await mcp.zai_vision.diagnose_error_screenshot({
+zai-vision.diagnose_error_screenshot({
   image_source: "/tmp/error.png",
   prompt: "What's the root cause and the fix?",
   context: "cargo build on nightly, feature gate async closure",
@@ -122,14 +121,14 @@ await mcp.zai_vision.diagnose_error_screenshot({
 
 ```ts
 // data chart — read values and trend
-await mcp.zai_vision.analyze_data_visualization({
+zai-vision.analyze_data_visualization({
   image_source: "/tmp/chart.png",
   prompt: "Read the y-axis values at each labeled x. State the trend.",
   analysis_focus: "values",
 })
 
 // architecture / flow / schema
-await mcp.zai_vision.understand_technical_diagram({
+zai-vision.understand_technical_diagram({
   image_source: "/tmp/arch.png",
   prompt: "Trace the request path from client to database, naming each hop.",
   diagram_type: "architecture",
@@ -143,7 +142,7 @@ await mcp.zai_vision.understand_technical_diagram({
 > *Visual regression check — compare a reference screenshot to current state.*
 
 ```ts
-await mcp.zai_vision.ui_diff_check({
+zai-vision.ui_diff_check({
   expected_image_source: "/tmp/expected.png",
   actual_image_source: "/tmp/actual.png",
   prompt: "List every visual difference: spacing, color, text, position. Ignore anti-aliasing.",
@@ -160,7 +159,7 @@ for pixel-precise assertions.
 > *Demo videos, conference talks — too long to watch, need a summary.*
 
 ```ts
-await mcp.zai_vision.analyze_video({
+zai-vision.analyze_video({
   video_source: "https://example.com/demo.mp4",
   prompt: "Summarize the demo as a numbered step list. Note any UI shown and any numbers mentioned.",
 })
@@ -177,14 +176,14 @@ The first call may take a few seconds (cold start + processing).
 
 ```ts
 // get code directly
-await mcp.zai_vision.ui_to_artifact({
+zai-vision.ui_to_artifact({
   image_source: "/tmp/target-ui.png",
   output_type: "code",
   prompt: "Self-contained HTML+CSS; match the layout, spacing and colors exactly. No external assets.",
 })
 
 // or get a spec to implement yourself
-await mcp.zai_vision.ui_to_artifact({
+zai-vision.ui_to_artifact({
   image_source: "/tmp/target-ui.png",
   output_type: "spec",
   prompt: "A component spec: layout grid, typography scale, color tokens, states.",
@@ -221,22 +220,22 @@ live page → ask vision to check it against a structured checklist.**
 // 2. load the page in chrome, FRESH each iteration.
 //    Append a cache-buster query param (?v=2, ?cb=3, ...) so chrome never
 //    serves a stale render of the old template from its HTTP cache.
-const pages = await mcp.chrome_devtools.new_page({
+chrome-devtools.new_page({
   url: "http://localhost:8000/path/to/page.html?v=2" });
-const pageId = 1;   // from list_pages / new_page
+// pageId — from list_pages / new_page (written bare below, for pageId: pageId)
 
 // 3. scroll the target region into view, then screenshot TO A FILE.
 //    (inline base64 bloats context; a file path stays cheap and reusable
 //    across iterations and comparisons.)
-await mcp.chrome_devtools.evaluate_script({ pageId,
+chrome-devtools.evaluate_script({ pageId,
   function: '() => { const el = document.querySelector("#target");
     el.scrollIntoView({ block: "center" }); return { ok: true }; }' });
-await mcp.chrome_devtools.take_screenshot({ pageId, filePath: "/tmp/shot.png" })
+chrome-devtools.take_screenshot({ pageId, filePath: "/tmp/shot.png" })
 
 // 4. analyze with a STRUCTURED prompt — numbered yes/no beats vague prose.
 //    Pick the prompt to match what you changed; pick the tool to match what
 //    the artifact IS (see the table below).
-await mcp.zai_vision.analyze_data_visualization({
+zai-vision.analyze_data_visualization({
   image_source: "/tmp/shot.png",
   prompt: "Answer each yes/no: 1) <expected visual fact>? 2) <label/axis/legend present and correct>? 3) <colors as intended>? 4) Anything clipped, overlapping, or missing? Final verdict: OK or list the concrete problems.",
 })
