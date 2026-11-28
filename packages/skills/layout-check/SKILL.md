@@ -223,7 +223,9 @@ Each row is one element:
 
 ### Relations Section
 
-Pairwise spatial relationships:
+Pairwise spatial relationships. For the model the Relations and Issues lists are
+cut at 200 and 100 lines with a count of what is left out; `layoutProbe.structured`
+returns everything.
 
 | Format | Meaning |
 |--------|---------|
@@ -339,7 +341,7 @@ Look at Issues for `overlap=` or `voverlap=`.
 | No Relations section | Need at least 2 elements. Check `relations: true` |
 | An element is missing from the table | It is not rendered (`display:none` gives a zero rect) — such elements are skipped, they carry no layout |
 | `layoutProbe is not defined` | Forgot to paste code from `layoutProbe.mjs` into function body |
-| `layoutProbe: 1000 elements match, the cap is 60` | Relations are computed for every pair (n²). At most 60 elements per call: narrow the selectors — one row or column of the table instead of the whole table — or pass fewer `elements` |
+| `layoutProbe: 1000 elements match, the cap is 30` | Relations are computed for every pair (n²); 50 table cells already put 122 KiB into the context. At most 30 elements per call: narrow the selectors — one row or column of the table instead of the whole table — or pass fewer `elements` |
 | Too many misalign | Increase `threshold` (e.g., `threshold: 5`) |
 
 ---

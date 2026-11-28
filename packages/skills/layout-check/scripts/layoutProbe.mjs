@@ -83,9 +83,10 @@ function extract(el, name) {
 
   // 2. Вычисляем отношения
   const rels = [];
-  // Relations and issues are all-pairs (n²): unbounded, a 1000-cell table
-  // overflows the call stack and 30 000 cells exhaust the heap. 60 is the cap.
-  const maxElements = 60;
+  // Relations and issues are all-pairs (n²): unbounded, a 50-cell table
+  // puts 122 KiB into the model context, 1000 cells overflow the call stack
+  // and 30 000 cells exhaust the heap. 30 keeps the answer under ~30 KiB.
+  const maxElements = 30;
   if (elements.length > maxElements) {
     throw new Error(`layoutProbe: ${elements.length} elements match, the cap is ${maxElements}. Narrow the selectors (one row or column of the table instead of the whole table) or pass fewer elements.`);
   }
@@ -375,6 +376,11 @@ function formatToon({ elements, relations, issues = [] }) {
   return lines.join('\n');
 }
 
+// Print caps keep the markdown small for the model; `layoutProbe.structured`
+// keeps every relation and issue.
+const MAX_PRINTED_RELATIONS = 200;
+const MAX_PRINTED_ISSUES = 100;
+
 /**
  * Рендерит structured data в markdown.
  * @param {ProbeResult} result
@@ -388,15 +394,19 @@ function formatMarkdown({ elements, relations, issues = [] }) {
   for (const e of elements) {
     lines.push(`| ${e.name} | ${e.text} | ${e.top} | ${e.left} | ${e.bottom} | ${e.right} | ${e.w} | ${e.h} |`);
   }
+  const cut = (items, max, what) =>
+    items.length > max
+      ? [...items.slice(0, max), `… +${items.length - max} more not shown — narrow the selectors, or filter \`${what}\` from \`layoutProbe.structured\``]
+      : items;
   if (relations.length > 0) {
     lines.push('', '### Relations', '');
-    for (const r of relations) {
+    for (const r of cut(relations, MAX_PRINTED_RELATIONS, 'relations')) {
       lines.push(`- ${r}`);
     }
   }
   if (issues.length > 0) {
     lines.push('', '### Issues', '');
-    for (const issue of issues) {
+    for (const issue of cut(issues, MAX_PRINTED_ISSUES, 'issues')) {
       lines.push(issue);
     }
   }
