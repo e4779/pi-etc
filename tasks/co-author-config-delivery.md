@@ -1,5 +1,5 @@
 ---
-status: pending
+status: done
 ---
 
 # co-author config delivery — how identities reach machines
@@ -34,3 +34,9 @@ Open question (operator, 2026-11-19): how should the config travel?
 - [ ] Pick the delivery model (default lean: (a) README + example
       file `coauthors.example.json` in the package)
 - [ ] Implement + document in packages/co-author/README.md
+
+## Resolution (2026-11-27)
+
+Ruled by the owner: the extension is not needed on the current machine, so
+no delivery model is built. The package README documents the config format
+for any machine that wants it later (a042178).
