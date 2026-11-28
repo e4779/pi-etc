@@ -130,12 +130,22 @@ describe("scope and store validation", () => {
 
   test("a query term that starts with a dash is a term, not a flag", () => {
     const store = setup();
-    for (const argv of [["ls", "-la"], ["--phrase", "tar", "-xzf"], ["curl", "-s"]]) {
+    // An entry only a query that carries the term can find: a dropped term
+    // would answer total=0 (or nothing to search) with a green exit.
+    appendFileSync(store.session, `${message("d0000009", null, "unpack with tar -xzfquux7 archive.tgz")}\n`);
+    for (const argv of [["-xzfquux7"], ["tar", "-xzfquux7"], ["--phrase", "tar", "-xzfquux7"], ["curl", "-s", "-xzfquux7"]]) {
       const result = runBin(store, "recall", ...argv);
-      expect(result.code).toBe(0);
+      expect(result.code, result.stderr).toBe(0);
       expect(result.stderr).not.toContain("does not support");
-      expect(firstLine(result.stdout)).toMatch(/^total=\d+ /);
+      expect(firstLine(result.stdout)).toMatch(/^total=1 /);
     }
+    // A term that starts with -- is a flag to the parser; -- ends the flags.
+    const bare = runBin(store, "recall", "tar", "--xzfquux7");
+    expect(bare.code).toBe(2);
+    expect(bare.stderr).toContain("unknown flag: --xzfquux7");
+    const escaped = runBin(store, "recall", "--", "tar", "--xzfquux7");
+    expect(escaped.code, escaped.stderr).toBe(0);
+    expect(firstLine(escaped.stdout)).toMatch(/^total=1 /);
   });
 
   test("every documented scope resolves and is echoed in the recall header", () => {

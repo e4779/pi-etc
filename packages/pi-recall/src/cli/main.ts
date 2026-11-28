@@ -34,6 +34,8 @@ const USAGE = [
   "  --branches <b>        active | all",
   "  --limit <n>           page size (recall) / cap (sessions)",
   "  --offset <n>          ranked-hit offset (recall)",
+  "  --                    end of flags: what follows is query terms — a term",
+  "                        that starts with -- needs it (recall -- git commit --amend)",
   "recall only:",
   "  --phrase | --regex    query mode (default: literal terms)",
   "  --all                 require every term in one hot entry",
@@ -89,7 +91,9 @@ const parseFlags = (input: string[], usage: string): ParsedFlags => {
       }
       return parsed;
     };
-    // Only real flags count: a single-dash token is a query term (`ls -la`).
+    // Only double-dash tokens are flags (and -h, which exits below); any other
+    // single-dash token is a query term (`ls -la`). `--` ends the flags for a
+    // term that starts with -- itself.
     if (argument.startsWith("--")) seen.push(argument);
     switch (argument) {
       case "--scope":
