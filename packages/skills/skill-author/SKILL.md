@@ -53,8 +53,8 @@ The most common error: `Nested mappings are not allowed in compact mappings at l
 # Single skill
 skills-ref validate path/to/SKILL.md
 
-# All skills in pi-etc
-cd ~/dev/pi-etc && npm run lint:skills
+# All skills in pi-etc — from the repository root
+npm run lint:skills
 ```
 
 `skills-ref` checks:
@@ -65,12 +65,13 @@ Exit 0 = valid. Any other exit = read the error, fix, re-validate.
 
 ## Creating a new skill
 
-1. Create directory: `skills/<name>/SKILL.md` (name = kebab-case)
+1. Create directory: `packages/skills/<name>/SKILL.md` in pi-etc (name = kebab-case; elsewhere any directory holding a `SKILL.md`)
 2. Write frontmatter with `name` + `description` (quote if needed)
 3. Write the skill body — instructions, triggers, examples
-4. Validate: `skills-ref validate skills/<name>/SKILL.md`
-5. If in pi-etc: `npm run lint:skills` to check all skills together
-6. Commit
+4. Validate: `skills-ref validate packages/skills/<name>/SKILL.md`
+5. Add `"./<name>"` to `pi.skills` in `packages/skills/package.json`: that list is the package's inventory and pi loads only what it names — an unlisted skill directory is installed nowhere, whatever the repo contains
+6. `npm run lint:skills` from the repository root checks all skills together
+7. Commit
 
 ## Common errors & fixes
 
@@ -83,4 +84,4 @@ Exit 0 = valid. Any other exit = read the error, fix, re-validate.
 
 ## In pi-etc
 
-`npm run lint:skills` runs `skills-ref validate` on every `skills/*/SKILL.md`. This is wired into the pre-commit hook (`tools/install-hooks.mjs` installs `.git/hooks/pre-commit` on `npm install`), so invalid skills block commits automatically.
+Skills live in `packages/skills/<name>/`. `npm run lint:skills` runs `skills-ref validate` on every `packages/skills/*/SKILL.md` and `packages/*/skills/*/SKILL.md`. This is wired into the pre-commit hook (`tools/install-hooks.mjs` installs `.git/hooks/pre-commit` on `npm install`), so invalid skills block commits automatically. It validates only — listing the skill in `pi.skills` (step 5 above) is a separate step that nothing checks for you.
