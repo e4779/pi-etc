@@ -1,51 +1,46 @@
 #!/bin/sh
 # gate - deterministic staged-file quality gate (pre-commit; manual: npm run gate).
-# Layers: awk parse + -safe static lint, bash -n, elisp-check, org-tasks smoke.
+# Layers: bash -n for staged .sh; typecheck when a staged .ts/.mjs lives under
+# packages/; tests when a staged file is under packages/pi-recall or
+# packages/co-author or is a *.test.ts.
+# The npm layers read the working tree, not the index: a half-staged file is
+# checked as it lies on disk.
 # Style judgment (decomposition, naming) is NOT here by design: hooks must be
-# fast and deterministic; the canon lives in the kn awk-readability concept.
+# fast and deterministic.
 set -eu
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 [ -n "$staged" ] || exit 0
 
 fail=0
 
-# awk: parse/balance + -safe (forbids system(), print >, pipes, ENVIRON)
-for f in $(printf '%s\n' "$staged" | grep '\.awk$' || true); do
-  awk -f "$f" /dev/null </dev/null 2>/dev/null \
-    || { echo "gate: FAIL awk parse: $f" >&2; fail=1; }
-  awk -safe -f "$f" /dev/null </dev/null 2>/dev/null \
-    || { echo "gate: FAIL awk -safe (system/redirect/pipe forbidden): $f" >&2; fail=1; }
-done
-
 # shell: syntax check
 for f in $(printf '%s\n' "$staged" | grep '\.sh$' || true); do
-  bash -n "$f" 2>/dev/null || { echo "gate: FAIL bash -n: $f" >&2; fail=1; }
+	bash -n "$f" 2>/dev/null || {
+		echo "gate: FAIL bash -n: $f" >&2
+		fail=1
+	}
 done
 
-# elisp: elisp-check (check-parens -> indent oracle -> byte-compile)
-for f in $(printf '%s\n' "$staged" | grep '\.el$' || true); do
-  if [ -x tools/elisp-check ]; then
-    ./tools/elisp-check "$f" >/dev/null 2>&1 \
-      || { echo "gate: FAIL elisp-check: $f" >&2; fail=1; }
-  else
-    echo "gate: skip elisp-check (tools/elisp-check not executable)" >&2
-  fi
-done
-
-# org-tasks: full smoke suite whenever the skill changes
-if printf '%s\n' "$staged" | grep -q '^skills/org-tasks/'; then
-  log=$(mktemp /tmp/pi-etc-gate.XXXXXX)
-  if bash skills/org-tasks/tests/smoke.sh >"$log" 2>&1; then
-    grep ' checks, ' "$log" || true
-    rm -f "$log"
-  else
-    grep '^FAIL' "$log" >&2 || true
-    echo "gate: FAIL org-tasks smoke (full log: $log)" >&2
-    fail=1
-  fi
+# types: one source file can break any package, so the workspace is checked whole
+if printf '%s\n' "$staged" | grep -Eq '^packages/.*\.(ts|mjs)$'; then
+	npm run --silent typecheck || {
+		echo "gate: FAIL typecheck" >&2
+		fail=1
+	}
 fi
 
-[ "$fail" -eq 0 ] || { echo "gate: commit blocked" >&2; exit 1; }
+# tests: packages that carry a suite, and every test file wherever it lives
+if printf '%s\n' "$staged" | grep -Eq '^packages/(pi-recall|co-author)/|\.test\.ts$'; then
+	npm test --silent || {
+		echo "gate: FAIL test" >&2
+		fail=1
+	}
+fi
+
+[ "$fail" -eq 0 ] || {
+	echo "gate: commit blocked" >&2
+	exit 1
+}
 exit 0
