@@ -15,7 +15,9 @@
 
 - Park large outputs under a private directory (`d=$(mktemp -d)`, never a
   shared `/tmp` name — see "How to call" in `../SKILL.md`) and read what you
-  need — keeps raw bytes out of context.
+  need — keeps raw bytes out of context. Every path written `"$d/…"` below
+  lives in that directory; when the block does not produce the file itself
+  (a pasted screenshot, a chart from a paper), park it there first.
 - Tool names are **EXACT** (`web_search_prime` vs `webReader`). When unsure,
   `mcporter list <server> --schema`.
 - `image_source` / `video_source` accepts a URL **or** a local path.
