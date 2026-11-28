@@ -128,6 +128,16 @@ describe("scope and store validation", () => {
     }
   });
 
+  test("a query term that starts with a dash is a term, not a flag", () => {
+    const store = setup();
+    for (const argv of [["ls", "-la"], ["--phrase", "tar", "-xzf"], ["curl", "-s"]]) {
+      const result = runBin(store, "recall", ...argv);
+      expect(result.code).toBe(0);
+      expect(result.stderr).not.toContain("does not support");
+      expect(firstLine(result.stdout)).toMatch(/^total=\d+ /);
+    }
+  });
+
   test("every documented scope resolves and is echoed in the recall header", () => {
     const store = setup();
     const cases: Array<[string[], string]> = [

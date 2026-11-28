@@ -89,7 +89,8 @@ const parseFlags = (input: string[], usage: string): ParsedFlags => {
       }
       return parsed;
     };
-    if (argument.startsWith("-")) seen.push(argument);
+    // Only real flags count: a single-dash token is a query term (`ls -la`).
+    if (argument.startsWith("--")) seen.push(argument);
     switch (argument) {
       case "--scope":
         args.scope = operandValue();
