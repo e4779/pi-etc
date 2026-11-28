@@ -202,12 +202,12 @@ function lint(script: string, cfg: ShellGateConfig): Issue[] | undefined {
     return undefined;
   }
   if (r.error || (r.status !== 0 && r.status !== 1)) {
-    warnOnce(`${resolveEngine()} shellcheck gave no answer — semantic layer skipped for this call`);
+    warnOnce(`${resolveEngine()} shellcheck gave no answer — semantic layer skipped`);
     return undefined;
   }
   const issues = parseReport(r.stdout);
   if (issues === undefined) {
-    warnOnce(`${resolveEngine()} shellcheck printed no JSON report — semantic layer skipped for this call`);
+    warnOnce(`${resolveEngine()} shellcheck printed no JSON report — semantic layer skipped`);
     return undefined;
   }
   return issues;

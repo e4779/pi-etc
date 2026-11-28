@@ -1,7 +1,16 @@
 // Drives the real default export with a fake pi object — nothing is executed.
 // The config is pinned to a missing file, so what is tested is the defaults.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -85,6 +94,7 @@ describe("defaults, through the handler", () => {
       expect((await call(bash(`rm -rf $UNSET_DIR_${++n}/`), {}))?.block).toBeUndefined();
     } finally {
       process.env.PI_SHELL_GATE_CONFIG = "/nonexistent";
+      rmSync(config, { force: true });
     }
   });
 
@@ -97,11 +107,12 @@ describe("defaults, through the handler", () => {
   });
 });
 
-describe("shellcheck-wasm fallback (no host binary on PATH)", () => {
-  // The wasm engine of 0.3.3 dies every few lints; without the recovery each
-  // death let one dirty command through. Run in a child process so PATH and
-  // the module's cached engine state do not leak into the tests above.
-  test("a crashed lint does not let a dirty command through", () => {
+describe("the wasm engine (no host binary on PATH)", () => {
+  // The engine runs one lint per child process: its runtime crashed inside
+  // the agent process and could take that process down. These tests spawn
+  // their own children so PATH and module state stay out of the tests above.
+  /** A PATH with every executable still reachable, except the host shellcheck. */
+  const withoutHostShellcheck = (): string => {
     const bin = mkdtempSync(join(tmpdir(), "sg-path-"));
     for (const dir of (process.env.PATH ?? "").split(":")) {
       if (!dir || !existsSync(dir)) continue;
@@ -114,28 +125,60 @@ describe("shellcheck-wasm fallback (no host binary on PATH)", () => {
         }
       }
     }
-    const script = [
-      `const gate = await import(${JSON.stringify(join(import.meta.dir, "index.ts"))});`,
-      "const handlers = new Map();",
-      "gate.default({ on(ev, h) { handlers.set(ev, h); return () => {}; } });",
-      'console.log("HOST=" + (Bun.which("shellcheck") ?? "none"));',
-      "let passed = 0;",
-      "for (let i = 0; i < 25; i++) {",
-      '  const r = await handlers.get("tool_call")({ type: "tool_call", toolName: "bash", toolCallId: "x", input: { command: "cp $src" + i + " $dst" + i } }, {});',
-      "  if (!r?.block) passed++;",
-      "}",
-      'console.log("PASSED_UNCHECKED=" + passed);',
-    ].join("\n");
-    const child = Bun.spawnSync([process.execPath, "-e", script], {
-      env: { ...process.env, PATH: bin, PI_SHELL_GATE_CONFIG: "/nonexistent" },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    rmSync(bin, { recursive: true, force: true });
-    const out = child.stdout.toString();
-    expect(child.exitCode).toBe(0);
-    expect(out).toMatch(/HOST=none/);
-    expect(out).toMatch(/PASSED_UNCHECKED=0/);
+    return bin;
+  };
+  const DRIVE = [
+    "const handlers = new Map();",
+    "gate.default({ on(ev, h) { handlers.set(ev, h); return () => {}; } });",
+    "let passed = 0;",
+    "for (let i = 0; i < 25; i++) {",
+    '  const r = await handlers.get("tool_call")({ type: "tool_call", toolName: "bash", toolCallId: "x", input: { command: "cp $src" + i + " $dst" + i } }, {});',
+    "  if (!r?.block) passed++;",
+    "}",
+    'console.log("PASSED_UNCHECKED=" + passed);',
+  ].join("\n");
+
+  test("25 dirty commands in a row: none passes, the process survives", () => {
+    const bin = withoutHostShellcheck();
+    try {
+      const script = `const gate = await import(${JSON.stringify(join(import.meta.dir, "index.ts"))});\n${DRIVE}`;
+      const child = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, PATH: bin, PI_SHELL_GATE_CONFIG: "/nonexistent" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const out = child.stdout.toString();
+      expect(child.exitCode).toBe(0);
+      expect(out).toMatch(/PASSED_UNCHECKED=0/);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("an engine that prints nothing is no answer: one debug line, fail-open", () => {
+    // A broken install of the dependency: the helper dies before it prints,
+    // exits 1 — the code that means "issues found" — and must not read as clean.
+    const bin = withoutHostShellcheck();
+    const copy = mkdtempSync(join(tmpdir(), "sg-silent-"));
+    try {
+      symlinkSync(join(import.meta.dir, "..", "..", "node_modules"), join(copy, "node_modules"));
+      copyFileSync(join(import.meta.dir, "index.ts"), join(copy, "index.ts"));
+      writeFileSync(join(copy, "wasm-lint.ts"), "process.exit(1);\n");
+      const script = `const gate = await import(${JSON.stringify(join(copy, "index.ts"))});\n${DRIVE}`;
+      const child = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, PATH: bin, PI_SHELL_GATE_CONFIG: "/nonexistent", PI_SHELL_GATE_DEBUG: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const err = child.stderr.toString();
+      expect(child.exitCode).toBe(0);
+      expect(child.stdout.toString()).toMatch(/PASSED_UNCHECKED=25/);
+      const warnings = err.match(/printed no JSON report/g) ?? [];
+      expect(warnings).toHaveLength(1);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+      rmSync(copy, { recursive: true, force: true });
+    }
   }, 60_000);
 });
 
