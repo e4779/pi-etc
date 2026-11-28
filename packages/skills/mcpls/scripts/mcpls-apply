@@ -5,16 +5,19 @@
 // A format_document result carries no uri (mcpls 0.9.1 returns {edits} only):
 // add it first — jq --arg uri "file://$PWD/<file>" '. + {uri: $uri}'.
 // Positions are 1-based line/character (mcpls normalizes the LSP's 0-based
-// ones); characters are UTF-16 code units (node strings are UTF-16 — no
-// conversion needed).
+// ones), characters are UTF-16 code units (node strings are UTF-16 — no
+// conversion needed), and the end is exclusive: (1,1)-(1,6) on `alpha\nbeta`
+// replaces `alpha`.
 // Usage: mcpls-apply [--dry-run] [file.json]   (stdin when no file)
-// Exit: 0 applied (or dry-run); 1 nothing was written because a range was
-//       stale (the files changed after the edits were computed) — the whole
-//       set stays as it is; 2 bad input (malformed edit, no uri, bad JSON).
+// Exit: 0 applied (or dry-run); 1 nothing was written — a range was stale (a
+//       file changed after the edits were computed) or a file could not be
+//       mapped; 2 bad input (a malformed or overlapping edit, no uri, an
+//       unreadable file, bad JSON).
 //       A write error on one file aborts with that error; files already
 //       written by then stay written.
 // After applying, verify with rg — rename can miss macro/generated usages.
 const fs = require('node:fs');
+const pathModule = require('node:path');
 
 let dry = false, arg = null;
 for (const a of process.argv.slice(2)) {
@@ -22,10 +25,13 @@ for (const a of process.argv.slice(2)) {
   else arg = a;
 }
 const raw = arg ? fs.readFileSync(arg, 'utf8') : fs.readFileSync(0, 'utf8');
+const badInput = message => {
+  console.error('mcpls-apply: ' + message);
+  process.exit(2);
+};
 let doc;
 try { doc = JSON.parse(raw); } catch (e) {
-  console.error('mcpls-apply: bad JSON: ' + e.message);
-  process.exit(2);
+  badInput('bad JSON: ' + e.message);
 }
 if (doc.positions_degraded) {
   console.error('mcpls-apply: WARNING — positions_degraded on input; offsets may be inexact');
@@ -35,22 +41,36 @@ const changes = Array.isArray(doc) ? doc
   : Array.isArray(doc.edits) ? [{ uri: doc.uri, edits: doc.edits }]
   : null;
 if (!changes) {
-  console.error('mcpls-apply: no `changes`/`edits` in input — pass the rename_symbol result JSON');
-  process.exit(2);
+  badInput('no `changes`/`edits` in input — pass the rename_symbol result JSON');
 }
-if (changes.some(c => !c.uri)) {
-  console.error('mcpls-apply: a change has no `uri` — a format_document result carries none. Add it first: jq --arg uri "file://$PWD/<file>" \'. + {uri: $uri}\'');
-  process.exit(2);
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+if (changes.some(c => !isObject(c))) {
+  badInput('a change is not an object — pass the rename_symbol result JSON');
 }
-const toPath = uri => decodeURIComponent(uri.replace(/^file:\/\//, ''));
+if (changes.some(c => typeof c.uri !== 'string' || !c.uri)) {
+  badInput('a change has no `uri` — a format_document result carries none. Add it first: jq --arg uri "file://$PWD/<file>" \'. + {uri: $uri}\'');
+}
+if (changes.some(c => c.edits !== undefined && !Array.isArray(c.edits))) {
+  badInput('a change carries `edits` that is not an array');
+}
+// One key per file however the uri is spelled (/a and /./a are one file).
+const keyOf = uri => {
+  let file;
+  try {
+    file = decodeURIComponent(uri.replace(/^file:\/\//, ''));
+  } catch {
+    badInput('bad uri: ' + JSON.stringify(uri));
+  }
+  return pathModule.resolve(file);
+};
 const offsetsOf = lines => {
   const acc = [0];
   for (let i = 0; i < lines.length; i++) acc.push(acc[i] + lines[i].length + 1);
   return acc;
 };
 // A position is valid only on an existing line and inside it — the end of
-// the line included, one past it not. A line ending (\r before \n) is not
-// part of the line: LSP positions never point inside it. Anything else is NaN.
+// the line included, one past it not. A line ending (the \r of a \r\n) is not
+// part of the line: LSP positions never point into it. Anything else is NaN.
 const offsetOf = (pos, lines, off) => {
   const line = pos.line, character = pos.character;
   if (!(line >= 1 && line <= lines.length)) return NaN;
@@ -61,35 +81,61 @@ const offsetOf = (pos, lines, off) => {
 };
 const isPosition = p => p && Number.isInteger(p.line) && Number.isInteger(p.character);
 
-// Plan every file first, write nothing yet: one stale range anywhere means
-// the whole set is out of date, and half a rename is worse than none.
-// Two entries for one file are one edit set: computed against the same text.
+// Plan every file first, write nothing yet: one refused file means the whole
+// set is out of date, and half a rename is worse than none. Two entries for
+// one file are one edit set: computed against the same text.
 const editsByPath = new Map();
 for (const change of changes) {
-  const path = toPath(change.uri);
+  const path = keyOf(change.uri);
   editsByPath.set(path, [...(editsByPath.get(path) || []), ...(change.edits || [])]);
 }
 const planned = [];
-let stale = 0;
+let refused = 0;
 for (const [path, edits] of editsByPath) {
   if (!edits.length) continue;
   for (const e of edits) {
     if (!e || !e.range || !isPosition(e.range.start) || !isPosition(e.range.end) || typeof e.new_text !== 'string') {
-      console.error(`mcpls-apply: malformed edit for ${path}: ${JSON.stringify(e)} — need range.start and range.end as {line, character} and a string new_text`);
-      process.exit(2);
+      badInput(`malformed edit for ${path}: ${JSON.stringify(e)} — need range.start and range.end as {line, character} (integers) and a string new_text`);
     }
   }
-  const original = fs.readFileSync(path, 'utf8');
+  let original;
+  try {
+    original = fs.readFileSync(path, 'utf8');
+  } catch (e) {
+    badInput(`cannot read ${path}: ${e.message}`);
+  }
+  // The server counts \r, \n and \r\n as line breaks; this script counts \n.
+  // They agree everywhere except on a lone \r — after one, every position
+  // would land on the wrong line.
+  if (/\r(?!\n)/.test(original)) {
+    console.error(`mcpls-apply: ${path} — it carries a CR that is not a line ending; its lines cannot be mapped`);
+    refused++;
+    continue;
+  }
   const lines = original.split('\n');
   const off = offsetsOf(lines);
-  const sorted = [...edits].sort((a, b) =>
-    a.range.start.line - b.range.start.line ||
-    a.range.start.character - b.range.start.character).reverse();
+  const byStart = (a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character;
+  const offsets = new Map();
+  for (const e of edits) offsets.set(e, [offsetOf(e.range.start, lines, off), offsetOf(e.range.end, lines, off)]);
+  // From the end of the file towards its start, so earlier offsets stay valid.
+  const sorted = edits
+    .filter((e, index, all) => {
+      // An edit listed twice — the same range and the same text — is one edit.
+      const [s, t] = offsets.get(e);
+      return !all.slice(0, index).some(o => o.new_text === e.new_text && offsets.get(o)[0] === s && offsets.get(o)[1] === t);
+    })
+    .sort((a, b) => byStart(b, a));
+  for (let i = 1; i < sorted.length; i++) {
+    const [, end] = offsets.get(sorted[i]);
+    const [nextStart] = offsets.get(sorted[i - 1]);
+    if (end > nextStart) {
+      badInput(`overlapping edits for ${path}: ${JSON.stringify(sorted[i].range)} and ${JSON.stringify(sorted[i - 1].range)}`);
+    }
+  }
   let text = original;
   let n = 0, bad = 0;
   for (const e of sorted) {
-    const s = offsetOf(e.range.start, lines, off);
-    const t = offsetOf(e.range.end, lines, off);
+    const [s, t] = offsets.get(e);
     // NaN passes a plain comparison, so the integers are tested as such.
     if (!Number.isInteger(s) || !Number.isInteger(t) || s > t) {
       console.error(`mcpls-apply: stale range in ${path}: ${JSON.stringify(e.range)}`);
@@ -101,13 +147,13 @@ for (const [path, edits] of editsByPath) {
   }
   if (bad) {
     console.error(`mcpls-apply: ${path} — ${bad} of ${edits.length} ranges are stale`);
-    stale++;
+    refused++;
     continue;
   }
   planned.push({ path, text, n });
 }
-if (stale) {
-  console.error(`mcpls-apply: nothing written — ${stale} file(s) carry stale ranges; the files changed after the edits were computed, redo the call`);
+if (refused) {
+  console.error(`mcpls-apply: nothing written — ${refused} file(s) carry stale ranges or cannot be mapped; redo the call`);
   process.exit(1);
 }
 let total = 0;
