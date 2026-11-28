@@ -171,7 +171,7 @@ function lint(script: string, cfg: ShellGateConfig): Issue[] | undefined {
             timeout: 10000,
             encoding: "utf8",
           })
-        : spawnSync(process.execPath, [WASM_LINT, dialect, cfg.minSeverity ?? "info"], {
+        : spawnSync(process.execPath, [WASM_LINT, dialect], {
             input: script,
             timeout: 20000,
             encoding: "utf8",

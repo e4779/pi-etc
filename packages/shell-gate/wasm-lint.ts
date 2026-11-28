@@ -4,7 +4,7 @@
 // of shellcheck-wasm 0.3.3 is not safe to keep inside the agent process: it
 // crashes after a run of back-to-back lints and leaves unhandled rejections
 // that end the process.
-// usage: <bun | node> wasm-lint.ts <bash|sh> <minSeverity>    (script on stdin)
+// usage: <bun | node> wasm-lint.ts <bash|sh>    (script on stdin)
 import { readFileSync } from "node:fs";
 import { createShellCheck, type LintOptions } from "shellcheck-wasm";
 
@@ -16,12 +16,14 @@ for (const level of ["log", "warn"] as const) {
   };
 }
 
-const [shell, severity] = process.argv.slice(2);
+const [shell] = process.argv.slice(2);
 try {
   const instance = await createShellCheck();
+  // "style" is the lowest severity: the engine reports everything, exactly
+  // like `shellcheck -f json` without -S. The gate applies its own floor.
   const results = await instance.lintWithOptions(readFileSync(0, "utf8"), {
     shell: shell as LintOptions["shell"],
-    severity: severity as LintOptions["severity"],
+    severity: "style",
   });
   const report = results.map((r) => ({
     level: r.severity,

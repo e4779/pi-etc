@@ -135,3 +135,40 @@ describe("shellcheck-wasm fallback (no host binary on PATH)", () => {
     expect(out).toMatch(/PASSED_UNCHECKED=0/);
   }, 60_000);
 });
+
+describe("engine fidelity", () => {
+  // The wasm engine is the fallback for machines without the host binary:
+  // what it reports must not depend on which of the two answered.
+  const hasHost = Bun.spawnSync(["shellcheck", "--version"]).exitCode === 0;
+  const scripts = [
+    "cp $a $b\nls x | grep y\necho '$HOME'\ncd /tmp; ls\nrm -rf $x/\n",
+    'echo "unterminated\n',
+    "for f in *.ts; do echo $f; done\nif [ $? = 0 ] then echo ok; fi\n",
+    "#!/bin/sh\nset -eu\nfor f in ./*.ts; do printf '%s\\n' \"$f\"; done\n",
+    "#!/bin/bash\necho '$HOME'\nls x | grep y\ncp $src $dst\n",
+    "cat <<EOF\nno terminator\n",
+    "n=0\nn=$n+1\necho $((n))\nlet n++\n",
+  ];
+  const findings = (argv: string[], script: string) => {
+    const r = Bun.spawnSync(argv, { stdin: Buffer.from(script), stdout: "pipe", stderr: "pipe" });
+    const parsed = JSON.parse(r.stdout.toString() || "[]") as Array<{
+      code: number;
+      line: number;
+      column: number;
+      level: string;
+    }>;
+    return {
+      status: r.exitCode,
+      keys: parsed.map((i) => `SC${i.code}:${i.line}:${i.column}:${i.level}`).sort(),
+    };
+  };
+
+  test.skipIf(!hasHost)("the wasm engine reports what the host binary reports", () => {
+    for (const script of scripts) {
+      const host = findings(["shellcheck", "-f", "json", "-s", "bash", "-"], script);
+      const wasm = findings([process.execPath, join(import.meta.dir, "wasm-lint.ts"), "bash"], script);
+      expect(wasm.status).toBe(host.status);
+      expect(wasm.keys).toEqual(host.keys);
+    }
+  }, 60_000);
+});
