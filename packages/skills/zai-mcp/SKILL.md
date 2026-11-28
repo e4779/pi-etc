@@ -140,15 +140,16 @@ for 19 logged failures. When unsure, check the live schema:
 
 | ❌ Doesn't exist | ✅ Correct |
 |---|---|
-| `zai_search.search` | `zai_search.web_search_prime` |
-| `zai_search.zai_search` | `zai_search.web_search_prime` |
-| `zai_search.web_reader_prime` | `zai_search.web_search_prime` |
-| `zai_reader.read_url` | `zai_reader.webReader` |
-| `zai_reader.zai_read` | `zai_reader.webReader` |
-| `zai_reader.get_markdown` | `zai_reader.webReader` |
+| `zai-search.search` | `zai-search.web_search_prime` |
+| `zai-search.zai_search` | `zai-search.web_search_prime` |
+| `zai-search.web_reader_prime` | `zai-search.web_search_prime` |
+| `zai-reader.read_url` | `zai-reader.webReader` |
+| `zai-reader.zai_read` | `zai-reader.webReader` |
+| `zai-reader.get_markdown` | `zai-reader.webReader` |
 
 The trap is the inconsistency: search is `web_search_prime` (snake_case) but
-reader is `webReader` (camelCase). Memorize both, or always check first.
+reader is `webReader` (camelCase). Memorize both, or always check first. Server
+names keep their hyphen — `zai_search` is not a configured server.
 
 ## When you need more
 
@@ -171,7 +172,7 @@ Load these only when the task needs them — that's the whole point.
 
 | Symptom | Fix |
 |---|---|
-| `Unknown MCP server 'X'` | not in `~/.mcporter/mcporter.json` — add it; `mcporter list` to verify |
+| `Unknown MCP server 'X'` | the selector's server (`zai-search` in `zai-search.web_search_prime`) must be a name from `~/.mcporter/mcporter.json`, hyphen included — `zai_search` is unknown; a server that is really missing has to be added there, `mcporter list` to verify |
 | `401` / auth error | `Z_AI_API_KEY` (vision env) or `Authorization` header (http servers) wrong in mcporter.json |
 | `429` / quota | rate/quota limit — wait and retry, or lower `content_size` |
 | search output is a string where an array is expected | not broken: double-encoded JSON — parse twice (see quirk above) |
