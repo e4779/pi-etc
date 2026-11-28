@@ -62,7 +62,7 @@ Flags on `call`: `--timeout <ms>`, `--output json|text|markdown|raw`,
 Ad-hoc without config:
 
 ```bash
-mcporter call --stdio "npx -y @modelcontextprotocol/server-filesystem" --tool read_file path=/tmp/data.txt
+mcporter call --stdio "npx -y @modelcontextprotocol/server-filesystem" --tool read_file path=/absolute/path/to/notes.txt
 mcporter call https://api.example.com/mcp.fetch url=https://example.com
 ```
 

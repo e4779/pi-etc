@@ -1,6 +1,7 @@
 > **Call notation.** `server.tool({ ...args... })` below is one
 > `mcporter call <server>.<tool> --args '<args as JSON>'` (legend: `../SKILL.md`,
-> "How to read the examples and recipes").
+> "How to read the examples and recipes"). A path written as `"$d/…"` is the
+> private directory of the block (`d=$(mktemp -d)`), never a shared `/tmp` name.
 
 # Z.AI MCP — Full Tool Reference
 
@@ -143,7 +144,7 @@ adds a second or two.
 ### `analyze_image` — describe / answer questions about an image
 ```ts
 zai-vision.analyze_image({
-  image_source: "/tmp/diagram.png",
+  image_source: "$d/diagram.png",
   prompt: "What does this architecture show? List each component.",
 })
 ```
@@ -155,7 +156,7 @@ zai-vision.analyze_image({
 ### `analyze_video` — analyze / summarize a video
 ```ts
 zai-vision.analyze_video({
-  video_source: "/tmp/demo.mp4",
+  video_source: "$d/demo.mp4",
   prompt: "Summarize the workflow shown, step by step.",
 })
 ```
@@ -167,11 +168,11 @@ zai-vision.analyze_video({
 ### `extract_text_from_screenshot` — OCR (with optional language hint)
 ```ts
 zai-vision.extract_text_from_screenshot({
-  image_source: "/tmp/err.png",
+  image_source: "$d/err.png",
   prompt: "Transcribe every visible character, preserving layout.",
 })
 zai-vision.extract_text_from_screenshot({
-  image_source: "/tmp/snippet.png",
+  image_source: "$d/snippet.png",
   prompt: "Transcribe the code.",
   programming_language: "python",
 })
@@ -185,7 +186,7 @@ zai-vision.extract_text_from_screenshot({
 ### `understand_technical_diagram` — architecture / flow / schema diagrams
 ```ts
 zai-vision.understand_technical_diagram({
-  image_source: "/tmp/arch.png",
+  image_source: "$d/arch.png",
   prompt: "Explain data flow end to end.",
   diagram_type: "architecture",
 })
@@ -199,7 +200,7 @@ zai-vision.understand_technical_diagram({
 ### `analyze_data_visualization` — charts / plots / dashboards
 ```ts
 zai-vision.analyze_data_visualization({
-  image_source: "/tmp/chart.png",
+  image_source: "$d/chart.png",
   prompt: "What is the trend? Read off the key values.",
   analysis_focus: "trend",
 })
@@ -213,7 +214,7 @@ zai-vision.analyze_data_visualization({
 ### `diagnose_error_screenshot` — read an error screen with context
 ```ts
 zai-vision.diagnose_error_screenshot({
-  image_source: "/tmp/panic.png",
+  image_source: "$d/panic.png",
   prompt: "What crashed and why?",
   context: "rust build, nightly",
 })
@@ -227,12 +228,12 @@ zai-vision.diagnose_error_screenshot({
 ### `ui_to_artifact` — screenshot → code / spec / description
 ```ts
 zai-vision.ui_to_artifact({
-  image_source: "/tmp/ui.png",
+  image_source: "$d/ui.png",
   output_type: "code",
   prompt: "Produce a self-contained HTML+CSS recreation.",
 })
 zai-vision.ui_to_artifact({
-  image_source: "/tmp/ui.png",
+  image_source: "$d/ui.png",
   output_type: "spec",
   prompt: "Write a component spec a dev can implement from.",
 })
@@ -246,8 +247,8 @@ zai-vision.ui_to_artifact({
 ### `ui_diff_check` — compare two screenshots
 ```ts
 zai-vision.ui_diff_check({
-  expected_image_source: "/tmp/expected.png",
-  actual_image_source: "/tmp/actual.png",
+  expected_image_source: "$d/expected.png",
+  actual_image_source: "$d/actual.png",
   prompt: "List every visual difference.",
 })
 ```

@@ -96,7 +96,7 @@ zai-zread.read_file({
 
 ```ts
 zai-vision.extract_text_from_screenshot({
-  image_source: "/tmp/error.png",
+  image_source: "$d/error.png",
   prompt: "Transcribe the full stack trace verbatim, preserving indentation.",
   programming_language: "rust",
 })
@@ -107,7 +107,7 @@ Then read the transcription into your reasoning. If it's a build/runtime error,
 
 ```ts
 zai-vision.diagnose_error_screenshot({
-  image_source: "/tmp/error.png",
+  image_source: "$d/error.png",
   prompt: "What's the root cause and the fix?",
   context: "cargo build on nightly, feature gate async closure",
 })
@@ -122,14 +122,14 @@ zai-vision.diagnose_error_screenshot({
 ```ts
 // data chart — read values and trend
 zai-vision.analyze_data_visualization({
-  image_source: "/tmp/chart.png",
+  image_source: "$d/chart.png",
   prompt: "Read the y-axis values at each labeled x. State the trend.",
   analysis_focus: "values",
 })
 
 // architecture / flow / schema
 zai-vision.understand_technical_diagram({
-  image_source: "/tmp/arch.png",
+  image_source: "$d/arch.png",
   prompt: "Trace the request path from client to database, naming each hop.",
   diagram_type: "architecture",
 })
@@ -143,8 +143,8 @@ zai-vision.understand_technical_diagram({
 
 ```ts
 zai-vision.ui_diff_check({
-  expected_image_source: "/tmp/expected.png",
-  actual_image_source: "/tmp/actual.png",
+  expected_image_source: "$d/expected.png",
+  actual_image_source: "$d/actual.png",
   prompt: "List every visual difference: spacing, color, text, position. Ignore anti-aliasing.",
 })
 ```
@@ -177,14 +177,14 @@ The first call may take a few seconds (cold start + processing).
 ```ts
 // get code directly
 zai-vision.ui_to_artifact({
-  image_source: "/tmp/target-ui.png",
+  image_source: "$d/target-ui.png",
   output_type: "code",
   prompt: "Self-contained HTML+CSS; match the layout, spacing and colors exactly. No external assets.",
 })
 
 // or get a spec to implement yourself
 zai-vision.ui_to_artifact({
-  image_source: "/tmp/target-ui.png",
+  image_source: "$d/target-ui.png",
   output_type: "spec",
   prompt: "A component spec: layout grid, typography scale, color tokens, states.",
 })
