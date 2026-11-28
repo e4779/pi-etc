@@ -1,48 +1,45 @@
 ---
 name: mcporter
 description: >
-  MCP servers under fabric: config, discovery, and the mcporter CLI.
-  Fabric's MCP runtime is mcporter-based — servers live in
-  ~/.mcporter/mcporter.json and are called as mcp.<server>.<tool>() natives
-  inside fabric_exec. Use the CLI only for debugging, ad-hoc servers, and
-  config surgery. Overview skill — per-server details live in their own skills.
+  MCP servers via the mcporter CLI: config, discovery, and calls. Servers
+  live in ~/.mcporter/mcporter.json; the CLI is the door — see what is
+  registered with `mcporter list`, call any tool with
+  `mcporter call <server>.<tool> key=value` or `--args '{json}'`. Overview
+  skill — per-server details live in their own skills.
   RU: MCP-сервер не отвечает, неизвестный тул, конфиг mcporter, добавить сервер.
 ---
 
-# mcporter (fabric's MCP runtime)
+# mcporter (MCP from the shell)
 
-Under fabric you rarely invoke the `mcporter` CLI directly: fabric embeds the
-mcporter runtime, discovers every server in `~/.mcporter/mcporter.json`, and
-binds each tool as a **native** inside `fabric_exec`:
+The CLI is the door. Every MCP tool is one `mcporter call` away; each server
+has a skill that carries its own details (table below). This file is the
+overview — config, discovery, and the flags that are the same for any server.
 
-```ts
-await mcp.zai_search.web_search_prime({ search_query: "..." });  // zai-search → zai_search
-await tools.call({ ref: "mcp.$servers" });   // what's registered? (tool counts, staleness)
-await tools.call({ ref: "mcp.$reload" });    // re-read config after editing it
-await tools.call({ ref: "mcp.$call",          // explicit server+tool (computed names)
-  args: { server: "zai-zread", tool: "read_file", args: { repo_name: "9fans/go", file_path: "README.md" } } });
-await mcp.$register({ name: "mcpls", command: "mcpls", cwd: process.cwd() });  // ephemeral ad-hoc server
+```bash
+mcporter list                                   # what's registered?
+mcporter list <server> --schema                 # one server's tools + schemas
+mcporter call zai-search web_search_prime --args '{"search_query":"..."}'
 ```
 
 Rules of thumb:
 
-- **Calling a tool** → native `mcp.<server>.<tool>(args)`; hyphens become
-  underscores. Batch independent calls with `Promise.all`.
-- **"What servers/tools exist?"** → `tools.list({ provider: "mcp" })` or
-  `tools.search({ query: "..." })`; one schema → `tools.describe({ ref })`.
-- **Config changed** → `tools.call({ ref: "mcp.$reload" })`.
-- **One-off server for this session** → `mcp.$register({ name, command, cwd })`.
-- **CLI in a shell** → debugging, daemon management, config import — see below.
+- **Calling a tool** → `mcporter call <server>.<tool> key=value ...` or
+  `--args '{json}'`. Names are exact — `mcporter list <server> --brief`
+  when unsure.
+- **"What servers/tools exist?"** → `mcporter list`; one schema →
+  `mcporter list <server> --schema`.
+- **Config changed** → `mcporter daemon restart`.
+- **Server not in the config** → ad-hoc call, see "Ad-hoc without config".
 
 ## When to use the CLI
 
-- Debug a server outside fabric (`mcporter list <server> --status`)
-- Manage the keep-alive **daemon** (fabric doesn't use it; standalone CLI calls do)
+Always — there is no other door. Beyond plain calls it is also how you:
+
+- Debug a server (`mcporter list <server> --status`)
+- Manage the keep-alive **daemon** (`mcporter daemon status` shows which servers
+  are active)
 - Import servers from other clients (`mcporter config import cursor --copy`)
 - Run an ad-hoc server from a shell script
-
-**Don't** use the CLI for calls fabric can make natively — the CLI adds process
-spawn, shell quoting, and stringly-typed output for zero benefit.
 
 ## CLI reference
 
@@ -54,7 +51,7 @@ mcporter list                       # configured servers
 mcporter list <server> --brief      # tool names (exact!)
 mcporter list <server> --schema     # full signatures
 mcporter list <server> --status     # connectivity check
-mcporter daemon status|start|stop|restart   # keep-alive daemon (CLI-only)
+mcporter daemon status|start|stop|restart   # keep-alive daemon
 mcporter config list|add|remove|get        # config surgery
 mcporter config import cursor --copy        # steal servers from other clients
 ```
@@ -69,19 +66,19 @@ mcporter call --stdio "npx -y @modelcontextprotocol/server-filesystem" --tool re
 mcporter call https://api.example.com/mcp.fetch url=https://example.com
 ```
 
-(Inside fabric, prefer `mcp.$register` for the same effect — no quoting.)
-
 ## Config
 
 `~/.mcporter/mcporter.json` → `{ "mcpServers": { <name>: { command+args | baseUrl+headers, env } } }`.
 Priority: `./config/mcporter.json` (project) > `~/.mcporter/mcporter.json`.
-After editing: `tools.call({ ref: "mcp.$reload" })` (fabric) or
-`mcporter daemon restart` (CLI daemon).
+After editing: `mcporter daemon restart`.
 
 Auth lives per-server: `env` (e.g. `GITHUB_PERSONAL_ACCESS_TOKEN`,
 `Z_AI_API_KEY`) or `headers.Authorization` for HTTP servers.
 
 ## Per-server skills
+
+The CLI is the same everywhere; each skill below carries one server's details —
+tool names, argument contracts, quirks, worked flows.
 
 | skill | servers | purpose |
 |---|---|---|
