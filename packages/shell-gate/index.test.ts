@@ -1,7 +1,7 @@
 // Drives the real default export with a fake pi object — nothing is executed.
 // The config is pinned to a missing file, so what is tested is the defaults.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -67,6 +67,22 @@ describe("defaults, through the handler", () => {
       "true && echo ok || echo retry",
     ]) {
       expect((await call(bash(command), {}))?.block).toBeUndefined();
+    }
+  });
+
+  test("the parse layer alone blocks what bash cannot parse", async () => {
+    const config = join(tmpdir(), `sg-config-${++n}.json`);
+    writeFileSync(config, JSON.stringify({ shellcheck: false }));
+    process.env.PI_SHELL_GATE_CONFIG = config;
+    try {
+      const call = await toolCall();
+      const result = await call(bash(`echo "unterminated-${++n}`), {});
+      expect(result?.block).toBe(true);
+      expect(result?.reason).toMatch(/bash cannot parse/);
+      // With ShellCheck off, nothing else is checked.
+      expect((await call(bash(`rm -rf $UNSET_DIR_${++n}/`), {}))?.block).toBeUndefined();
+    } finally {
+      process.env.PI_SHELL_GATE_CONFIG = "/nonexistent";
     }
   });
 
