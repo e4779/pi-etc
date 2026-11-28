@@ -29,8 +29,8 @@ mcporter list
 - **OCR screenshots**, analyze charts/diagrams, compare UI screenshots, and
   summarize videos (`zai-vision`, GLM-4.6V)
 
-All through the `mcporter call` CLI — search + reader are stateless HTTP
-servers, `zai-vision` is STDIO; no Chrome involved.
+All through the `mcporter call` CLI — search + reader are HTTP servers,
+`zai-vision` is STDIO; no Chrome involved.
 
 ## Structure
 

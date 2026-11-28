@@ -137,8 +137,8 @@ Typical dive: `get_repo_structure` (orient) → `search_doc` (find) → `read_fi
 ## zai-vision — image/video analysis (8 tools, GLM-4.6V)
 
 `image_source` / `video_source` is a **URL or local file path**. Every tool
-takes a `prompt`; some take an extra hint param. STDIO transport — cold start
-adds a second or two on the first call.
+takes a `prompt`; some take an extra hint param. STDIO transport — a cold start
+adds a second or two.
 
 ### `analyze_image` — describe / answer questions about an image
 ```ts

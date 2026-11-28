@@ -256,9 +256,10 @@ per-item verdict and surfaces the one thing that's wrong. Write the checklist
 you'd hand a human QA: "is the axis linear 0–100?", "is the legend on the
 right?", "is the warning badge amber, not red?".
 
-**Cold start:** the first `zai-vision` call after daemon restart may time out
-(STDIO server spinning up). Retry once — STDIO servers cold-start per
-fabric session; there is no daemon to restart.
+**Cold start:** a cold `zai-vision` call may time out (STDIO server spinning
+up). Retry once. The server is cold on the first call after
+`mcporter daemon restart` when its entry is `keep-alive`, and on every call
+otherwise.
 
 Iterate: fix → rebuild → `?v=3` → screenshot → analyze, until the verdict is
 OK. Two to four rounds is typical for a non-trivial artifact.

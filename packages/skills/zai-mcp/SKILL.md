@@ -25,9 +25,12 @@ reader cover the bulk of real use (46% + 41% across ~2600 recorded calls);
 ## Prerequisites
 
 - Servers present in `~/.mcporter/mcporter.json`: `zai-search`, `zai-reader`,
-  `zai-zread` (HTTP, stateless) and `zai-vision` (STDIO, needs `Z_AI_API_KEY`
-  in the server `env`). Check live: `mcporter list`.
-- **No daemon, no Chrome** — stateless servers; the first call connects.
+  `zai-zread` (HTTP) and `zai-vision` (STDIO, needs `Z_AI_API_KEY` in the
+  server `env`). Check live: `mcporter list`.
+- **No Chrome.** mcporter 0.17.0 keeps a `keep-alive` server
+  (`"lifecycle": "keep-alive"` in its entry) connected across calls — its
+  daemon holds it until `mcporter daemon restart` or its `idleTimeoutMs`
+  passes — and connects any other server afresh on every call.
 
 ## How to call
 
