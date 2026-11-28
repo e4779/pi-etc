@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node", "bun-types"]
   },
-  "include": ["src/**/*.ts", "extensions/**/*.ts", "bin/pi-recall", "tests/**/*.ts"]
+  "include": ["src/**/*.ts", "extensions/**/*.ts", "tests/**/*.ts"]
 }
