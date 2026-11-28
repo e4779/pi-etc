@@ -40,10 +40,13 @@ function probe(options = {}) {
  * Извлечь bounding box + метаданные из DOM-элемента.
  * @param {HTMLElement} el
  * @param {string} name
- * @returns {Element}
+ * @returns {Element|null} null for a zero rect (display:none)
  */
 function extract(el, name) {
     const r = el.getBoundingClientRect();
+    // Not rendered (display:none) reports an all-zero rect: kept, it would
+    // align with every other hidden node and flood the relations
+    if (r.width === 0 && r.height === 0) return null;
     return {
       name,
       text: el.textContent?.trim()?.slice(0, 15),
@@ -65,19 +68,27 @@ function extract(el, name) {
     if (els.length === 0) continue;
     const needsIndex = els.length > 1;
     els.forEach((el, idx) => {
-      elements.push(extract(el, needsIndex ? `${name}-${idx}` : name));
+      const e = extract(el, needsIndex ? `${name}-${idx}` : name);
+      if (e) elements.push(e);
     });
   }
 
   // 1b. Готовые DOM-элементы (evaluate_script args — chrome-devtools резолвит uid)
   rawElements.forEach((el, idx) => {
     if (el && el.getBoundingClientRect) {
-      elements.push(extract(el, `el-${idx}`));
+      const e = extract(el, `el-${idx}`);
+      if (e) elements.push(e);
     }
   });
 
   // 2. Вычисляем отношения
   const rels = [];
+  // Relations and issues are all-pairs (n²): unbounded, a 1000-cell table
+  // overflows the call stack and 30 000 cells exhaust the heap. 60 is the cap.
+  const maxElements = 60;
+  if (elements.length > maxElements) {
+    throw new Error(`layoutProbe: ${elements.length} elements match, the cap is ${maxElements}. Narrow the selectors (one row or column of the table instead of the whole table) or pass fewer elements.`);
+  }
   if (relations && elements.length >= 2) {
     for (let i = 0; i < elements.length; i++) {
       for (let j = i + 1; j < elements.length; j++) {
@@ -116,9 +127,11 @@ function extract(el, name) {
 
   const allIssues = [];
   if (issues) {
-    allIssues.push(...analyzeIssues(elements, rels, threshold));
+    // A loop, not push(...issues): the spread passes every item as an argument
+    // and overflows the call stack on large results
+    for (const issue of analyzeIssues(elements, rels, threshold)) allIssues.push(issue);
     if (styleAware && container) {
-      allIssues.push(...analyzeStyleIssues(elements, container, threshold));
+      for (const issue of analyzeStyleIssues(elements, container, threshold)) allIssues.push(issue);
     }
   }
 
