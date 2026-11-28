@@ -1,8 +1,9 @@
 # Chrome DevTools — Recipes
 
-> **Read on demand.** Worked scenarios using fabric natives
-> (`mcp.chrome_devtools.*` inside `fabric_exec`). The core workflow is in
-> `../SKILL.md`; live schemas via `tools.describe({ ref: "mcp.chrome_devtools.<tool>" })`.
+> **Read on demand.** Worked scenarios in call notation — `tool_name({ ...args... })`
+> is one `mcporter call chrome-devtools.tool_name --args '<args as JSON>'`
+> (legend: `../SKILL.md`, "How to read the examples and recipes"). The core
+> workflow is there too; live schemas via `mcporter list chrome-devtools --schema`.
 
 **These recipes come from real sessions** (financial-data scraping: finam.ru,
 MOEX, dohod.ru, ЦБ РФ, FRED). Usage frequency across ~1300 recorded calls:
@@ -20,11 +21,11 @@ MOEX, dohod.ru, ЦБ РФ, FRED). Usage frequency across ~1300 recorded calls:
 ## Conventions
 
 - **Every page tool requires `pageId`** — get it from `list_pages` / `new_page`.
-  Examples below assume `const pageId = …` is already bound.
+  Examples below write `pageId` for `pageId: pageId`, a number already bound.
 - Every interaction starts from a fresh `take_snapshot` — **uids change when the
   DOM changes**. Don't reuse a uid across navigation or dynamic updates.
-- Arrays and objects are plain TS values now — no `--args` JSON quoting:
-  `list_console_messages({ pageId, types: ["error", "warn"] })`.
+- Arrays and objects are JSON inside `--args`:
+  `mcporter call chrome-devtools.list_console_messages --args '{"pageId":1,"types":["error","warn"]}'`.
 - `includeSnapshot: true` on click/fill/hover returns a fresh snapshot in the
   same response — saves a round-trip.
 - First call after idle may cold-start (`-32001` timeout) → wait ~8s, retry.
@@ -41,7 +42,7 @@ Most real pages don't give you clean JSON — the data is in a `<table>` you hav
 ### Variant A — count + sanity-check before extracting
 Don't dump a huge table blind. Probe structure first:
 ```ts
-await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => {
+evaluate_script({ pageId, function: `() => {
   const tables = [...document.querySelectorAll("table")];
   return {
     tableCount: tables.length,
@@ -54,7 +55,7 @@ Tells you which table index holds your data (e.g. "the report table is `tables[1
 
 ### Variant B — extract one table as a matrix
 ```ts
-await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => {
+evaluate_script({ pageId, function: `() => {
   const tables = [...document.querySelectorAll("table")];
   const report = tables[1];                         // index from Variant A
   if (!report) return { error: "no report table", tableCount: tables.length };
@@ -68,7 +69,7 @@ Returns `rows` as an array-of-arrays — ready to format as CSV/TOON.
 
 ### Variant C — table summary (when you only need shape + edges)
 ```ts
-await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => {
+evaluate_script({ pageId, function: `() => {
   const t = document.querySelector(".tilt-table");
   if (!t) return "no tilt-table";
   return {
@@ -91,7 +92,7 @@ then decide if you need the full dump.
 When content lives between `<h2>`s, walk `nextElementSibling` until you hit the
 next heading:
 ```ts
-await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => {
+evaluate_script({ pageId, function: `() => {
   let el = document.querySelector("h2");
   while (el && !el.textContent.includes("Шаг 2")) el = el.nextElementSibling;
   if (!el) return "not found";
@@ -113,21 +114,20 @@ Many pages load rows as you scroll. Scroll with `press_key` (fires real scroll
 events; JS `scrollTo` can be detected-and-blocked by some SPAs), wait, re-measure:
 ```ts
 // 1. Scroll down — End jumps to bottom, PageDown steps. Use what fits the page.
-await mcp.chrome_devtools.press_key({ pageId, key: "End" });
+press_key({ pageId, key: "End" });
 
-// 2. Wait for the fetch to land
-await new Promise(r => setTimeout(r, 1000));
+// 2. Wait for the fetch to land — `sleep 1` between the two calls
 
 // 3. Re-count; repeat until the count stops growing (reading is a legit evaluate use)
-await mcp.chrome_devtools.evaluate_script({ pageId,
+evaluate_script({ pageId,
   function: "() => document.querySelectorAll('.item').length" });
 ```
 
 For a **"Load more" button** — click the button by `uid` (not via JS), then wait:
 ```ts
-await mcp.chrome_devtools.take_snapshot({ pageId });   // find the button uid
-await mcp.chrome_devtools.click({ pageId, uid: "1_9" });
-await mcp.chrome_devtools.wait_for({ pageId,
+take_snapshot({ pageId });   // find the button uid
+click({ pageId, uid: "1_9" });
+wait_for({ pageId,
   text: ["Loading", "More", "End of list"] });
 ```
 For a batch of identical "load more" buttons, loop with `click` (each by uid) —
@@ -143,7 +143,7 @@ not a single `evaluate_script` that calls `.click()` in a loop. The dedicated
 
 Before filling a form, clicking, or scraping, probe the page cheaply:
 ```ts
-await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => ({
+evaluate_script({ pageId, function: `() => ({
   url: location.href,
   title: document.title,
   ready: document.readyState,
@@ -170,11 +170,11 @@ layout look wrong" bugs (page is in quirks mode).
 it — full innerText of a long page blows up context:
 ```ts
 // First 3000 chars — enough to identify the page
-await mcp.chrome_devtools.evaluate_script({ pageId,
+evaluate_script({ pageId,
   function: "() => document.body.innerText.slice(0, 3000)" });
 
-// Too big? save to a file and pi.read it only if needed
-await mcp.chrome_devtools.evaluate_script({ pageId,
+// Too big? save to a file and read it only if needed
+evaluate_script({ pageId,
   function: "() => document.body.innerText", filePath: "/tmp/page.txt" });
 ```
 
@@ -186,7 +186,7 @@ await mcp.chrome_devtools.evaluate_script({ pageId,
 
 ### PDF / link harvest
 ```ts
-await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => {
+evaluate_script({ pageId, function: `() => {
   const links = document.querySelectorAll("a");
   return [...links].filter(a => a.href.includes(".pdf")).map(a => a.href).slice(0, 10);
 }` });
@@ -194,7 +194,7 @@ await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => {
 
 ### Video / media (with fallback)
 ```ts
-await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => {
+evaluate_script({ pageId, function: `() => {
   const results = [];
   document.querySelectorAll("video").forEach(v => results.push({
     src: v.src, currentSrc: v.currentSrc, poster: v.poster, readyState: v.readyState
@@ -218,57 +218,57 @@ await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => {
 
 ```ts
 // 1. Navigate to the login page
-await mcp.chrome_devtools.navigate_page({ pageId, type: "url",
+navigate_page({ pageId, type: "url",
   url: "https://app.example.com/login" });
 
 // 2. Snapshot to find the form fields
-await mcp.chrome_devtools.take_snapshot({ pageId });
+take_snapshot({ pageId });
 // → note uids: 1_3 = username, 1_4 = password, 1_5 = submit
 
 // 3. Fill the whole form in ONE call (faster than two `fill`s)
-await mcp.chrome_devtools.fill_form({ pageId, elements: [
+fill_form({ pageId, elements: [
   { uid: "1_3", value: "alice@example.com" },
   { uid: "1_4", value: "correct horse battery staple" },
 ] });
 
 // 4. Click submit (return fresh snapshot in the same call)
-await mcp.chrome_devtools.click({ pageId, uid: "1_5", includeSnapshot: true });
+click({ pageId, uid: "1_5", includeSnapshot: true });
 
 // 5. Wait for a success/failure indicator
-await mcp.chrome_devtools.wait_for({ pageId,
+wait_for({ pageId,
   text: ["Dashboard", "Welcome", "Invalid", "Log in"] });
 ```
 **If it failed:** step 5 matches `"Invalid"` / `"Log in"`. Read cookies to debug
 the session:
 ```ts
-await mcp.chrome_devtools.evaluate_script({ pageId,
+evaluate_script({ pageId,
   function: "() => document.cookie" });
 ```
-**Skip re-login next time** — drive a real Chrome profile via `--browserUrl`
-(Recipe 9) so cookies/2FA persist.
+**Skip re-login next time** — attach to a Chrome you are already logged
+into (Recipe 9) so cookies/2FA persist.
 
 ---
 
 ## Recipe 8 — Debug a SPA (console errors + failing API calls)
 
 ```ts
-await mcp.chrome_devtools.navigate_page({ pageId, type: "url",
+navigate_page({ pageId, type: "url",
   url: "https://app.example.com/dashboard" });
 
 // SPA: snapshot is empty right after nav. Wait for real content.
-await mcp.chrome_devtools.wait_for({ pageId,
+wait_for({ pageId,
   text: ["Loading", "Dashboard", "Error", "No data"], timeout: 15000 });
 
 // Console errors (only error/warn)
-await mcp.chrome_devtools.list_console_messages({ pageId, types: ["error", "warn"] });
+list_console_messages({ pageId, types: ["error", "warn"] });
 // → msgid=12 [error] Uncaught TypeError: Cannot read 'map' of undefined
-await mcp.chrome_devtools.get_console_message({ pageId, msgid: 12 });
+get_console_message({ pageId, msgid: 12 });
 
 // The failing API call
-await mcp.chrome_devtools.list_network_requests({ pageId,
+list_network_requests({ pageId,
   resourceTypes: ["fetch", "xhr"] });
 // → reqid=8 GET /api/items [500]
-await mcp.chrome_devtools.get_network_request({ pageId, reqid: 8,
+get_network_request({ pageId, reqid: 8,
   responseFilePath: "/tmp/err.json" });
 // inspect /tmp/err.json offline — keeps the body out of context
 ```
@@ -279,31 +279,36 @@ await mcp.chrome_devtools.get_network_request({ pageId, reqid: 8,
 
 > *Solves the #1 pain: re-doing auth every session.*
 
-Instead of a fresh headless profile, point the server at a Chrome that is
-already logged in:
+Instead of a fresh profile, attach the server to a Chrome that is already
+logged in. mcporter 0.17.0 accepts one form for that — auto-connect, with no
+connection flags.
+
+1. Keep that Chrome running (144+), remote debugging enabled at
+   `chrome://inspect/#remote-debugging`; accept Chrome's connection prompt.
+
+```jsonc
+// 2. ~/.mcporter/mcporter.json
+"chrome-devtools": {
+  "command": "npx",
+  "args": ["-y", "chrome-devtools-mcp@latest", "--autoConnect"]
+}
+```
 
 ```bash
-# 1. Start Chrome with remote debugging on :9222 (close other Chrome instances first)
-google-chrome --remote-debugging-port=9222 &     # or chromium / chrome.exe
+# 3. Restart mcporter's daemon so it picks up the new config
+mcporter daemon restart
 
-# 2. Edit ~/.mcporter/mcporter.json → use --browserUrl:
-#    "args": ["-y","chrome-devtools-mcp@latest","--browserUrl","http://127.0.0.1:9222"]
+# 4. Verify — shows your real tabs
+mcporter call chrome-devtools.list_pages
 ```
 
-```ts
-// 3. Bounce fabric's MCP runtime so it picks up the new config
-await tools.call({ ref: "mcp.$reload" });
-
-// 4. Verify
-await mcp.chrome_devtools.list_pages({});   // shows your real tabs
-```
-
-On this WSL box both servers already work this way (Windows Chrome instances on
-9222 / 9223 — see `../SKILL.md`).
+`--browserUrl http://127.0.0.1:9222` (a Chrome started with
+`--remote-debugging-port`) is upstream's way to do the same, but mcporter
+0.17.0 refuses it for an existing browser — see Troubleshooting in `../SKILL.md`.
 
 > **Frozen-tabs caveat:** chrome-devtools-mcp *forces every tab to load*. If your
-> profile has hundreds of tabs, Chrome may OOM-crash. Close what you don't need,
-> or use a dedicated `--userDataDir` profile for automation.
+> profile has hundreds of tabs, Chrome may OOM-crash. Close what you don't
+> need before attaching.
 
 ---
 
@@ -313,7 +318,7 @@ On this WSL box both servers already work this way (Windows Chrome instances on
 
 Combine `getBoundingClientRect` + `getComputedStyle` + child structure:
 ```ts
-await mcp.chrome_devtools.evaluate_script({ pageId, function: `() => {
+evaluate_script({ pageId, function: `() => {
   const c = document.querySelector(".container");
   if (!c) return "not found";
   const r = c.getBoundingClientRect();
@@ -336,17 +341,17 @@ with the **`layout-check`** skill instead of eyeballing screenshots.
 
 ```ts
 // 1. Land on the page first (trace reloads by default)
-await mcp.chrome_devtools.navigate_page({ pageId, type: "url", url: "https://example.com" });
+navigate_page({ pageId, type: "url", url: "https://example.com" });
 
 // 2. Record (auto-reloads + auto-stops after load)
-await mcp.chrome_devtools.performance_start_trace({ pageId });
+performance_start_trace({ pageId });
 // For interactive tracing (clicks, animations):
-await mcp.chrome_devtools.performance_start_trace({ pageId, reload: false, autoStop: false });
+performance_start_trace({ pageId, reload: false, autoStop: false });
 // … <interact> …
-await mcp.chrome_devtools.performance_stop_trace({ pageId, filePath: "/tmp/trace.json.gz" });
+performance_stop_trace({ pageId, filePath: "/tmp/trace.json.gz" });
 
 // 3. Drill into an insight set (id from stop_trace output)
-await mcp.chrome_devtools.performance_analyze_insight({ pageId,
+performance_analyze_insight({ pageId,
   insightSetId: "set_1", insightName: "LCPBreakdown" });
 ```
 > **Lighthouse ≠ performance.** `lighthouse_audit` excludes perf. For Core Web
@@ -356,7 +361,7 @@ await mcp.chrome_devtools.performance_analyze_insight({ pageId,
 
 ## When to stop reaching for Chrome
 
-- **Static HTML / source** → `pi.read` the file. No browser needed.
+- **Static HTML / source** → read the file. No browser needed.
 - **Computed CSS / box model** → the `chrome-css` skill wraps the right calls.
 - **Alignment verification** → `layout-check` skill (coordinates, not pixels).
 - **Simple page→text** → try a reader tool (`zai-reader`) first; fall back to
@@ -368,12 +373,13 @@ await mcp.chrome_devtools.performance_analyze_insight({ pageId,
 
 | Error | Meaning | Fix |
 |---|---|---|
-| `chrome-devtools appears offline` | tab crashed / runtime lost Chrome | retry `list_pages`; persistent → `tools.call({ ref: "mcp.$reload" })` |
-| `MCP error -32000: Connection closed` | Chrome process died | restart the Chrome instance; `$reload` |
+| `chrome-devtools appears offline` | tab crashed / runtime lost Chrome | retry `list_pages`; persistent → `mcporter daemon restart` |
+| `MCP error -32000: Connection closed` | Chrome process died | restart the Chrome instance; `mcporter daemon restart` |
 | `MCP error -32001: Request timed out` | cold start or slow page | wait ~8s, retry once |
 | `Navigation timeout of 10000 ms exceeded` | site too slow | retry `navigate_page` (often lands 2nd try); or raise `timeout` |
 | `Element with uid … not found` | DOM changed since snapshot | `take_snapshot` again, use fresh uid |
-| `must have required properties pageId` | schema drift — you skipped `pageId` | get it from `list_pages`; check `tools.describe` first |
+| `must have required properties pageId` | schema drift — you skipped `pageId` | get it from `list_pages`; check `mcporter list chrome-devtools --schema` first |
+| `Existing Chrome request refused …` (`code: 'browser_owner_conflict'`) | the server entry selects a browser with flags, or hides its launch in a wrapper | plain launch or `--autoConnect` in `~/.mcporter/mcporter.json`, `mcporter daemon restart` — see Troubleshooting in `../SKILL.md` |
 
 Cold starts and stale uids cover the vast majority of real-world failures —
 Chrome is the flaky part, not the MCP.
