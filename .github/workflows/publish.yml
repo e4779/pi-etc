@@ -30,8 +30,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: oven-sh/setup-bun@v2
       - name: Install
         run: npm install --no-fund --no-audit
+      - name: Check
+        run: |
+          npm run typecheck
+          npm test
       - name: Pack
         run: |
           mkdir -p "$RUNNER_TEMP/pack"
