@@ -199,10 +199,11 @@ typescript-language-server 6.0.3):
   `"availability": "pending"` with `"diagnostics": []` while the file has
   errors.
 
-So after a file changes, give it a few seconds, call a tool once for that
-file (any tool re-syncs it; do not trust that answer), then ask again and
-read the next answer. Name an edited file before you trust hover or
-diagnostics in the files that import it.
+So after a file changes, call a tool once for that file to re-sync it —
+`get_hover`, `get_document_symbols` or `get_diagnostics` do (not
+`get_cached_diagnostics`, which answers from the cache); do not trust
+that answer, ask again and read the next. Name an edited file before you
+trust hover or diagnostics in the files that import it.
 
 ## Top tools
 
@@ -318,7 +319,7 @@ After editing a file:
 | Empty `[]` from Rust `get_definition` / `get_references` | rust-analyzer still indexing. Wait 20-30s, retry. Check `get_server_logs`. |
 | `get_diagnostics` lists an error that is already fixed, or answers `pending` with `[]` | The answer is one call behind your write: diagnostics are a cache the server pushes to. Ask again (it can take more than one ask) and read `availability` — see "After a write". |
 | `"server is still initializing"` / `-32051` | The call landed before the server was up (large project loading). Wait and call again; raise `timeout_seconds` in config. `mcporter call` does not retry. |
-| `MCP operation failed (-32602)` or `(-32603)` from a position | `-32602`: a line past the end of the file (any tool). `-32603`: a column, or an end, past its line (rename, code actions). Verify the line and count the column — positions are 1-based. |
+| `MCP operation failed (-32602)` or `(-32603)` from a position | `-32602`: a line past the end of the file (most tools). `-32603`: a column, or an end, past its line (rename, code actions) — a few tools answer it for a line past the end too. Verify the line and count the column — positions are 1-based. |
 | Hover or definition answers nothing at a symbol | Count the column — positions are 1-based, and a column that lands on a space answers nothing. |
 | TypeScript: one file answers local-only or not at all while others work | `get_diagnostics` on that file: an import that does not resolve (the imported file has no `export`) leaves the file without semantic information (`TS2306 … is not a module`). |
 | Rust: symbols/diagnostics fine, hover/definition/references empty | `workspace.roots` has only umbrella directories — none is a cargo root, so rust-analyzer treats files as detached. Add the project root (dir with `Cargo.toml`) to `roots` and restart. TS tolerates umbrellas (tsserver finds nested tsconfig); Rust does not. |
