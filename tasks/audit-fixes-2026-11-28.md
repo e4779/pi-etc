@@ -23,13 +23,13 @@ Ticked means closed on main. Unticked means still open, with the reason.
 - [x] 9 sobesednik journal — under the agent dir; grounding through the CLI (359c1cc, b7dccc9).
 - [x] 10 README / AGENTS.md / TODO.md / docs / package READMEs — rewritten for the current tree (5c6e3dd, a86f324, 89c0e8a).
 - [x] 11 skills speaking the retired fabric contour — mcporter, chrome-devtools, gh-cli, mindmap, grill (aa7eba9, fff9206, f48a772, 7d23d15, ae6cb5c); zai-mcp (2098d9d, 1ff4d6a, 617e751, b41ab26).
-- [x] 12 skill texts naming flags and values that do not exist — mcpls, zai-mcp, skill-author, layout-check, pi-recall (54e8536, 1de0005, 93c9663, 2944eec, aca6ba3, 13ab13a, 045167a, 83661e9, 9a33a1c); the mcpls scripts went with the operator's ruling that a skill carries none (95ef0a1).
+- [x] 12 skill texts naming flags and values that do not exist — mcpls, zai-mcp, skill-author, layout-check, pi-recall (54e8536, 1de0005, 93c9663, 2944eec, aca6ba3, 13ab13a, 045167a, 83661e9, 9a33a1c); the mcpls scripts went with the operator's ruling that a skill carries none (95ef0a1, e053a65), and the skill's prose was corrected against the live tool (c034a9b).
 - [x] 13 pi-recall silently smaller corpus with exit 0 — scope validated; an unknown target and a missing root exit 1 for recall and sessions; an unparsable fabric.json says so; usage errors exit 2 and unsupported flags are refused (eca38d0, efd3e5d, a6d19ac, d2e4426, 1ae9ae4, 2c64df6, a08993c).
 - [ ] 14 pi-recall speed — OPEN: every call re-reads and re-hashes the store; that lives in the @e4779/pi-fabric dependency (about 2.1 s and 0.85 GiB per call on the audit machine).
 - [x] 15 gates that do not gate — the validator is pinned and skips an unmatched glob; the data gates read packages/skills; the manifest is checked against the disk; gate.sh runs bash -n, node --check, typecheck and tests; publish.yml checks before packing (43ed290, 0ce5bc5, 68a9096, c6cbaed, 736d331).
 - [x] 16 whoami profiles — dead entries and the catch-all gone, the registry name wins (56645c7, cd2d30a), pinned by a test (7d7c805).
 - [x] 17 co-author — trailer after the matched commit, no shell text from the model id (6fa5ea8, 3aa4d13, a042178), the handler pinned by a test (7d7c805).
-- [ ] 18 shell-taste handbook without exemplar code — OPEN: the generator lives in a private repository and needs its owner's go there.
+- [ ] 18 shell-taste handbook without exemplar code — OPEN: the generator lives in a private repository and needs its owner's go there. The skill no longer names that repository's location on one machine, which made `lint:skills` fail on every other machine (b7f6d28); the generated index was corrected by hand, and its emitter should stop printing the path too.
 - [x] 19 fixed scratch names shared by concurrent sessions — per-session directories in the pi-recall, zai-mcp and chrome-devtools recipes (c56fa5c, 13ab13a, ea1adb8, 973028e, c9b67d4, 4baa3fd).
 - [x] 20 dead code — pi-recall's dead class and functions, the orphaned pi-session tool, root dependencies nothing imports, the phantom card cancelled (e55ba2a, 8f3241e, 9b4bffc, 823d74d, 90d903f).
 
@@ -58,7 +58,13 @@ Ticked means closed on main. Unticked means still open, with the reason.
 - The operator's ruling on that report (2026-11-28): a skill tells how to
   use the tool and carries no scripts. mcpls-apply and mcpls-call left the
   skill (95ef0a1); an edit a tool returns is applied by the agent with the
-  `edit` tool. It closed everything the fifth review had left open.
+  `edit` tool. That closed the three mcpls-apply points; the two test pins
+  the fifth review had named beside them closed with bbe8644.
+- A sixth review of the prose-only skill found its text ahead of the tool
+  (how a write reaches the session, code actions on TypeScript, two missing
+  steps for applying edits, a tsconfig condition that is none) and an owner
+  path in shell-taste that made `lint:skills` fail on any other machine.
+  Addressed in c034a9b and b7f6d28.
 - The wasm fallback of shell-gate was unsafe inside the agent process: it
   crashed after back-to-back lints, and a dropped crashed instance left an
   unhandled rejection that ended the process. It now runs one lint per child
@@ -66,10 +72,11 @@ Ticked means closed on main. Unticked means still open, with the reason.
 
 ## Resolution: the mcpls scripts
 
-Five review rounds found a new way for mcpls-apply to write the wrong
-bytes in each pass (a stale range, a line past the end, a lone CR, a
-duplicate edit). The fifth left five items open; all of them closed with
-the script (95ef0a1). The skill now documents one door — `mcporter call
+Five review rounds each found a new way for mcpls-apply to write the wrong
+bytes (a stale range, a line past the end, a lone CR, U+2028, a duplicate
+edit). The fifth left five items open: its three mcpls-apply points closed
+with the script (95ef0a1); the two test pins it named elsewhere closed with
+bbe8644. The skill now documents one door — `mcporter call
 mcpls.<tool>` with the project-level entry that keeps a session (the
 operator's own setup: a mcporter config in the project) — and how to apply
 edits by hand; the door and the hand-applied flow were run against the
