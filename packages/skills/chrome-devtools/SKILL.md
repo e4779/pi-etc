@@ -17,36 +17,6 @@ Drive a real Chrome tab through the `chrome-devtools` MCP via Fabric's `mcp.*`
 surface. All calls are type-checked TypeScript inside `fabric_exec` — no
 `mcporter call` CLI, no process spawn.
 
-## WSL → Windows Chrome (mirrored networking)
-
-Desktop Chrome binds CDP to loopback only — `--remote-debugging-address` is
-silently ignored (verified on Chrome 151). So from WSL, drive the *Windows*
-Chrome via mirrored networking, where `127.0.0.1` is shared between both:
-
-- `C:\Users\e41q\.wslconfig` → `[wsl2] networkingMode=mirrored` (applies
-  after `wsl --shutdown`).
-- Launch (from Windows or via interop — see below): `chrome-debug.ps1` →
-  port **9222** direct; `chrome-debug-proxy.ps1` → port **9223** through the
-  proxy `<proxy-host>:8888` (profile `chrome-mb-profile`,
-  <redacted> flags). Both live in `C:\Users\e41q\.local\bin\`.
-- WSL `~/.mcporter/mcporter.json` maps `chrome-devtools` /
-  `chrome-devtools-proxy` to `--browserUrl http://127.0.0.1:922X`.
-- Interop: the agent can spawn/kill Windows Chrome straight from WSL —
-  `powershell.exe -NoProfile -Command "$p = Start-Process ... -PassThru; $p.Id"`
-  captures the PID; `taskkill.exe /PID <pid> /T /F` cleans up.
-- Verify: `curl -s http://127.0.0.1:9222/json/version`.
-
-Two instances = two windows on the Windows desktop: watch the direct one for
-real rendering, the proxied one for blocked-site work.
-
-Proxy discipline (never open RU domains through 9223 — <redacted>) lives in
-the GLOBAL `~/.pi/agent/AGENTS.md`, not here: it applies to every tool, not
-just this skill.
-
-Cold start of the mb-profile instance may restore many tabs and wedge early
-MCP calls for a minute or two; if `list_pages` hangs, wait for the profile to
-settle or restart the instance.
-
 ## Prerequisites
 
 ```ts
@@ -54,8 +24,8 @@ settle or restart the instance.
 await mcp.chrome_devtools.list_pages({});
 ```
 
-Missing or broken? See `<skill-dir>/references/setup.md` (inventory → repair →
-smoke test).
+Missing or broken? The Chrome instance, its ports, proxies and the server config
+are machine-specific — they live in the machine's dot-pi profile, not here.
 
 ## When to use
 
@@ -247,7 +217,6 @@ entire scrollable page (incompatible with `uid`).
   "is text X rendered?" checks, trust the screenshot or scrollWidth metrics.
 ## When you need more
 
-- **First-run setup** (Chrome instances / ports / config missing) → `pi.read({ path: "<skill-dir>/references/setup.md" })`
 - **Tool schemas** → `tools.describe({ ref: "mcp.chrome_devtools.<tool>" })` — live, always current. Don't read static tool lists.
 - **Cookbook workflows** (table scraping, lazy-load, login, SPA debug, perf trace) → `pi.read({ path: "<skill-dir>/references/recipes.md" })`
 
@@ -272,6 +241,6 @@ first. Config changed mid-session? Force a reconnect with
 | Symptom | Fix |
 |---|---|
 | `MCP error -32001: Request timed out` on first call after idle | cold start (`npx -y chrome-devtools-mcp@latest` + Chrome launch) → wait ~8s, retry; the server stays up afterwards |
-| `appears offline` / `Connection closed` | tab/process crashed → retry `list_pages`; if persistent, see setup.md |
+| `appears offline` / `Connection closed` | tab/process crashed → retry `list_pages`; if persistent, fix the machine wiring (dot-pi profile) |
 | `Element with uid … not found` | stale uid, or element missing from the a11y tree (add a `role`) → `take_snapshot` again, use the fresh uid |
 | `Navigation timeout of 10000 ms exceeded` | slow site → retry `navigate_page` (often lands 2nd try); or raise `timeout` |

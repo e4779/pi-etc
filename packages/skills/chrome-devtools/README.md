@@ -11,26 +11,6 @@ the few calls and workflows it actually needs. The full surface is reachable
 on demand via `tools.describe({ ref: "mcp.chrome_devtools.<tool>" })` — live and
 always current — and worked recipes load **on demand** from `references/`.
 
-## Architecture (WSL → Windows Chrome)
-
-Two Windows Chrome instances, driven from WSL over mirrored networking
-(`127.0.0.1` shared between both sides):
-
-| server | Chrome | port | use |
-|---|---|---|---|
-| `chrome-devtools` | direct instance | 9222 | default — real rendering |
-| `chrome-devtools-proxy` | proxied instance | 9223 | blocked (foreign) sites via proxy |
-
-Both mapped in `~/.mcporter/mcporter.json` to
-`--browserUrl http://127.0.0.1:922X`; fabric discovers them from there.
-
-Verify inside any `fabric_exec`:
-
-```ts
-await mcp.chrome_devtools.list_pages({});
-await tools.call({ ref: "mcp.$servers" });
-```
-
 ## What it does
 
 - Browser automation & scraping (navigate, snapshot, click, fill forms)
@@ -48,7 +28,6 @@ chrome-devtools/
 ├── SKILL.md              # always-on: when to use + top tools + workflow
 ├── README.md             # this file (for humans)
 └── references/
-    ├── setup.md          # first-run setup guide (load on demand)
     └── recipes.md        # worked end-to-end scenarios (load on demand)
 ```
 
