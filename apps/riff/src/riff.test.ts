@@ -27,9 +27,12 @@ describe("contextWindowOf", () => {
 });
 
 describe("isChatModel", () => {
-	test("a chat model the server has not given up on; never an embedding preset or a failed one", () => {
+	test("a chat model the server has not given up on; never an embedding or reranking preset, or a failed one", () => {
 		expect(isChatModel({ id: "chat", status: { value: "loaded", args: ["--ctx-size", "4096"] } })).toBe(true);
-		expect(isChatModel({ id: "embed", status: { value: "unloaded", args: ["--embedding"] } })).toBe(false);
+		expect(isChatModel({ id: "a", status: { value: "unloaded", args: ["--embedding"] } })).toBe(false);
+		expect(isChatModel({ id: "b", status: { value: "loaded", args: ["--embeddings"] } })).toBe(false);
+		expect(isChatModel({ id: "c", status: { value: "loaded", args: ["--rerank"] } })).toBe(false);
+		expect(isChatModel({ id: "d", status: { value: "loaded", args: ["--reranking"] } })).toBe(false);
 		expect(isChatModel({ id: "failed", status: { value: "unloaded", failed: true } })).toBe(false);
 		expect(isChatModel({ id: 7 })).toBe(false);
 		expect(isChatModel(null)).toBe(false);

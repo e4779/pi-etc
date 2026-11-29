@@ -69,15 +69,19 @@ function toModel(model: ServerModel, baseUrl: string): Model<"openai-completions
 	};
 }
 
-/** A model riff can talk to: one the server has not given up on. An embedding preset carries `--embedding`. */
+/** The flags of a preset that is not a chat model: llama.cpp's `--embedding` and `--rerank`, either spelling. */
+const NOT_CHAT_FLAGS = ["--embedding", "--embeddings", "--rerank", "--reranking"];
+
+/** A model riff can talk to: one the server has not given up on, and not an embedding or reranking preset. */
 export function isChatModel(value: unknown): value is ServerModel {
 	if (typeof value !== "object" || value === null) return false;
 	const model = value as Partial<ServerModel>;
+	const args = model.status?.args ?? [];
 	return (
 		typeof model.id === "string" &&
 		typeof model.status?.value === "string" &&
 		!model.status.failed &&
-		model.status.args?.includes("--embedding") !== true
+		!args.some((arg) => NOT_CHAT_FLAGS.includes(arg))
 	);
 }
 

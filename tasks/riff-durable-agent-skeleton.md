@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 blocked-by: [new-repo-structure.md]
 ---
 
@@ -109,3 +109,9 @@ the pin at 1.7.0 ("raise to the latest").
   models (`output_modalities` is `["text"]`). riff leaves out a preset
   started with `--embedding`; one the catalog describes as a text model
   is still listed, and `RIFF_MODEL` keeps a session off it.
+- The review's third pass passed the same day: no critical, no warning.
+  Its timing checks hold (the kill lands inside the tool call, Ctrl-C
+  inside the resumed run) and nothing flickered in ten serial runs and
+  nine under parallel load. What it left is in `riff-after-the-skeleton.md`.
+- Commits: `e70dd9a` the skeleton, `4fb2b5c` the two criticals of the
+  first pass, `21c8563` the two warnings of the second.
