@@ -1,0 +1,35 @@
+# riff
+
+A console coding agent on [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable)
+for a local llama.cpp server. It reads and edits files and runs commands
+with the library's coding tools; its system prompt is its own preamble, every
+`AGENTS.md` from `~/.pi/agent/AGENTS.md` down to the working directory's, and
+the directory itself.
+
+## Run
+
+Needs Node 24 or newer. From the repository root:
+
+```sh
+node apps/riff/bin/riff                  # talk
+node apps/riff/bin/riff -c               # continue the newest session of this directory
+node apps/riff/bin/riff "summarize src"  # one prompt, the answer on stdout
+```
+
+`/model` lists the server's models and `/model <id>` switches in the middle
+of a session; `/q` quits. Ctrl-C stops the run in progress.
+
+## Environment
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LLAMA_BASE_URL` | `http://127.0.0.1:8080` | the llama.cpp server, with or without `/v1` |
+| `LLAMA_API_KEY` | unset | the key of a server started with `--api-key` |
+| `RIFF_MODEL` | the model in memory, else the first | the model a session starts with |
+| `RIFF_DIR` | `~/.pi/riff` | where sessions live |
+
+A session is one SQLite file under `<riff dir>/sessions/`, in a directory per
+working directory. One process writes a session at a time.
+
+Every dependency is pinned exactly: pi-durable changes its API and its store
+format without notice, so a version moves only deliberately.

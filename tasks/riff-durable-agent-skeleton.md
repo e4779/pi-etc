@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in-progress
 blocked-by: [new-repo-structure.md]
 ---
 
@@ -23,29 +23,29 @@ and optional: `riff-web-face.md`.
 
 ## Checklist
 
-- [ ] Workspace `apps/riff`: `package.json` (bin riff, EXACT pin
+- [x] Workspace `apps/riff`: `package.json` (bin riff, EXACT pin
       `@earendil-works/pi-durable@1.7.0` — no `^`: since 1.6.0 a store
       written by a newer Harness is not meant to be opened by an older
       one (`pi.tool` v4, `pi.generation` v3), so the version moves only
       deliberately),
       `@earendil-works/pi-ai` pinned likewise.
-- [ ] Prompt extension: `~/.pi/agent/AGENTS.md` (global) + AGENTS.md
+- [x] Prompt extension: `~/.pi/agent/AGENTS.md` (global) + AGENTS.md
       walk-up from conversation cwd (pattern: p2 `plugins/prompt/
       context-files.ts`). pi-durable ships NO AGENTS.md machinery —
       the loader is ours (verified against upstream 2026-11-17).
-- [ ] llama.cpp provider: pi-ai compat (`@earendil-works/pi-ai/compat`,
-      `stream`) against the running single-model llama-server first;
-      router statuses (loaded/sleeping/unloaded, copy of upstream
+- [x] llama.cpp provider against the running llama-server first
+      (built on pi-ai's `createProvider`, see Notes); router statuses
+      (loaded/sleeping/unloaded, copy of upstream
       `extensions/llama/client.ts`, MIT) deferred behind a follow-up.
       The server answers `401 Invalid API Key` without a key (live
       2026-11-29): base URL and key come from the environment, never
       from a flag or a file in the repository.
-- [ ] Model selection: `models.setProvider()` + per-conversation
+- [x] Model selection: `models.setProvider()` + per-conversation
       `agent.model`; mid-session switch via `conversation.configure()`.
-- [ ] Storage `~/.pi/riff/` (p2/p3 family precedent); conversation cwd
-      = launch dir.
-- [ ] Console loop: submit + transcript tail. Nothing else in v0.
-- [ ] Verify (live): real session on the operator's llama-server, real
+- [x] Storage `~/.pi/riff/`: one SQLite file per session, a directory
+      per launch dir; `-c` continues the newest.
+- [x] Console loop: streaming answer, tool lines, `/model`, Ctrl-C.
+- [x] Verify (live): real session on the operator's llama-server, real
       cwd, CodingTools read/write/bash round-trip, crash-kill resume
       (SQLite reopen picks up mid-turn).
 
@@ -65,3 +65,32 @@ and optional: `riff-web-face.md`.
 - p3, upstream's web lane, is "headless (no page yet)" and needs Node
   26.3.1 or newer (2026-11-29); p2 is "a prototype, it will be gone
   soon". Nothing there to build on: see `riff-web-face.md`.
+
+## Notes
+
+2026-11-29, built and checked in one session; the operator confirmed
+the pin at 1.7.0 ("raise to the latest").
+
+- The provider is pi-ai's `createProvider` with `openAICompletionsApi`,
+  not the `compat` entrypoint this card first named: upstream marks
+  `compat` temporary. A catalog entry is read as upstream's llama.cpp
+  extension reads it (MIT); the context window is the preset's
+  `--ctx-size`.
+- Not done, for a follow-up: the reasoning flag (upstream reads it from
+  a loaded model's chat template). A thinking model's reasoning blocks
+  are left out of the terminal, which works, but no thinking level can
+  be chosen. `@e4779/riff` stays `private` until the operator decides
+  to publish.
+- Live, on the operator's router, in a scratch project: a 9B model read,
+  edited and ran `cat` (the file checked on disk); `qwen3.8-27b` wrote a
+  script and ran it twice in 32 s, and the script ran again by hand.
+- Crash-kill resume: `kill -9` during a `bash` call, then `riff -c`: the
+  call comes back as `[error] Tool bash was interrupted and may have
+  partially run`, the model runs it again, the run answers. `kill -9`
+  mid-answer, then `riff -c`: the answer is generated whole.
+- `/model` lists and switches mid-session; Ctrl-C aborts the run and the
+  session stays; the answer streams (stdout grew on every poll, no
+  duplicated text).
+- Offline: `src/e2e.test.ts` runs the whole command against a stub
+  llama.cpp: a bash round trip, the key header, the answer once, a
+  server that does not answer. No GPU, no network.

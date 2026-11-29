@@ -11,6 +11,10 @@
 - `packages/shell-gate/` — клапан для команд bash; слои, коды, выключатели: `packages/shell-gate/README.md`.
 - `packages/pi-recall/` — память между сессиями: CLI, расширение и скилл; как пользоваться: `packages/pi-recall/README.md`.
 
+## Приложения
+
+- `apps/riff/` — консольный агент на pi-durable для локального llama.cpp. Приватный, не публикуется; инструкция рядом с кодом: `apps/riff/README.md`.
+
 ## Скиллы
 
 Скилл — директория `packages/skills/<name>/` с `SKILL.md`. Новый скилл — это две вещи: директория и строка `"./<name>"` в `pi.skills` файла `packages/skills/package.json`. Без записи в манифесте pi скилл не загрузит.
@@ -32,7 +36,7 @@ npm run gate         # гейт по staged-файлам, как в pre-commit
 Хук ставит `tools/install-hooks.mjs` (запускается из `postinstall`). Три шага подряд, любой провал блокирует коммит:
 
 1. `npm run lint:skills`.
-2. `npm run gate` — `tools/gate.sh` по staged-файлам: `bash -n` для `.sh`; typecheck, если среди staged есть `.ts` или `.mjs` под `packages/`; тесты, если затронут `packages/pi-recall`, `packages/co-author` или любой `*.test.ts`.
+2. `npm run gate` — `tools/gate.sh` по staged-файлам: `bash -n` для `.sh`; typecheck, если среди staged есть `.ts` или `.mjs` под `packages/` или `apps/`; тесты, если затронут `packages/pi-recall`, `packages/co-author` или любой `*.test.ts`.
 3. `tsk check .`.
 
 Хук проверяет рабочее дерево, а не индекс.

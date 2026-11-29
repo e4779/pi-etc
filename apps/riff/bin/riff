@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// Launcher only. The CLI lives in src/main.ts so the type-check covers it.
+import "../src/main.ts";

@@ -31,7 +31,7 @@
 ```bash
 npm install          # зависимости + pre-commit хук (postinstall)
 npm run lint:skills  # frontmatter всех SKILL.md + данные скиллов
-npm run typecheck    # tsc: пакеты расширений и проект pi-recall
+npm run typecheck    # tsc: пакеты расширений, проект pi-recall и riff
 npm test             # bun test: все *.test.ts из корня
 npm run gate         # гейт по staged-файлам — тот же, что в pre-commit
 ```
@@ -43,6 +43,8 @@ npm run gate         # гейт по staged-файлам — тот же, что
 ```
 packages/                  пять пакетов, по директории на пакет
   skills/<name>/           скилл: SKILL.md (+ references/, scripts/)
+apps/riff/                 консольный агент на pi-durable для локального llama.cpp;
+                           приватный, не публикуется: apps/riff/README.md
 tasks/                     карточки задач (tsk)
 tools/                     gate.sh, install-hooks.mjs
 scripts/                   lint-skills-data.sh

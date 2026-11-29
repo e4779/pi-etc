@@ -1,7 +1,7 @@
 #!/bin/sh
 # gate - deterministic staged-file quality gate (pre-commit; manual: npm run gate).
 # Layers: bash -n for staged .sh; typecheck when a staged .ts/.mjs lives under
-# packages/; tests when a staged file is under packages/pi-recall or
+# packages/ or apps/; tests when a staged file is under packages/pi-recall or
 # packages/co-author or is a *.test.ts.
 # The npm layers read the working tree, not the index: a half-staged file is
 # checked as it lies on disk.
@@ -25,7 +25,7 @@ done
 
 # scripts: a syntax check for the JS files tsc never reads — .mjs, .js and
 # the extensionless launchers (a basename without a dot)
-for f in $(printf '%s\n' "$staged" | grep -E -e '^packages/(.*/)?[^/.][^/.]*$' -e '^packages/(.*/)?[^/.][^/]*\.(mjs|js)$' || true); do
+for f in $(printf '%s\n' "$staged" | grep -E -e '^(packages|apps)/(.*/)?[^/.][^/.]*$' -e '^(packages|apps)/(.*/)?[^/.][^/]*\.(mjs|js)$' || true); do
 	node --check "$f" >/dev/null 2>&1 || {
 		echo "gate: FAIL node --check: $f" >&2
 		fail=1
@@ -33,7 +33,7 @@ for f in $(printf '%s\n' "$staged" | grep -E -e '^packages/(.*/)?[^/.][^/.]*$' -
 done
 
 # types: one source file can break any package, so the workspace is checked whole
-if printf '%s\n' "$staged" | grep -Eq '^packages/.*\.(ts|mjs)$'; then
+if printf '%s\n' "$staged" | grep -Eq '^(packages|apps)/.*\.(ts|mjs)$'; then
 	npm run --silent typecheck || {
 		echo "gate: FAIL typecheck" >&2
 		fail=1

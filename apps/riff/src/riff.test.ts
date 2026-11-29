@@ -1,0 +1,53 @@
+import { describe, expect, test } from "bun:test";
+import { contextWindowOf, inferenceUrl, type ServerModel } from "./llama.ts";
+import { agentsCandidates } from "./prompt.ts";
+import { pickModel } from "./session.ts";
+
+const served = (id: string, value: ServerModel["status"]["value"]): ServerModel => ({ id, status: { value } });
+
+describe("inferenceUrl", () => {
+	test("ends in /v1 exactly once", () => {
+		expect(inferenceUrl("http://127.0.0.1:8080")).toBe("http://127.0.0.1:8080/v1");
+		expect(inferenceUrl("http://127.0.0.1:8080/")).toBe("http://127.0.0.1:8080/v1");
+		expect(inferenceUrl("http://127.0.0.1:8080/v1/")).toBe("http://127.0.0.1:8080/v1");
+	});
+});
+
+describe("contextWindowOf", () => {
+	test("a preset's --ctx-size, else what the server reports, else the default", () => {
+		expect(contextWindowOf(served("a", "unloaded"))).toBe(8192);
+		expect(contextWindowOf({ id: "a", status: { value: "unloaded", args: ["-m", "x", "--ctx-size", "24576"] } })).toBe(
+			24576,
+		);
+		expect(contextWindowOf({ id: "a", status: { value: "loaded", args: ["--ctx-size", "bogus"] }, meta: { n_ctx: 4096 } })).toBe(
+			4096,
+		);
+	});
+});
+
+describe("pickModel", () => {
+	test("the one in memory comes before an unloaded one", () => {
+		const catalog = [served("a-unloaded", "unloaded"), served("b-sleeping", "sleeping"), served("c-loaded", "loaded")];
+		expect(pickModel(catalog)).toBe("b-sleeping");
+		expect(pickModel([served("a", "unloaded")])).toBe("a");
+		expect(pickModel(catalog, "a-unloaded")).toBe("a-unloaded");
+	});
+
+	test("a model the server does not have, or no model at all, is an error", () => {
+		expect(() => pickModel([served("a", "loaded")], "zzz")).toThrow('model "zzz" is not served; served: a');
+		expect(() => pickModel([])).toThrow("the server serves no model");
+	});
+});
+
+describe("agentsCandidates", () => {
+	test("the global file first, then root down to the directory", () => {
+		expect(agentsCandidates("/home/someone/proj/app", "/home/someone")).toEqual([
+			"/home/someone/.pi/agent/AGENTS.md",
+			"/AGENTS.md",
+			"/home/AGENTS.md",
+			"/home/someone/AGENTS.md",
+			"/home/someone/proj/AGENTS.md",
+			"/home/someone/proj/app/AGENTS.md",
+		]);
+	});
+});
