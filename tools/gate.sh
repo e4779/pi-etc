@@ -1,7 +1,7 @@
 #!/bin/sh
 # gate - deterministic staged-file quality gate (pre-commit; manual: npm run gate).
 # Layers: bash -n for staged .sh; typecheck when a staged .ts/.mjs lives under
-# packages/ or apps/; tests when a staged file is under packages/pi-recall or
+# packages/ or apps/; tests when a staged file is under packages/pi-recall, apps/riff or
 # packages/co-author or is a *.test.ts.
 # The npm layers read the working tree, not the index: a half-staged file is
 # checked as it lies on disk.
@@ -41,7 +41,7 @@ if printf '%s\n' "$staged" | grep -Eq '^(packages|apps)/.*\.(ts|mjs)$'; then
 fi
 
 # tests: packages that carry a suite, and every test file wherever it lives
-if printf '%s\n' "$staged" | grep -Eq '^packages/(pi-recall|co-author)/|\.test\.ts$'; then
+if printf '%s\n' "$staged" | grep -Eq '^packages/(pi-recall|co-author)/|^apps/riff/|\.test\.ts$'; then
 	npm test --silent || {
 		echo "gate: FAIL test" >&2
 		fail=1

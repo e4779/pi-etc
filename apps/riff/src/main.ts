@@ -1,5 +1,5 @@
 // riff: a console coding agent on a local llama.cpp server.
-import { ask, interrupt, repl } from "./console.ts";
+import { ask, interrupt, repl, settleResumed } from "./console.ts";
 import { MODEL_ENV, openSession } from "./session.ts";
 
 const USAGE = `usage: riff [-c] [-m <id>] [prompt]
@@ -21,6 +21,10 @@ function parse(argv: readonly string[]): Options {
 			model = argv[++index];
 		} else if (arg.startsWith("--model=")) model = arg.slice("--model=".length);
 		else if (arg === "-h" || arg === "--help") return { help: true };
+		else if (arg === "--") {
+			words.push(...argv.slice(index + 1));
+			break;
+		}
 		else if (arg.startsWith("-") && arg !== "-") throw new Error(`unknown option ${arg}\n${USAGE}`);
 		else words.push(arg);
 	}
@@ -46,7 +50,11 @@ try {
 		const session = await openSession({ cwd: process.cwd(), continue: options.latest, model: options.model });
 		try {
 			if (options.prompt === undefined) await repl(session);
-			else process.exitCode = (await ask(session.root, options.prompt, { stream: false })) ? 0 : 1;
+			else {
+				// A continued session may carry an unfinished run: its answer comes first.
+				if (options.latest) await settleResumed(session);
+				process.exitCode = (await ask(session.root, options.prompt, { stream: false })) ? 0 : 1;
+			}
 		} finally {
 			await session.close();
 		}

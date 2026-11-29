@@ -94,3 +94,12 @@ the pin at 1.7.0 ("raise to the latest").
 - Offline: `src/e2e.test.ts` runs the whole command against a stub
   llama.cpp: a bash round trip, the key header, the answer once, a
   server that does not answer. No GPU, no network.
+- An independent review of the first commit found two defects, both fixed
+  the same day. Every new prompt re-printed the earlier answers: each run
+  printed the transcript window of the watch's first view. And a start
+  that could not run left an empty session that `-c` then continued.
+  The live checks were repeated with two prompts in one session on both
+  models, and with `riff -c "prompt"` after a `kill -9`.
+- The catalog of the operator's router lists its embedding presets as text
+  models (`output_modalities` is `["text"]`), so riff cannot tell them
+  from chat models; `RIFF_MODEL` keeps a session off them.

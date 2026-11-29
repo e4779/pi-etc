@@ -14,11 +14,12 @@ describe("inferenceUrl", () => {
 });
 
 describe("contextWindowOf", () => {
-	test("a preset's --ctx-size, else what the server reports, else the default", () => {
-		expect(contextWindowOf(served("a", "unloaded"))).toBe(8192);
+	test("a preset's --ctx-size in either form, else what the server reports, else the default", () => {
+		expect(contextWindowOf(served("a", "unloaded"))).toBe(16384);
 		expect(contextWindowOf({ id: "a", status: { value: "unloaded", args: ["-m", "x", "--ctx-size", "24576"] } })).toBe(
 			24576,
 		);
+		expect(contextWindowOf({ id: "a", status: { value: "unloaded", args: ["--ctx-size=8192"] } })).toBe(8192);
 		expect(contextWindowOf({ id: "a", status: { value: "loaded", args: ["--ctx-size", "bogus"] }, meta: { n_ctx: 4096 } })).toBe(
 			4096,
 		);

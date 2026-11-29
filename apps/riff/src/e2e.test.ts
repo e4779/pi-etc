@@ -1,36 +1,52 @@
 // Whole runs of the `riff` command against a server that plays llama.cpp: no
 // GPU, no network.
 import { expect, test } from "bun:test";
-import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { type ChildProcess, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const riff = join(import.meta.dir, "..", "bin", "riff");
 const ANSWER = "The stub says: hello from the stub.";
+const RULE = "PROJECT-RULE-MARKER: answer in limericks.";
+const TOOL_CALL = "echo ran > stub-ran.txt";
 
-type Run = { code: number | null; stdout: string; stderr: string };
+type Run = { code: number | null; stdout: string; pieces: string[]; stderr: string };
+type Env = Record<string, string>;
 
-function run(args: readonly string[], env: Record<string, string>, cwd: string, input = ""): Promise<Run> {
-	return new Promise((resolve, reject) => {
-		const child = spawn("node", [riff, ...args], { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
-		let stdout = "";
-		let stderr = "";
-		child.stdout.setEncoding("utf8").on("data", (text: string) => {
-			stdout += text;
-		});
-		child.stderr.setEncoding("utf8").on("data", (text: string) => {
-			stderr += text;
-		});
-		child.on("error", reject);
-		child.on("close", (code) => resolve({ code, stdout, stderr }));
-		child.stdin.end(input);
+function start(args: readonly string[], env: Env, cwd: string, input = ""): { child: ChildProcess; done: Promise<Run> } {
+	const child = spawn("node", [riff, ...args], { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+	let stdout = "";
+	const pieces: string[] = [];
+	let stderr = "";
+	child.stdout.setEncoding("utf8").on("data", (text: string) => {
+		stdout += text;
+		if (text !== "") pieces.push(text);
 	});
+	child.stderr.setEncoding("utf8").on("data", (text: string) => {
+		stderr += text;
+	});
+	const done = new Promise<Run>((resolve, reject) => {
+		child.on("error", reject);
+		child.on("close", (code) => resolve({ code, stdout, pieces, stderr }));
+	});
+	child.stdin.end(input);
+	return { child, done };
 }
 
-/** A llama.cpp with one model: it answers with one bash call, then with `ANSWER` in two pieces. */
-function stubServer() {
-	const authorizations: (string | null)[] = [];
+const run = async (args: readonly string[], env: Env, cwd: string, input = ""): Promise<Run> => (await start(args, env, cwd, input)).done;
+
+type ChatRequest = { model?: string; messages: { role?: string; content?: unknown }[] };
+
+/**
+ * A llama.cpp with two models. Its answer depends on the prompt: `fail` is
+ * refused, `slow` waits a while and answers, anything else gets one bash call
+ * and then ANSWER in two pieces 150 ms apart.
+ */
+function stubServer(options: { readonly slowCatalog?: boolean } = {}) {
+	const authorizations: Record<string, (string | null)[]> = {};
+	const requests: ChatRequest[] = [];
 	const chunk = (delta: object, finish: string | null): string =>
 		`data: ${JSON.stringify({
 			id: "chatcmpl-stub",
@@ -39,74 +55,152 @@ function stubServer() {
 			model: "stub-1",
 			choices: [{ index: 0, delta, finish_reason: finish }],
 		})}\n\n`;
+	const answer = (): string[] => [
+		chunk({ role: "assistant", content: ANSWER.slice(0, 14) }, null),
+		chunk({ content: ANSWER.slice(14) }, "stop"),
+	];
+	const toolCall = (): string[] => [
+		chunk(
+			{ role: "assistant", tool_calls: [{ index: 0, id: "call-1", type: "function", function: { name: "bash", arguments: "" } }] },
+			null,
+		),
+		chunk(
+			{ tool_calls: [{ index: 0, function: { arguments: JSON.stringify({ command: TOOL_CALL }) } }] },
+			"tool_calls",
+		),
+	];
+	const encoder = new TextEncoder();
 	const server = Bun.serve({
 		port: 0,
 		async fetch(request) {
 			const { pathname } = new URL(request.url);
+			(authorizations[pathname] ??= []).push(request.headers.get("authorization"));
 			if (pathname === "/v1/models") {
-				authorizations.push(request.headers.get("authorization"));
-				return Response.json({ data: [{ id: "stub-1", status: { value: "loaded", args: ["--ctx-size", "4096"] } }] });
+				if (options.slowCatalog === true) await Bun.sleep(1500);
+				return Response.json({
+					data: [
+						{ id: "stub-1", status: { value: "loaded", args: ["--ctx-size", "4096"] } },
+						{ id: "stub-2", status: { value: "unloaded", args: ["--ctx-size=8192"] } },
+					],
+				});
 			}
 			if (pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
-			const body = (await request.json()) as { messages: { role: string }[] };
-			const answered = body.messages.some((message) => message.role === "tool");
-			const pieces = answered
-				? [chunk({ role: "assistant", content: ANSWER.slice(0, 14) }, null), chunk({ content: ANSWER.slice(14) }, "stop")]
-				: [
-						chunk(
-							{
-								role: "assistant",
-								tool_calls: [{ index: 0, id: "call-1", type: "function", function: { name: "bash", arguments: "" } }],
-							},
-							null,
-						),
-						chunk(
-							{ tool_calls: [{ index: 0, function: { arguments: JSON.stringify({ command: "echo ran > stub-ran.txt" }) } }] },
-							"tool_calls",
-						),
-					];
-			return new Response([...pieces, "data: [DONE]\n\n"].join(""), { headers: { "Content-Type": "text/event-stream" } });
+			const body = (await request.json()) as ChatRequest;
+			requests.push(body);
+			const lastUser = body.messages.filter((message) => message.role === "user").at(-1);
+			const prompt = JSON.stringify(lastUser);
+			if (prompt?.includes("fail")) {
+				return Response.json(
+					{ error: { message: "the stub refuses this prompt", type: "invalid_request_error" } },
+					{ status: 400 },
+				);
+			}
+			const slow = prompt?.includes("slow") === true;
+			// What this prompt got so far: the messages after its user message.
+			let answered = false;
+			for (let index = body.messages.length - 1; index >= 0; index--) {
+				const role = body.messages[index].role;
+				if (role === "user") break;
+				if (role === "tool") answered = true;
+			}
+			const pieces = answered || slow ? answer() : toolCall();
+			const stream = new ReadableStream<Uint8Array>({
+				async start(controller) {
+					if (slow) await Bun.sleep(1500);
+					for (const [index, piece] of pieces.entries()) {
+						if (index > 0) await Bun.sleep(150);
+						controller.enqueue(encoder.encode(piece));
+					}
+					controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+					controller.close();
+				},
+			});
+			return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
 		},
 	});
-	return { url: `http://127.0.0.1:${server.port}`, authorizations, stop: () => server.stop(true) };
+	return { url: `http://127.0.0.1:${server.port}`, authorizations, requests, stop: () => server.stop(true) };
 }
 
-async function withProject(use: (project: string, riffDir: string) => Promise<void>): Promise<void> {
+/** A project with an AGENTS.md, and a home and riff directory of their own. */
+async function withProject(use: (place: { project: string; home: string; riffDir: string }) => Promise<void>): Promise<void> {
 	const root = await mkdtemp(join(tmpdir(), "riff-test-"));
-	const project = join(root, "project");
-	await mkdir(project);
+	const place = { project: join(root, "project"), home: join(root, "home"), riffDir: join(root, "riff") };
+	await mkdir(place.project);
+	await writeFile(join(place.project, "AGENTS.md"), `${RULE}\n`);
 	try {
-		await use(project, join(root, "riff"));
+		await use(place);
 	} finally {
 		await rm(root, { recursive: true, force: true });
+	}
+}
+
+const good = (url: string, riffDir: string, home: string, more: Env = {}): Env => ({
+	HOME: home,
+	RIFF_DIR: riffDir,
+	LLAMA_BASE_URL: url,
+	...more,
+});
+
+/** Every session file under a riff directory, oldest first. */
+async function sessionFiles(riffDir: string): Promise<string[]> {
+	const root = join(riffDir, "sessions");
+	try {
+		const dirs = await readdir(root);
+		const files = await Promise.all(
+			dirs.map(async (dir) => (await readdir(join(root, dir))).map((file) => join(root, dir, file))),
+		);
+		return files.flat().filter((file) => file.endsWith(".sqlite")).sort();
+	} catch {
+		return [];
+	}
+}
+
+/** A port nothing listens on: opened, then closed. */
+async function closedPort(): Promise<number> {
+	const server = createServer();
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address() as AddressInfo;
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	return port;
+}
+
+async function until(condition: () => boolean): Promise<void> {
+	for (let tries = 0; !condition(); tries++) {
+		if (tries > 400) throw new Error("the condition never became true");
+		await Bun.sleep(50);
 	}
 }
 
 test("one prompt: the tool runs in the directory, and the answer alone is on stdout", async () => {
 	const stub = stubServer();
 	try {
-		await withProject(async (project, riffDir) => {
-			const result = await run(["say it"], { LLAMA_BASE_URL: stub.url, LLAMA_API_KEY: "test-key", RIFF_DIR: riffDir }, project);
-			expect(result.stderr).toBe("  bash: echo ran > stub-ran.txt\n");
+		await withProject(async ({ project, home, riffDir }) => {
+			const result = await run(["say it"], good(stub.url, riffDir, home, { LLAMA_API_KEY: "test-key" }), project);
+			expect(result.stderr).toBe(`  bash: ${TOOL_CALL}\n`);
 			expect(result.stdout).toBe(`${ANSWER}\n`);
 			expect(result.code).toBe(0);
 			expect(await readFile(join(project, "stub-ran.txt"), "utf8")).toBe("ran\n");
 		});
-		expect(stub.authorizations.length).toBeGreaterThan(0);
-		expect(stub.authorizations.every((value) => value === "Bearer test-key")).toBe(true);
+		expect(stub.authorizations["/v1/models"]).toEqual(["Bearer test-key"]);
+		expect(stub.authorizations["/v1/chat/completions"]?.length).toBe(2);
+		expect(stub.authorizations["/v1/chat/completions"]?.every((value) => value === "Bearer test-key")).toBe(true);
+		const system = stub.requests[0].messages.filter((message) => message.role === "system");
+		expect(system.length).toBeGreaterThan(0);
+		expect(JSON.stringify(system)).toContain("You are riff");
+		expect(JSON.stringify(system)).toContain(RULE);
 	} finally {
 		stub.stop();
 	}
 });
 
-test("the loop streams the answer once to stdout, the tool call to stderr, and /q ends it", async () => {
+test("the loop: two prompts give two answers, once each, streamed in pieces", async () => {
 	const stub = stubServer();
 	try {
-		await withProject(async (project, riffDir) => {
-			const result = await run([], { LLAMA_BASE_URL: stub.url, RIFF_DIR: riffDir }, project, "say it\n/q\n");
-			expect(result.stdout).toBe(`${ANSWER}\n`);
-			expect(result.stderr).toContain("  bash: echo ran > stub-ran.txt\n");
-			expect(result.stderr).toContain("riff stub-1  ");
+		await withProject(async ({ project, home, riffDir }) => {
+			const result = await run([], good(stub.url, riffDir, home), project, "one\ntwo\n/q\n");
+			expect(result.stdout).toBe(`${ANSWER}\n${ANSWER}\n`);
+			expect(result.stderr.split(`  bash: ${TOOL_CALL}\n`).length - 1).toBe(2);
+			expect(result.pieces.length).toBeGreaterThanOrEqual(4);
 			expect(result.code).toBe(0);
 		});
 	} finally {
@@ -114,11 +208,113 @@ test("the loop streams the answer once to stdout, the tool call to stderr, and /
 	}
 });
 
-test("a server that does not answer is one line on stderr and exit 1", async () => {
-	await withProject(async (project, riffDir) => {
-		const result = await run(["say it"], { LLAMA_BASE_URL: "http://127.0.0.1:9", RIFF_DIR: riffDir }, project);
-		expect(result.stderr).toMatch(/^riff: the llama.cpp server did not answer: .+\n$/);
-		expect(result.stdout).toBe("");
-		expect(result.code).toBe(1);
-	});
+test("-c continues the last real session: a server down, a wrong model and an empty start leave nothing behind", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const env = good(stub.url, riffDir, home);
+			expect((await run(["say it"], env, project)).code).toBe(0);
+			const files = await sessionFiles(riffDir);
+			expect(files.length).toBe(1);
+
+			const down = await run(["say it"], good(`http://127.0.0.1:${await closedPort()}`, riffDir, home), project);
+			expect(down.stderr).toMatch(/^riff: the llama.cpp server did not answer: .+\n$/);
+			expect(down.code).toBe(1);
+
+			const wrong = await run(["-m", "no-such-model", "say it"], env, project);
+			expect(wrong.stderr).toContain('model "no-such-model" is not served; served: stub-1, stub-2');
+			expect(wrong.code).toBe(1);
+
+			const empty = await run([], env, project, "/q\n");
+			expect(empty.code).toBe(0);
+			expect(await sessionFiles(riffDir)).toEqual(files);
+
+			const again = await run(["-c"], env, project, "again\n/q\n");
+			expect(again.stderr).toContain(`session ${files[0]}\n`);
+			expect(again.stderr).toContain("> say it\n< The stub says: hello from the stub.\n");
+			expect(again.stdout).toBe(`${ANSWER}\n`);
+			expect(await sessionFiles(riffDir)).toEqual(files);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 30_000);
+
+test("/model switches the model of the next request", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const result = await run([], good(stub.url, riffDir, home), project, "/model stub-2\nsay it\n/q\n");
+			expect(result.stderr).toContain("model: stub-2\n");
+			expect(result.stdout).toBe(`${ANSWER}\n`);
+		});
+		expect(stub.requests.at(-1)?.model).toBe("stub-2");
+	} finally {
+		stub.stop();
+	}
 });
+
+test("Ctrl-C in one-prompt mode stops the run: nothing on stdout, exit 1", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const { child, done } = start(["take it slow"], good(stub.url, riffDir, home), project);
+			await until(() => stub.requests.length > 0);
+			child.kill("SIGINT");
+			const result = await done;
+			expect(result.stderr).toContain("unanswered: aborted\n");
+			expect(result.stdout).toBe("");
+			expect(result.code).toBe(1);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 30_000);
+
+test("Ctrl-C while the session is still opening ends the process at once", async () => {
+	const stub = stubServer({ slowCatalog: true });
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const { child, done } = start(["say it"], good(stub.url, riffDir, home), project);
+			await until(() => (stub.authorizations["/v1/models"]?.length ?? 0) > 0);
+			child.kill("SIGINT");
+			expect((await done).code).toBe(130);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 30_000);
+
+test("a prompt the server refuses ends the run unanswered: exit 1", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const result = await run(["make it fail"], good(stub.url, riffDir, home), project);
+			expect(result.stdout).toBe("");
+			expect(result.stderr).toMatch(/^  unanswered: .+\n$/);
+			expect(result.code).toBe(1);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 30_000);
+
+test("a run cut off by a crash is finished by the next start, before its own prompt", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const env = good(stub.url, riffDir, home);
+			const { child, done } = start(["take it slow"], env, project);
+			await until(() => stub.requests.length > 0);
+			await Bun.sleep(300);
+			child.kill("SIGKILL");
+			await done;
+
+			const after = await run(["-c", "and then this"], env, project);
+			expect(after.stdout).toBe(`${ANSWER}\n${ANSWER}\n`);
+			expect(after.code).toBe(0);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 60_000);

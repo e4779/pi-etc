@@ -36,7 +36,7 @@ npm run gate         # гейт по staged-файлам, как в pre-commit
 Хук ставит `tools/install-hooks.mjs` (запускается из `postinstall`). Три шага подряд, любой провал блокирует коммит:
 
 1. `npm run lint:skills`.
-2. `npm run gate` — `tools/gate.sh` по staged-файлам: `bash -n` для `.sh`; typecheck, если среди staged есть `.ts` или `.mjs` под `packages/` или `apps/`; тесты, если затронут `packages/pi-recall`, `packages/co-author` или любой `*.test.ts`.
+2. `npm run gate` — `tools/gate.sh` по staged-файлам: `bash -n` для `.sh`; typecheck, если среди staged есть `.ts` или `.mjs` под `packages/` или `apps/`; тесты, если затронут `packages/pi-recall`, `packages/co-author`, `apps/riff` или любой `*.test.ts`.
 3. `tsk check .`.
 
 Хук проверяет рабочее дерево, а не индекс.

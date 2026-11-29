@@ -13,6 +13,7 @@ Needs Node 24 or newer. From the repository root:
 ```sh
 node apps/riff/bin/riff                  # talk
 node apps/riff/bin/riff -c               # continue the newest session of this directory
+node apps/riff/bin/riff -m <id> "prompt"  # one prompt, this model, the answer on stdout
 node apps/riff/bin/riff "summarize src"  # one prompt, the answer on stdout
 ```
 
@@ -25,7 +26,7 @@ of a session; `/q` quits. Ctrl-C stops the run in progress.
 |---|---|---|
 | `LLAMA_BASE_URL` | `http://127.0.0.1:8080` | the llama.cpp server, with or without `/v1` |
 | `LLAMA_API_KEY` | unset | the key of a server started with `--api-key` |
-| `RIFF_MODEL` | the model in memory, else the first | the model a session starts with |
+| `RIFF_MODEL` | the model in memory, else the first | the model a new session starts with; `-c` keeps the session's own |
 | `RIFF_DIR` | `~/.pi/riff` | where sessions live |
 
 A session is one SQLite file under `<riff dir>/sessions/`, in a directory per

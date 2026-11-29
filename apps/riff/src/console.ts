@@ -42,9 +42,24 @@ function describeCall(call: { readonly name: string; readonly arguments: unknown
 	return call.name;
 }
 
+const liveOf = (view: ConversationView): LiveState | undefined => view.docs["pi.live"] as LiveState | undefined;
+
+/** Why the last run of a view ended without an answer, if it did. */
+function failureOf(live: LiveState | undefined): string | undefined {
+	if (live?.runFailure === undefined) return undefined;
+	const { reason, detail } = live.runFailure;
+	return detail === undefined ? reason : `${reason}: ${detail}`;
+}
+
+/** How a settled input ended, when it ended without an answer. */
+function unanswered(settled: SettledSubmissionRecord): string {
+	return settled.status === "unanswered" ? settled.reason : settled.status;
+}
+
 /**
  * What one run prints while it works: each tool call when the model asks for
- * it, a failed tool, a retry; with `stream`, the answer as it arrives.
+ * it, a failed tool, a retry; with `stream`, the answer as it arrives. What
+ * happened before the run is never printed again.
  */
 class RunPrinter {
 	readonly #out: NodeJS.WriteStream;
@@ -54,6 +69,7 @@ class RunPrinter {
 	#turn = -1;
 	#attempt = -1;
 	#failure: string | undefined;
+	#staleFailure: string | undefined;
 	readonly #seen = new Set<EntryId>();
 
 	constructor(out: NodeJS.WriteStream, log: NodeJS.WriteStream, stream: boolean) {
@@ -62,14 +78,20 @@ class RunPrinter {
 		this.#stream = stream;
 	}
 
-	/** Why the last run of the conversation ended without an answer, if it did. */
+	/** Why this run ended without an answer: a failure left by an earlier run does not count. */
 	get failure(): string | undefined {
-		return this.#failure;
+		return this.#failure === this.#staleFailure ? undefined : this.#failure;
 	}
 
 	note(text: string): void {
 		this.#end();
 		this.#log.write(`  ${text}\n`);
+	}
+
+	/** A view of what happened before this run: none of it is printed again. */
+	skipHistory(view: ConversationView): void {
+		for (const entry of view.entries) this.#seen.add(entry.id);
+		this.#staleFailure = failureOf(liveOf(view));
 	}
 
 	#end(): void {
@@ -86,11 +108,8 @@ class RunPrinter {
 
 	show(view: ConversationView): void {
 		for (const entry of view.entries) this.entry(entry);
-		const live = view.docs["pi.live"] as LiveState | undefined;
-		if (live?.runFailure) {
-			const { reason, detail } = live.runFailure;
-			this.#failure = detail === undefined ? reason : `${reason}: ${detail}`;
-		}
+		const live = liveOf(view);
+		this.#failure = failureOf(live);
 		const generation = live?.generation;
 		// Another turn's answer starts over: what was printed is not its beginning.
 		const turn = generation === undefined ? -1 : (live?.run?.turns ?? 0);
@@ -140,6 +159,24 @@ export async function interrupt(): Promise<boolean> {
 	return true;
 }
 
+/** The end of a run: its answer, or why there is none. */
+async function finish(
+	root: Conversation,
+	printer: RunPrinter,
+	settled: SettledSubmissionRecord,
+	stream: boolean,
+): Promise<boolean> {
+	if (settled.status !== "done" || settled.type !== "input") {
+		printer.note(`unanswered: ${printer.failure ?? unanswered(settled)}`);
+		return false;
+	}
+	// The answer entry may reach the watch after the submission settles: read it here.
+	const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
+	if (answer !== undefined) printer.entry(answer);
+	if (!stream) process.stdout.write(`${textOf(answer?.model?.[0])}\n`);
+	return true;
+}
+
 /** One input, answered; false when the run ended without an answer. */
 export async function ask(
 	root: Conversation,
@@ -149,7 +186,7 @@ export async function ask(
 	// The answer goes to stdout; what the run does on the way goes to stderr.
 	const printer = new RunPrinter(process.stdout, process.stderr, options.stream);
 	const watch = await root.watch(context);
-	printer.show(watch.value);
+	printer.skipHistory(watch.value);
 	watch.start(async (call) => {
 		if (call.kind === "value") printer.show(call.value);
 	});
@@ -161,16 +198,32 @@ export async function ask(
 		interrupted = undefined;
 		await watch.stop();
 	}
-	if (settled.status !== "done" || settled.type !== "input") {
-		const reason = settled.status === "unanswered" ? settled.reason : settled.status;
-		printer.note(`unanswered: ${printer.failure ?? reason}`);
-		return false;
+	return finish(root, printer, settled, options.stream);
+}
+
+/** Shows the run the last process left unfinished, if there is one, until it ends. */
+export async function settleResumed(session: RiffSession): Promise<void> {
+	const { root } = session;
+	const watch = await root.watch(context);
+	if (liveOf(watch.value)?.run === undefined) {
+		await watch.stop();
+		return;
 	}
-	// The answer entry may reach the watch after the submission settles: read it here.
-	const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
-	if (answer !== undefined) printer.entry(answer);
-	if (!options.stream) process.stdout.write(`${textOf(answer?.model?.[0])}\n`);
-	return true;
+	const printer = new RunPrinter(process.stdout, process.stderr, true);
+	printer.skipHistory(watch.value);
+	process.stderr.write("resuming the run the last process left\n");
+	watch.start(async (call) => {
+		if (call.kind === "value") printer.show(call.value);
+	});
+	interrupted = () => root.abort(context);
+	let settled: SettledSubmissionRecord | undefined;
+	try {
+		settled = await session.waitResumed();
+	} finally {
+		interrupted = undefined;
+		await watch.stop();
+	}
+	if (settled !== undefined) await finish(root, printer, settled, true);
 }
 
 /** The session's transcript so far, newest last, cut to short lines. */
@@ -183,32 +236,6 @@ async function printTail(root: Conversation): Promise<void> {
 			process.stderr.write(`< ${firstLine(textOf(message))}\n`);
 		}
 	}
-}
-
-/** Shows the run the last process left unfinished, if there is one, until it ends. */
-async function settleResumed(root: Conversation): Promise<void> {
-	const printer = new RunPrinter(process.stdout, process.stderr, true);
-	const watch = await root.watch(context);
-	printer.show(watch.value);
-	const live = watch.value.docs["pi.live"] as LiveState | undefined;
-	if (live?.run === undefined) {
-		await watch.stop();
-		return;
-	}
-	process.stderr.write("resuming the run the last process left\n");
-	watch.start(async (call) => {
-		if (call.kind === "value") printer.show(call.value);
-	});
-	interrupted = () => root.abort(context);
-	try {
-		await root.waitForIdle(context);
-	} finally {
-		interrupted = undefined;
-		await watch.stop();
-	}
-	// The last commit may reach the watch after the conversation goes idle.
-	const page = await root.entries({}, 20, undefined, context);
-	for (const entry of [...page.items].reverse()) printer.entry(entry);
 }
 
 /** The server's models, the current one marked; asks the server first. */
@@ -241,14 +268,14 @@ export async function repl(session: RiffSession): Promise<void> {
 		closing = true;
 		rl.close();
 	});
+	// Taken at once: lines that arrive before the loop starts, and the end of a pipe that comes early.
+	const lines = rl[Symbol.asyncIterator]();
 	const agent = await root.agent(context);
 	err.write(`riff ${agent.model?.modelId ?? "?"}  ${agent.cwd ?? ""}\n`);
 	err.write(`session ${session.file}\n`);
 	err.write("/model lists the models, /model <id> switches, /q quits; Ctrl-C stops the run\n");
-	// Taken at once: lines that arrive before the loop starts, and the end of a pipe that comes early.
-	const lines = rl[Symbol.asyncIterator]();
 	await printTail(root);
-	await settleResumed(root);
+	await settleResumed(session);
 	rl.setPrompt("riff> ");
 	if (!closing && interactive) rl.prompt();
 	for await (const line of lines) {

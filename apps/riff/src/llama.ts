@@ -11,8 +11,8 @@ export const SERVER_URL_ENV = "LLAMA_BASE_URL";
 /** The key of a server started with `--api-key`; unset for a server without one. */
 export const API_KEY_ENV = "LLAMA_API_KEY";
 const DEFAULT_SERVER_URL = "http://127.0.0.1:8080";
-/** For a model that reports no context size. */
-const DEFAULT_CONTEXT_WINDOW = 8192;
+/** For a model that reports no context size: room for the compaction reserves, and small enough to be safe. */
+const DEFAULT_CONTEXT_WINDOW = 16384;
 
 type Status = "unloaded" | "loading" | "loaded" | "downloading" | "sleeping";
 
@@ -37,9 +37,12 @@ export function inferenceUrl(serverUrl: string): string {
 /** The context a model runs with: its `--ctx-size` when it is a preset, else what the server reports. */
 export function contextWindowOf(model: ServerModel): number {
 	const args = model.status.args ?? [];
-	const flag = args.findIndex((arg) => arg === "--ctx-size" || arg === "-c" || arg === "-ctx");
-	const size = flag < 0 ? Number.NaN : Number(args[flag + 1]);
-	if (Number.isSafeInteger(size) && size > 0) return size;
+	for (const [index, arg] of args.entries()) {
+		const match = /^(?:--ctx-size|-c|-ctx)(?:=(.*))?$/.exec(arg);
+		if (match === null) continue;
+		const size = Number(match[1] ?? args[index + 1]);
+		if (Number.isSafeInteger(size) && size > 0) return size;
+	}
 	return model.meta?.n_ctx || DEFAULT_CONTEXT_WINDOW;
 }
 
