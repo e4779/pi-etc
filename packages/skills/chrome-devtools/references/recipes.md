@@ -1,9 +1,12 @@
 # Chrome DevTools — Recipes
 
 > **Read on demand.** Worked scenarios in call notation — `tool_name({ ...args... })`
-> is one `mcporter call chrome-devtools.tool_name --args '<args as JSON>'`
-> (legend: `../SKILL.md`, "How to read the examples and recipes"). The core
-> workflow is there too; live schemas via `mcporter list chrome-devtools --schema`.
+> is one call on the machine's door (legend: [../SKILL.md](../SKILL.md), "How to read
+> the examples"). The core workflow is there too; live schemas via
+> `chrome-devtools <tool> --help` (door A) or
+> `mcporter list chrome-devtools --schema` (door B). `fill_form` and `wait_for`
+> below exist on door B only. Forms and waits: [interactions.md](interactions.md);
+> errors → fixes: [troubleshooting.md](troubleshooting.md).
 
 **These recipes come from real sessions** (financial-data scraping: finam.ru,
 MOEX, dohod.ru, ЦБ РФ, FRED). Usage frequency across ~1300 recorded calls:
@@ -22,15 +25,16 @@ MOEX, dohod.ru, ЦБ РФ, FRED). Usage frequency across ~1300 recorded calls:
 
 - **Every page tool requires `pageId`** — get it from `list_pages` / `new_page`.
   Examples below write `pageId` for `pageId: pageId`, a number already bound.
-- Every interaction starts from a fresh `take_snapshot` — **uids change when the
-  DOM changes**. Don't reuse a uid across navigation or dynamic updates.
-- Arrays and objects are JSON inside `--args`:
-  `mcporter call chrome-devtools.list_console_messages --args '{"pageId":1,"types":["error","warn"]}'`.
+- **A uid belongs to one document**: it stays valid across snapshots of the same page
+  and dies on navigation or when the element is replaced — snapshot again after those.
+- Arrays — JSON inside `--args` on door B, repeated flags on door A:
+  door B `mcporter call chrome-devtools.list_console_messages --args '{"pageId":1,"types":["error","warn"]}'`,
+  door A `chrome-devtools list_console_messages 1 --types error --types warn`.
 - `includeSnapshot: true` on click/fill/hover returns a fresh snapshot in the
   same response — saves a round-trip.
 - First call after idle may cold-start (`-32001` timeout) → wait ~8s, retry.
-- `<tmp>` is the per-session directory under `os.tmpdir()` from `../SKILL.md`
-  (Screenshots → Where to save). Never a bare `/tmp/<name>`: every concurrent
+- `<tmp>` is the per-session directory under `os.tmpdir()` from
+  [screenshots.md](screenshots.md). Never a bare `/tmp/<name>`: every concurrent
   session on the machine shares it.
 
 ---
@@ -176,9 +180,10 @@ it — full innerText of a long page blows up context:
 evaluate_script({ pageId,
   function: "() => document.body.innerText.slice(0, 3000)" });
 
-// Too big? save to a file and read it only if needed
+// Too big? save to a file and read it only if needed (the file gets a .json extension:
+// it holds the JSON-serialised return value)
 evaluate_script({ pageId,
-  function: "() => document.body.innerText", filePath: "<tmp>/page.txt" });
+  function: "() => document.body.innerText", filePath: "<tmp>/page.json" });
 ```
 
 ---
@@ -241,6 +246,10 @@ click({ pageId, uid: "1_5", includeSnapshot: true });
 wait_for({ pageId,
   text: ["Dashboard", "Welcome", "Invalid", "Log in"] });
 ```
+**Door A** has neither `fill_form` nor `wait_for`: `fill` each field and verify with a
+fresh snapshot — the user-path procedure for both doors is in
+[interactions.md](interactions.md).
+
 **If it failed:** step 5 matches `"Invalid"` / `"Log in"`. Read cookies to debug
 the session:
 ```ts
@@ -283,31 +292,17 @@ get_network_request({ pageId, reqid: 8,
 > *Solves the #1 pain: re-doing auth every session.*
 
 Instead of a fresh profile, attach the server to a Chrome that is already
-logged in. mcporter 0.17.0 accepts one form for that — auto-connect, with no
-connection flags.
+logged in — attach versus launch, both doors, is in [install.md](install.md):
 
-1. Keep that Chrome running (144+), remote debugging enabled at
-   `chrome://inspect/#remote-debugging`; accept Chrome's connection prompt.
+- **Door A** — `--browserUrl`: works wherever Chrome runs and attaches to any
+  profile. Start Chrome with the debugging port, `chrome-devtools start
+  --browserUrl=http://127.0.0.1:9222 --usageStatistics=false --performanceCrux=false`,
+  and log in by hand in that window when needed.
+- **Door B** — only where the machine profile says it works, and only through
+  auto-connect, which reaches Chrome's default profile alone.
 
-```jsonc
-// 2. ~/.mcporter/mcporter.json
-"chrome-devtools": {
-  "command": "npx",
-  "args": ["-y", "chrome-devtools-mcp@latest", "--autoConnect"]
-}
-```
-
-```bash
-# 3. Restart mcporter's daemon so it picks up the new config
-mcporter daemon restart
-
-# 4. Verify — shows your real tabs
-mcporter call chrome-devtools.list_pages
-```
-
-`--browserUrl http://127.0.0.1:9222` (a Chrome started with
-`--remote-debugging-port`) is upstream's way to do the same, but mcporter
-0.17.0 refuses it for an existing browser — see Troubleshooting in `../SKILL.md`.
+mcporter refuses `--browserUrl` for an existing browser since 0.13.9 — see
+[troubleshooting.md](troubleshooting.md).
 
 > **Frozen-tabs caveat:** chrome-devtools-mcp *forces every tab to load*. If your
 > profile has hundreds of tabs, Chrome may OOM-crash. Close what you don't
@@ -370,19 +365,6 @@ performance_analyze_insight({ pageId,
 - **Simple page→text** → try a reader tool (`zai-reader`) first; fall back to
   Chrome only if the page needs JS to render.
 
----
+## Errors → fixes
 
-## Real errors → fixes (from session logs)
-
-| Error | Meaning | Fix |
-|---|---|---|
-| `chrome-devtools appears offline` | tab crashed / runtime lost Chrome | retry `list_pages`; persistent → `mcporter daemon restart` |
-| `MCP error -32000: Connection closed` | Chrome process died | restart the Chrome instance; `mcporter daemon restart` |
-| `MCP error -32001: Request timed out` | cold start or slow page | wait ~8s, retry once |
-| `Navigation timeout of 10000 ms exceeded` | site too slow | retry `navigate_page` (often lands 2nd try); or raise `timeout` |
-| `Element with uid … not found` | DOM changed since snapshot | `take_snapshot` again, use fresh uid |
-| `must have required properties pageId` | schema drift — you skipped `pageId` | get it from `list_pages`; check `mcporter list chrome-devtools --schema` first |
-| `Existing Chrome request refused …` (`code: 'browser_owner_conflict'`) | the server entry selects a browser with flags, or hides its launch in a wrapper | plain launch or `--autoConnect` in `~/.mcporter/mcporter.json`, `mcporter daemon restart` — see Troubleshooting in `../SKILL.md` |
-
-Cold starts and stale uids cover the vast majority of real-world failures —
-Chrome is the flaky part, not the MCP.
+Real errors from session logs, both doors → [troubleshooting.md](troubleshooting.md).

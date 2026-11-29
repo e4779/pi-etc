@@ -222,7 +222,8 @@ live page → ask vision to check it against a structured checklist.**
 // 2. load the page in chrome, FRESH each iteration.
 //    Append a cache-buster query param (?v=2, ?cb=3, ...) so chrome never
 //    serves a stale render of the old template from its HTTP cache.
-chrome-devtools.new_page({
+//    Call notation of the chrome-devtools skill: one call per line, on the machine's door.
+new_page({
   url: "http://localhost:8000/path/to/page.html?v=2" });
 // pageId — from list_pages / new_page (written bare below, for pageId: pageId)
 
@@ -230,10 +231,10 @@ chrome-devtools.new_page({
 //    (inline base64 bloats context; a file path stays cheap and reusable
 //    across iterations and comparisons.) "$d" is this block's private
 //    directory (`d=$(mktemp -d)`), never a shared /tmp name.
-chrome-devtools.evaluate_script({ pageId,
+evaluate_script({ pageId,
   function: '() => { const el = document.querySelector("#target");
     el.scrollIntoView({ block: "center" }); return { ok: true }; }' });
-chrome-devtools.take_screenshot({ pageId, filePath: "$d/shot.png" })
+take_screenshot({ pageId, filePath: "$d/shot.png" })
 
 // 4. analyze with a STRUCTURED prompt — numbered yes/no beats vague prose.
 //    Pick the prompt to match what you changed; pick the tool to match what
