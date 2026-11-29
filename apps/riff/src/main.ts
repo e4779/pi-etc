@@ -24,8 +24,7 @@ function parse(argv: readonly string[]): Options {
 		else if (arg === "--") {
 			words.push(...argv.slice(index + 1));
 			break;
-		}
-		else if (arg.startsWith("-") && arg !== "-") throw new Error(`unknown option ${arg}\n${USAGE}`);
+		} else if (arg.startsWith("-") && arg !== "-") throw new Error(`unknown option ${arg}\n${USAGE}`);
 		else words.push(arg);
 	}
 	return { latest, model, prompt: words.length === 0 ? undefined : words.join(" ") };
@@ -51,9 +50,10 @@ try {
 		try {
 			if (options.prompt === undefined) await repl(session);
 			else {
-				// A continued session may carry an unfinished run: its answer comes first.
-				if (options.latest) await settleResumed(session);
-				process.exitCode = (await ask(session.root, options.prompt, { stream: false })) ? 0 : 1;
+				// A continued session may carry an unfinished run: its answer comes first,
+				// and a Ctrl-C there ends this start.
+				if (options.latest && !(await settleResumed(session))) process.exitCode = 1;
+				else process.exitCode = (await ask(session.root, options.prompt, { stream: false })) ? 0 : 1;
 			}
 		} finally {
 			await session.close();

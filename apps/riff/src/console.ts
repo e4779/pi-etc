@@ -69,7 +69,8 @@ class RunPrinter {
 	#turn = -1;
 	#attempt = -1;
 	#failure: string | undefined;
-	#staleFailure: string | undefined;
+	#failureTask: unknown;
+	#staleTask: unknown;
 	readonly #seen = new Set<EntryId>();
 
 	constructor(out: NodeJS.WriteStream, log: NodeJS.WriteStream, stream: boolean) {
@@ -80,7 +81,7 @@ class RunPrinter {
 
 	/** Why this run ended without an answer: a failure left by an earlier run does not count. */
 	get failure(): string | undefined {
-		return this.#failure === this.#staleFailure ? undefined : this.#failure;
+		return this.#failure === undefined || this.#failureTask === this.#staleTask ? undefined : this.#failure;
 	}
 
 	note(text: string): void {
@@ -91,7 +92,7 @@ class RunPrinter {
 	/** A view of what happened before this run: none of it is printed again. */
 	skipHistory(view: ConversationView): void {
 		for (const entry of view.entries) this.#seen.add(entry.id);
-		this.#staleFailure = failureOf(liveOf(view));
+		this.#staleTask = liveOf(view)?.runFailure?.taskId;
 	}
 
 	#end(): void {
@@ -110,6 +111,7 @@ class RunPrinter {
 		for (const entry of view.entries) this.entry(entry);
 		const live = liveOf(view);
 		this.#failure = failureOf(live);
+		this.#failureTask = live?.runFailure?.taskId;
 		const generation = live?.generation;
 		// Another turn's answer starts over: what was printed is not its beginning.
 		const turn = generation === undefined ? -1 : (live?.run?.turns ?? 0);
@@ -201,13 +203,13 @@ export async function ask(
 	return finish(root, printer, settled, options.stream);
 }
 
-/** Shows the run the last process left unfinished, if there is one, until it ends. */
-export async function settleResumed(session: RiffSession): Promise<void> {
+/** Shows the run the last process left unfinished, if there is one, until it ends; false when it ended without an answer. */
+export async function settleResumed(session: RiffSession): Promise<boolean> {
 	const { root } = session;
 	const watch = await root.watch(context);
 	if (liveOf(watch.value)?.run === undefined) {
 		await watch.stop();
-		return;
+		return true;
 	}
 	const printer = new RunPrinter(process.stdout, process.stderr, true);
 	printer.skipHistory(watch.value);
@@ -223,7 +225,8 @@ export async function settleResumed(session: RiffSession): Promise<void> {
 		interrupted = undefined;
 		await watch.stop();
 	}
-	if (settled !== undefined) await finish(root, printer, settled, true);
+	if (settled === undefined) return true;
+	return finish(root, printer, settled, true);
 }
 
 /** The session's transcript so far, newest last, cut to short lines. */

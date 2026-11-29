@@ -69,10 +69,16 @@ function toModel(model: ServerModel, baseUrl: string): Model<"openai-completions
 	};
 }
 
-function isServerModel(value: unknown): value is ServerModel {
+/** A model riff can talk to: one the server has not given up on. An embedding preset carries `--embedding`. */
+export function isChatModel(value: unknown): value is ServerModel {
 	if (typeof value !== "object" || value === null) return false;
 	const model = value as Partial<ServerModel>;
-	return typeof model.id === "string" && typeof model.status?.value === "string" && !model.status.failed;
+	return (
+		typeof model.id === "string" &&
+		typeof model.status?.value === "string" &&
+		!model.status.failed &&
+		model.status.args?.includes("--embedding") !== true
+	);
 }
 
 async function listModels(baseUrl: string, signal: AbortSignal): Promise<ServerModel[]> {
@@ -90,7 +96,7 @@ async function listModels(baseUrl: string, signal: AbortSignal): Promise<ServerM
 	}
 	if (!response.ok) throw new Error(`GET ${url}: ${response.status} ${response.statusText}`);
 	const body = (await response.json()) as { data?: unknown[] };
-	catalog = (body.data ?? []).filter(isServerModel);
+	catalog = (body.data ?? []).filter(isChatModel);
 	return [...catalog];
 }
 

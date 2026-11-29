@@ -11,6 +11,7 @@ const riff = join(import.meta.dir, "..", "bin", "riff");
 const ANSWER = "The stub says: hello from the stub.";
 const RULE = "PROJECT-RULE-MARKER: answer in limericks.";
 const TOOL_CALL = "echo ran > stub-ran.txt";
+const LONG_TOOL_CALL = "sleep 4 && echo ran > stub-ran.txt";
 
 type Run = { code: number | null; stdout: string; pieces: string[]; stderr: string };
 type Env = Record<string, string>;
@@ -59,13 +60,13 @@ function stubServer(options: { readonly slowCatalog?: boolean } = {}) {
 		chunk({ role: "assistant", content: ANSWER.slice(0, 14) }, null),
 		chunk({ content: ANSWER.slice(14) }, "stop"),
 	];
-	const toolCall = (): string[] => [
+	const toolCall = (command: string): string[] => [
 		chunk(
 			{ role: "assistant", tool_calls: [{ index: 0, id: "call-1", type: "function", function: { name: "bash", arguments: "" } }] },
 			null,
 		),
 		chunk(
-			{ tool_calls: [{ index: 0, function: { arguments: JSON.stringify({ command: TOOL_CALL }) } }] },
+			{ tool_calls: [{ index: 0, function: { arguments: JSON.stringify({ command }) } }] },
 			"tool_calls",
 		),
 	];
@@ -95,7 +96,6 @@ function stubServer(options: { readonly slowCatalog?: boolean } = {}) {
 					{ status: 400 },
 				);
 			}
-			const slow = prompt?.includes("slow") === true;
 			// What this prompt got so far: the messages after its user message.
 			let answered = false;
 			for (let index = body.messages.length - 1; index >= 0; index--) {
@@ -103,7 +103,9 @@ function stubServer(options: { readonly slowCatalog?: boolean } = {}) {
 				if (role === "user") break;
 				if (role === "tool") answered = true;
 			}
-			const pieces = answered || slow ? answer() : toolCall();
+			const long = prompt?.includes("longtool") === true;
+			const slow = prompt?.includes("slow") === true || (answered && long);
+			const pieces = answered || slow ? answer() : toolCall(long ? LONG_TOOL_CALL : TOOL_CALL);
 			const stream = new ReadableStream<Uint8Array>({
 				async start(controller) {
 					if (slow) await Bun.sleep(1500);
@@ -285,14 +287,20 @@ test("Ctrl-C while the session is still opening ends the process at once", async
 	}
 }, 30_000);
 
-test("a prompt the server refuses ends the run unanswered: exit 1", async () => {
+test("a prompt the server refuses ends the run unanswered: exit 1, and the reason every time", async () => {
 	const stub = stubServer();
 	try {
 		await withProject(async ({ project, home, riffDir }) => {
-			const result = await run(["make it fail"], good(stub.url, riffDir, home), project);
+			const env = good(stub.url, riffDir, home);
+			const result = await run(["make it fail"], env, project);
 			expect(result.stdout).toBe("");
-			expect(result.stderr).toMatch(/^  unanswered: .+\n$/);
+			expect(result.stderr).toMatch(/^  unanswered: [\s\S]*the stub refuses this prompt[\s\S]*\n$/);
 			expect(result.code).toBe(1);
+
+			// The same failure again is not mistaken for the one before it.
+			const twice = await run([], env, project, "make it fail\nmake it fail\n/q\n");
+			expect(twice.stdout).toBe("");
+			expect(twice.stderr.split("the stub refuses this prompt").length - 1).toBe(2);
 		});
 	} finally {
 		stub.stop();
@@ -313,6 +321,62 @@ test("a run cut off by a crash is finished by the next start, before its own pro
 			const after = await run(["-c", "and then this"], env, project);
 			expect(after.stdout).toBe(`${ANSWER}\n${ANSWER}\n`);
 			expect(after.code).toBe(0);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 60_000);
+
+test("-c after a crash shows the resumed run only: no earlier answer, no earlier tool line", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const env = good(stub.url, riffDir, home);
+			expect((await run(["one"], env, project)).stdout).toBe(`${ANSWER}\n`);
+
+			// A second prompt, cut off while its bash call runs.
+			const seen = stub.requests.length;
+			const cut = start(["-c", "longtool two"], env, project);
+			await until(() => stub.requests.length > seen);
+			await Bun.sleep(300);
+			cut.child.kill("SIGKILL");
+			await cut.done;
+
+			const after = await run(["-c"], env, project, "/q\n");
+			expect(after.stdout).toBe(`${ANSWER}\n`);
+			const [, resumed] = after.stderr.split("resuming the run the last process left\n");
+			expect(resumed).toBeDefined();
+			expect(resumed).not.toContain(`  bash: ${TOOL_CALL}\n`);
+			expect(after.code).toBe(0);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 60_000);
+
+test("Ctrl-C during the resumed run of riff -c with a prompt ends the start: its own prompt is never asked", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const env = good(stub.url, riffDir, home);
+			expect((await run(["one"], env, project)).code).toBe(0);
+
+			const seen = stub.requests.length;
+			const cut = start(["longtool two"], env, project);
+			await until(() => stub.requests.length > seen);
+			await Bun.sleep(300);
+			cut.child.kill("SIGKILL");
+			await cut.done;
+
+			// The resumed run answers slowly: Ctrl-C lands inside it.
+			const pending = stub.requests.length;
+			const resumed = start(["-c", "and this"], env, project);
+			await until(() => stub.requests.length > pending);
+			resumed.child.kill("SIGINT");
+			const stopped = await resumed.done;
+			expect(stopped.stderr).toContain("unanswered: aborted\n");
+			expect(stopped.code).toBe(1);
+			expect(stub.requests.length).toBe(pending + 1);
 		});
 	} finally {
 		stub.stop();

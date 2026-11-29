@@ -117,14 +117,20 @@ export async function openSession(options: {
 	const registry = createRegistry();
 	registry.install(CodingTools);
 	registry.install(RiffPrompt);
-	const harness = await Harness.open(
-		await openNodeSqliteStorage(file),
-		{ models, registry, settings, env: ({ cwd: dir }) => new NodeExecutionEnv({ cwd: dir ?? cwd }) },
-		context,
-	);
 	const removeIfNew = async (): Promise<void> => {
 		if (previous === undefined) await rm(file, { force: true });
 	};
+	let harness: Harness;
+	try {
+		harness = await Harness.open(
+			await openNodeSqliteStorage(file),
+			{ models, registry, settings, env: ({ cwd: dir }) => new NodeExecutionEnv({ cwd: dir ?? cwd }) },
+			context,
+		);
+	} catch (error) {
+		await removeIfNew();
+		throw error;
+	}
 
 	try {
 		// The first root of a file takes its choices at creation; a continued one keeps what it had.
@@ -139,9 +145,13 @@ export async function openSession(options: {
 			return (await harness.submission(input, context))?.wait(context);
 		};
 		const close = async (): Promise<void> => {
-			const page = await root.entries({}, 1, undefined, context);
-			const unused = previous === undefined && page.items.length === 0;
-			await harness.close(context);
+			let unused = false;
+			try {
+				const page = await root.entries({}, 1, undefined, context);
+				unused = previous === undefined && page.items.length === 0;
+			} finally {
+				await harness.close(context);
+			}
 			if (unused) await rm(file, { force: true });
 		};
 		return { file, root, waitResumed, refresh, close };

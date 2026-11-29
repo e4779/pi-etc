@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contextWindowOf, inferenceUrl, type ServerModel } from "./llama.ts";
+import { contextWindowOf, inferenceUrl, isChatModel, type ServerModel } from "./llama.ts";
 import { agentsCandidates } from "./prompt.ts";
 import { pickModel } from "./session.ts";
 
@@ -23,6 +23,16 @@ describe("contextWindowOf", () => {
 		expect(contextWindowOf({ id: "a", status: { value: "loaded", args: ["--ctx-size", "bogus"] }, meta: { n_ctx: 4096 } })).toBe(
 			4096,
 		);
+	});
+});
+
+describe("isChatModel", () => {
+	test("a chat model the server has not given up on; never an embedding preset or a failed one", () => {
+		expect(isChatModel({ id: "chat", status: { value: "loaded", args: ["--ctx-size", "4096"] } })).toBe(true);
+		expect(isChatModel({ id: "embed", status: { value: "unloaded", args: ["--embedding"] } })).toBe(false);
+		expect(isChatModel({ id: "failed", status: { value: "unloaded", failed: true } })).toBe(false);
+		expect(isChatModel({ id: 7 })).toBe(false);
+		expect(isChatModel(null)).toBe(false);
 	});
 });
 

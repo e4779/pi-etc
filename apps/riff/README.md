@@ -32,5 +32,8 @@ of a session; `/q` quits. Ctrl-C stops the run in progress.
 A session is one SQLite file under `<riff dir>/sessions/`, in a directory per
 working directory. One process writes a session at a time.
 
+A model the server has given up on, and a preset started with
+`--embedding`, are left out of the catalog.
+
 Every dependency is pinned exactly: pi-durable changes its API and its store
 format without notice, so a version moves only deliberately.

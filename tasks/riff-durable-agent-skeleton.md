@@ -100,6 +100,12 @@ the pin at 1.7.0 ("raise to the latest").
   that could not run left an empty session that `-c` then continued.
   The live checks were repeated with two prompts in one session on both
   models, and with `riff -c "prompt"` after a `kill -9`.
+- The review's second pass passed the fixes and left two warnings, fixed
+  the same day. A failure with the text of an earlier one lost its
+  reason: failures are now told apart by the run they belong to. And the
+  tests could not see a replay on the resume path: a crash after a
+  finished turn, then `riff -c`, is now checked.
 - The catalog of the operator's router lists its embedding presets as text
-  models (`output_modalities` is `["text"]`), so riff cannot tell them
-  from chat models; `RIFF_MODEL` keeps a session off them.
+  models (`output_modalities` is `["text"]`). riff leaves out a preset
+  started with `--embedding`; one the catalog describes as a text model
+  is still listed, and `RIFF_MODEL` keeps a session off it.
