@@ -9,7 +9,7 @@ the skills listed under `pi.skills` in `package.json`.
 An entry in the `packages` list of the agent's `settings.json`:
 
 ```json
-"npm:@e4779/skills@0.2.0"
+"npm:@e4779/skills@0.2.1"
 ```
 
 ## Skills

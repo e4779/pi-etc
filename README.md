@@ -6,7 +6,7 @@
 
 | Пакет | Версия | Что это |
 |---|---|---|
-| [`@e4779/skills`](packages/skills/README.md) | 0.2.0 | Набор скиллов: обычный markdown с манифестом pi |
+| [`@e4779/skills`](packages/skills/README.md) | 0.2.1 | Набор скиллов: обычный markdown с манифестом pi |
 | [`@e4779/shell-gate`](packages/shell-gate/README.md) | 0.2.0 | Расширение: проверяет команды bash (parse + ShellCheck) до их запуска |
 | [`@e4779/whoami`](packages/whoami/README.md) | 0.2.0 | Расширение: имя модели и её сильные стороны — в системный промпт |
 | [`@e4779/co-author`](packages/co-author/README.md) | 0.2.0 | Расширение: трейлер `Co-authored-by:` в `git commit` |
@@ -20,7 +20,7 @@
 
 ```json
 {
-  "packages": ["npm:@e4779/skills@0.2.0", "npm:@e4779/whoami@0.2.0"]
+  "packages": ["npm:@e4779/skills@0.2.1", "npm:@e4779/whoami@0.2.0"]
 }
 ```
 
