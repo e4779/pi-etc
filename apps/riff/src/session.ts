@@ -19,6 +19,7 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
+import { contextTokens } from "./context.ts";
 import { createLlamaProvider, lastCatalog, PROVIDER_ID, type ServerModel } from "./llama.ts";
 import { RiffPrompt } from "./prompt.ts";
 
@@ -27,6 +28,8 @@ export const context = BACKGROUND_CONTEXT;
 export const RIFF_DIR_ENV = "RIFF_DIR";
 /** The model a new session starts with, when the arguments name none. */
 export const MODEL_ENV = "RIFF_MODEL";
+/** The prompt line's template, with the fields `{model}` and `{context}`. */
+export const PROMPT_ENV = "RIFF_PROMPT";
 
 // Small contexts need small reserves: a 24K model cannot spare the default 16K.
 // A cold model loads from disk before its first token.
@@ -104,6 +107,8 @@ export interface RiffSession {
 	readonly hint: string | undefined;
 	/** Switches to another model of the server; the tools are sized for its window from the next run. */
 	switchTo(model: string): Promise<void>;
+	/** How much of the model's window the conversation holds; undefined before the first answer. */
+	contextFill(): Promise<{ used: number; window: number } | undefined>;
 	/** Waits for the run the last process left unfinished, if there is one; the waiting is what continues it. */
 	waitResumed(): Promise<SettledSubmissionRecord | undefined>;
 	/** Asks the server for its models again; throws when it does not answer. */
@@ -194,6 +199,12 @@ export async function openSession(options: {
 				pickModel(lastCatalog(), id);
 				registry.install(codingTools(windowOf(id)));
 				await root.configure({ model: { provider: PROVIDER_ID, modelId: id } }, context);
+			},
+			async contextFill() {
+				const used = contextTokens((await root.entries({}, 50, undefined, context)).items);
+				const ref = (await root.agent(context)).model;
+				const window = ref === undefined ? 0 : (models.getModel(ref.provider, ref.modelId)?.contextWindow ?? 0);
+				return used === undefined || window <= 0 ? undefined : { used, window };
 			},
 			waitResumed,
 			refresh,

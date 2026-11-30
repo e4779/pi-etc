@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { contextTokens, DEFAULT_PROMPT, renderPrompt } from "./context.ts";
 import { contextWindowOf, inferenceUrl, isChatModel, type ServerModel } from "./llama.ts";
 import { agentsCandidates } from "./prompt.ts";
 import { pickModel, toolOutputLimit } from "./session.ts";
@@ -36,6 +37,43 @@ describe("isChatModel", () => {
 		expect(isChatModel({ id: "failed", status: { value: "unloaded", failed: true } })).toBe(false);
 		expect(isChatModel({ id: 7 })).toBe(false);
 		expect(isChatModel(null)).toBe(false);
+	});
+});
+
+describe("contextTokens", () => {
+	const answer = (tokens: number) => ({ model: [{ role: "assistant", content: [], usage: { totalTokens: tokens } }] });
+	const said = (role: string, text: string) => ({ model: [{ role, content: text }] });
+	const toolResult = (text: string) => ({
+		model: [{ role: "toolResult", toolCallId: "c", toolName: "bash", content: [{ type: "text", text }], isError: false }],
+	});
+
+	test("the server's count of the latest answer, plus an estimate of what came after it", () => {
+		// Newest first, as the conversation returns its entries.
+		const after = contextTokens([toolResult("x".repeat(350)), answer(1000), said("user", "hello")]);
+		expect(after).toBeGreaterThan(1000);
+		expect(after).toBeLessThan(1200);
+		expect(contextTokens([answer(1000), answer(400)])).toBe(1000);
+		expect(contextTokens([answer(400), answer(1000)])).toBe(400);
+		// What lies between two counted answers is the older request's, not the line's.
+		expect(contextTokens([answer(500), said("user", "x".repeat(3500)), answer(1000)])).toBe(500);
+	});
+
+	test("a message of a shape the estimator does not know does not break the line", () => {
+		expect(contextTokens([{ model: [{ role: "tool", content: "x".repeat(350) }] }, answer(1000)])).toBe(1000);
+	});
+
+	test("nothing to count before the first answer", () => {
+		expect(contextTokens([])).toBeUndefined();
+		expect(contextTokens([said("user", "hello")])).toBeUndefined();
+	});
+});
+
+describe("renderPrompt", () => {
+	test("the model and the percent of the window; a dash until the server has counted once", () => {
+		expect(renderPrompt(DEFAULT_PROMPT, "m", { used: 15573, window: 40960 })).toBe("m 38% › ");
+		expect(renderPrompt(DEFAULT_PROMPT, "m", undefined)).toBe("m -% › ");
+		expect(renderPrompt("{model}[{context}] ", "m", { used: 5000, window: 4096 })).toBe("m[122] ");
+		expect(renderPrompt("{model} ", "m", undefined)).toBe("m ");
 	});
 });
 

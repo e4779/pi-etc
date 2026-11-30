@@ -13,7 +13,8 @@ import {
 	ToolResultEntry,
 } from "@earendil-works/pi-durable";
 import { createInterface } from "node:readline";
-import { context, type RiffSession } from "./session.ts";
+import { DEFAULT_PROMPT, renderPrompt } from "./context.ts";
+import { context, PROMPT_ENV, type RiffSession } from "./session.ts";
 
 const WIDTH = 160;
 
@@ -267,6 +268,12 @@ async function switchModel(session: RiffSession, id: string): Promise<void> {
 	process.stderr.write(`model: ${id}\n`);
 }
 
+/** The prompt line: the model, and how much of its window the conversation holds. */
+async function promptText(session: RiffSession): Promise<string> {
+	const model = (await session.root.agent(context)).model?.modelId ?? "?";
+	return renderPrompt(process.env[PROMPT_ENV] ?? DEFAULT_PROMPT, model, await session.contextFill());
+}
+
 /** Reads lines until `/q` or end of input; Ctrl-C stops the run in progress. */
 export async function repl(session: RiffSession): Promise<void> {
 	const { root } = session;
@@ -292,8 +299,10 @@ export async function repl(session: RiffSession): Promise<void> {
 	if (session.hint !== undefined) err.write(`${session.hint}\n`);
 	await printTail(root);
 	await settleResumed(session);
-	rl.setPrompt("riff> ");
-	if (!closing && interactive) rl.prompt();
+	if (!closing && interactive) {
+		rl.setPrompt(await promptText(session));
+		rl.prompt();
+	}
 	for await (const line of lines) {
 		const text = line.trim();
 		try {
@@ -304,7 +313,10 @@ export async function repl(session: RiffSession): Promise<void> {
 		} catch (error) {
 			err.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
 		}
-		if (!closing && interactive) rl.prompt();
+		if (!closing && interactive) {
+			rl.setPrompt(await promptText(session));
+			rl.prompt();
+		}
 	}
 	rl.close();
 }

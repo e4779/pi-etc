@@ -20,6 +20,11 @@ node apps/riff/bin/riff "summarize src"  # one prompt, the answer on stdout
 `/model` lists the server's models and `/model <id>` switches in the middle
 of a session; `/q` quits. Ctrl-C stops the run in progress.
 
+The prompt line names the model and says how much of its window the
+conversation holds, by the server's own count of the last request:
+`gemma-31b-heretic 38% › `. `RIFF_PROMPT` replaces the line; its fields are
+`{model}` and `{context}`.
+
 `riff -c "prompt"` finishes the run the last process left before it asks
 the prompt. If that run ends without an answer, it exits with 1 and the
 prompt is not asked.
@@ -32,6 +37,7 @@ prompt is not asked.
 | `LLAMA_API_KEY` | unset | the key of a server started with `--api-key` |
 | `RIFF_MODEL` | the model in memory, else the first | the model a new session starts with; `-c` keeps the session's own |
 | `RIFF_DIR` | `~/.pi/riff` | where sessions live |
+| `RIFF_PROMPT` | `{model} {context}% › ` | the prompt line, with the fields `{model}` and `{context}` |
 
 A server started with `--api-key` answers `401` to a request without its
 key; riff then says whether `LLAMA_API_KEY` is missing or is not the
