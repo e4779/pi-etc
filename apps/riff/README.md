@@ -8,7 +8,7 @@ the directory itself.
 
 ## Run
 
-Needs Node 24 or newer. From the repository root:
+Needs Node 24 or newer, or bun. From the repository root:
 
 ```sh
 node apps/riff/bin/riff                  # talk
@@ -32,6 +32,10 @@ prompt is not asked.
 | `LLAMA_API_KEY` | unset | the key of a server started with `--api-key` |
 | `RIFF_MODEL` | the model in memory, else the first | the model a new session starts with; `-c` keeps the session's own |
 | `RIFF_DIR` | `~/.pi/riff` | where sessions live |
+
+A server started with `--api-key` answers `401` to a request without its
+key; riff then says whether `LLAMA_API_KEY` is missing or is not the
+server's key.
 
 A session is one SQLite file under `<riff dir>/sessions/`, in a directory per
 working directory. One process writes a session at a time.

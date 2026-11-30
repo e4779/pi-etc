@@ -98,7 +98,12 @@ async function listModels(baseUrl: string, signal: AbortSignal): Promise<ServerM
 		const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : String(error);
 		throw new Error(`GET ${url}: ${cause}`);
 	}
-	if (!response.ok) throw new Error(`GET ${url}: ${response.status} ${response.statusText}`);
+	if (!response.ok) {
+		// A 401 is the one failure the reader can fix on the spot: say which.
+		const hint =
+			response.status === 401 ? `; ${API_KEY_ENV} ${apiKey ? "is not the server's key" : "is not set"}` : "";
+		throw new Error(`GET ${url}: ${response.status} ${response.statusText}${hint}`);
+	}
 	const body = (await response.json()) as { data?: unknown[] };
 	catalog = (body.data ?? []).filter(isChatModel);
 	return [...catalog];

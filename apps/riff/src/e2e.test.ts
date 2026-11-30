@@ -45,7 +45,7 @@ type ChatRequest = { model?: string; messages: { role?: string; content?: unknow
  * refused, `slow` waits a while and answers, anything else gets one bash call
  * and then ANSWER in two pieces 150 ms apart.
  */
-function stubServer(options: { readonly slowCatalog?: boolean } = {}) {
+function stubServer(options: { readonly slowCatalog?: boolean; readonly unauthorized?: boolean } = {}) {
 	const authorizations: Record<string, (string | null)[]> = {};
 	const requests: ChatRequest[] = [];
 	const chunk = (delta: object, finish: string | null): string =>
@@ -76,6 +76,12 @@ function stubServer(options: { readonly slowCatalog?: boolean } = {}) {
 		async fetch(request) {
 			const { pathname } = new URL(request.url);
 			(authorizations[pathname] ??= []).push(request.headers.get("authorization"));
+			if (pathname === "/v1/models" && options.unauthorized === true) {
+			return Response.json(
+				{ error: { message: "Invalid API Key", type: "authentication_error", code: 401 } },
+				{ status: 401 },
+			);
+			}
 			if (pathname === "/v1/models") {
 				if (options.slowCatalog === true) await Bun.sleep(1500);
 				return Response.json({
@@ -255,6 +261,25 @@ test("/model switches the model of the next request", async () => {
 		stub.stop();
 	}
 });
+
+test("a server that wants a key gets one line naming the variable, and exit 1", async () => {
+	const stub = stubServer({ unauthorized: true });
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const unset = await run(["say it"], good(stub.url, riffDir, home), project);
+			expect(unset.stderr).toBe(
+				`riff: the llama.cpp server did not answer: GET ${stub.url}/v1/models: 401 Unauthorized; LLAMA_API_KEY is not set\n`,
+			);
+			expect(unset.code).toBe(1);
+
+			const wrong = await run(["say it"], good(stub.url, riffDir, home, { LLAMA_API_KEY: "nope" }), project);
+			expect(wrong.stderr).toContain("401 Unauthorized; LLAMA_API_KEY is not the server's key\n");
+			expect(wrong.code).toBe(1);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 30_000);
 
 test("Ctrl-C in one-prompt mode stops the run: nothing on stdout, exit 1", async () => {
 	const stub = stubServer();
