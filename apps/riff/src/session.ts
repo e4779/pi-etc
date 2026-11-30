@@ -9,6 +9,8 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import {
 	createRegistry,
 	type Conversation,
+	defineExtension,
+	type Extension,
 	Harness,
 	type HarnessSettings,
 	type LiveState,
@@ -16,7 +18,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { createLlamaProvider, lastCatalog, PROVIDER_ID, type ServerModel } from "./llama.ts";
 import { RiffPrompt } from "./prompt.ts";
 
@@ -47,6 +49,25 @@ export function sessionDir(cwd: string): string {
 
 const newSessionFile = (cwd: string): string =>
 	join(sessionDir(cwd), `${new Date().toISOString().replaceAll(":", "-")}.sqlite`);
+
+/**
+ * What one tool result may hold, in bytes, for a model with `contextWindow` tokens. The library's
+ * own bound is 50 KB: more than a 24K model's whole window once the text is dense, and a run cannot
+ * compact a result away, it fails. So the bound follows the window.
+ */
+export function toolOutputLimit(contextWindow: number): number {
+	return Math.min(50 * 1024, Math.max(4096, Math.round(contextWindow * 0.4)));
+}
+
+/** The library's coding tools, with results bounded for one model's window. */
+const codingTools = (contextWindow: number): Extension => {
+	const base = createCodingTools();
+	const outputLimits = { maxBytes: toolOutputLimit(contextWindow) };
+	return defineExtension({
+		name: base.name,
+		tools: (base.tools ?? []).map((tool) => ({ ...tool, outputLimits })),
+	});
+};
 
 /** The session files of a working directory, oldest first. */
 export async function sessionFiles(cwd: string): Promise<string[]> {
@@ -79,6 +100,10 @@ export function pickModel(models: readonly ServerModel[], wanted?: string): stri
 export interface RiffSession {
 	readonly file: string;
 	readonly root: Conversation;
+	/** Why the model was chosen for this start, when the choice may surprise. */
+	readonly hint: string | undefined;
+	/** Switches to another model of the server; the tools are sized for its window from the next run. */
+	switchTo(model: string): Promise<void>;
 	/** Waits for the run the last process left unfinished, if there is one; the waiting is what continues it. */
 	waitResumed(): Promise<SettledSubmissionRecord | undefined>;
 	/** Asks the server for its models again; throws when it does not answer. */
@@ -109,14 +134,21 @@ export async function openSession(options: {
 	// The server is asked first: a start that cannot run leaves no file behind.
 	// `-m` names the model of any session; RIFF_MODEL only of a new one.
 	const catalog = await refresh();
-	const model = pickModel(catalog, options.model ?? (options.continue ? undefined : process.env[MODEL_ENV] || undefined));
+	const wanted = options.model ?? (options.continue ? undefined : process.env[MODEL_ENV] || undefined);
+	const model = pickModel(catalog, wanted);
+	const resident = catalog.some((entry) => entry.status.value === "loaded" || entry.status.value === "sleeping");
+	const hint =
+		wanted === undefined && !resident && catalog.length > 1
+			? `nothing of the server is in memory: ${model} is the first of its catalog; -m <id> or ${MODEL_ENV} names another`
+			: undefined;
 	const modelRef = { provider: PROVIDER_ID, modelId: model };
 
 	const file = previous ?? newSessionFile(cwd);
 	await mkdir(dirname(file), { recursive: true });
 	const registry = createRegistry();
-	registry.install(CodingTools);
 	registry.install(RiffPrompt);
+	const windowOf = (model: string): number => models.getModel(PROVIDER_ID, model)?.contextWindow ?? 0;
+	registry.install(codingTools(windowOf(model)));
 	const removeIfNew = async (): Promise<void> => {
 		if (previous === undefined) await rm(file, { force: true });
 	};
@@ -154,7 +186,19 @@ export async function openSession(options: {
 			}
 			if (unused) await rm(file, { force: true });
 		};
-		return { file, root, waitResumed, refresh, close };
+		return {
+			file,
+			hint,
+			root,
+			async switchTo(id: string) {
+				pickModel(lastCatalog(), id);
+				registry.install(codingTools(windowOf(id)));
+				await root.configure({ model: { provider: PROVIDER_ID, modelId: id } }, context);
+			},
+			waitResumed,
+			refresh,
+			close,
+		};
 	} catch (error) {
 		await harness.close(context);
 		await removeIfNew();

@@ -115,3 +115,9 @@ the pin at 1.7.0 ("raise to the latest").
   nine under parallel load. What it left is in `riff-after-the-skeleton.md`.
 - Commits: `e70dd9a` the skeleton, `4fb2b5c` the two criticals of the
   first pass, `21c8563` the two warnings of the second.
+- First use, 2026-11-30: on a 24K model one command's output ended the
+  run with the server's overflow error. The library bounds a tool result
+  at 50 KB and a run cannot compact a result away. riff now bounds each
+  result by the model's window, sizes the tools again when the model
+  changes, and prints the way out on an overflow. Checked live on a 24K
+  model: a 53 KB output and two prompts in one session both end well.

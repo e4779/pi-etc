@@ -12,6 +12,7 @@ const ANSWER = "The stub says: hello from the stub.";
 const RULE = "PROJECT-RULE-MARKER: answer in limericks.";
 const TOOL_CALL = "echo ran > stub-ran.txt";
 const LONG_TOOL_CALL = "sleep 4 && echo ran > stub-ran.txt";
+const BIG_TOOL_CALL = "head -c 15000 /dev/urandom | base64 | head -c 20000";
 
 type Run = { code: number | null; stdout: string; pieces: string[]; stderr: string };
 type Env = Record<string, string>;
@@ -45,7 +46,9 @@ type ChatRequest = { model?: string; messages: { role?: string; content?: unknow
  * refused, `slow` waits a while and answers, anything else gets one bash call
  * and then ANSWER in two pieces 150 ms apart.
  */
-function stubServer(options: { readonly slowCatalog?: boolean; readonly unauthorized?: boolean } = {}) {
+function stubServer(
+	options: { readonly slowCatalog?: boolean; readonly unauthorized?: boolean; readonly nothingResident?: boolean } = {},
+) {
 	const authorizations: Record<string, (string | null)[]> = {};
 	const requests: ChatRequest[] = [];
 	const chunk = (delta: object, finish: string | null): string =>
@@ -84,10 +87,11 @@ function stubServer(options: { readonly slowCatalog?: boolean; readonly unauthor
 			}
 			if (pathname === "/v1/models") {
 				if (options.slowCatalog === true) await Bun.sleep(1500);
+				const status = options.nothingResident === true ? "unloaded" : "loaded";
 				return Response.json({
 					data: [
-						{ id: "stub-1", status: { value: "loaded", args: ["--ctx-size", "4096"] } },
-						{ id: "stub-2", status: { value: "unloaded", args: ["--ctx-size=8192"] } },
+						{ id: "stub-1", status: { value: status, args: ["--ctx-size", "4096"] } },
+						{ id: "stub-2", status: { value: "unloaded", args: ["--ctx-size=98304"] } },
 					],
 				});
 			}
@@ -109,9 +113,24 @@ function stubServer(options: { readonly slowCatalog?: boolean; readonly unauthor
 				if (role === "user") break;
 				if (role === "tool") answered = true;
 			}
+			// The result of a prompt that says `overflow` does not fit, as llama.cpp reports it.
+			if (answered && prompt?.includes("overflow") === true) {
+				return Response.json(
+					{
+						error: {
+							code: 400,
+							message:
+								"request (27729 tokens) exceeds the available context size (24576 tokens), try increasing it",
+								type: "exceed_context_size_error",
+						},
+					},
+					{ status: 400 },
+				);
+			}
 			const long = prompt?.includes("longtool") === true;
 			const slow = prompt?.includes("slow") === true || (answered && long);
-			const pieces = answered || slow ? answer() : toolCall(long ? LONG_TOOL_CALL : TOOL_CALL);
+			const command = long ? LONG_TOOL_CALL : prompt?.includes("bigoutput") === true ? BIG_TOOL_CALL : TOOL_CALL;
+			const pieces = answered || slow ? answer() : toolCall(command);
 			const stream = new ReadableStream<Uint8Array>({
 				async start(controller) {
 					if (slow) await Bun.sleep(1500);
@@ -275,6 +294,60 @@ test("a server that wants a key gets one line naming the variable, and exit 1", 
 			const wrong = await run(["say it"], good(stub.url, riffDir, home, { LLAMA_API_KEY: "nope" }), project);
 			expect(wrong.stderr).toContain("401 Unauthorized; LLAMA_API_KEY is not the server's key\n");
 			expect(wrong.code).toBe(1);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 30_000);
+
+test("with nothing of the server in memory, the start says how the model was chosen", async () => {
+	const stub = stubServer({ nothingResident: true });
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const result = await run([], good(stub.url, riffDir, home), project, "/q\n");
+			expect(result.stderr).toContain(
+				"nothing of the server is in memory: stub-1 is the first of its catalog; -m <id> or RIFF_MODEL names another\n",
+			);
+			expect(result.code).toBe(0);
+		});
+	} finally {
+		stub.stop();
+	}
+});
+
+test("a tool result is bounded by the model's window, and re-sized when the model changes", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const result = await run([], good(stub.url, riffDir, home), project, "bigoutput one\n/model stub-2\nbigoutput two\n/q\n");
+			expect(result.stderr).not.toContain("nothing of the server");
+			expect(result.code).toBe(0);
+		});
+		const text = (content: unknown): string => (typeof content === "string" ? content : JSON.stringify(content));
+		const last = stub.requests.at(-1);
+		if (last === undefined) throw new Error("no request reached the stub");
+		const results = last.messages.filter((message) => message.role === "tool").map((message) => text(message.content));
+		// stub-1 has a 4096 window: its result is cut to about 4 KB. stub-2 has 98304: 20000 bytes fit whole.
+		expect(results.length).toBe(2);
+		expect(results[0].length).toBeGreaterThan(4000);
+		expect(results[0].length).toBeLessThan(6000);
+		expect(results[1].length).toBe(20000);
+	} finally {
+		stub.stop();
+	}
+}, 30_000);
+
+test("an overflow prints its reason and the way out", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const result = await run(["make it overflow"], good(stub.url, riffDir, home), project);
+			expect(result.stderr).toContain("  unanswered: model_error: 400: ");
+			expect(result.stderr).toContain("exceeds the available context size");
+			expect(result.stderr).toContain(
+				"  the model's context is full: /model <id> for one with a larger window, or /q and a new session\n",
+			);
+			expect(result.code).toBe(1);
 		});
 	} finally {
 		stub.stop();

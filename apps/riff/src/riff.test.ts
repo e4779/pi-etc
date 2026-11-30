@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { contextWindowOf, inferenceUrl, isChatModel, type ServerModel } from "./llama.ts";
 import { agentsCandidates } from "./prompt.ts";
-import { pickModel } from "./session.ts";
+import { pickModel, toolOutputLimit } from "./session.ts";
 
 const served = (id: string, value: ServerModel["status"]["value"]): ServerModel => ({ id, status: { value } });
 
@@ -36,6 +36,15 @@ describe("isChatModel", () => {
 		expect(isChatModel({ id: "failed", status: { value: "unloaded", failed: true } })).toBe(false);
 		expect(isChatModel({ id: 7 })).toBe(false);
 		expect(isChatModel(null)).toBe(false);
+	});
+});
+
+describe("toolOutputLimit", () => {
+	test("follows the model's window, between 4 KB and the library's 50 KB", () => {
+		expect(toolOutputLimit(24576)).toBe(9830);
+		expect(toolOutputLimit(98304)).toBe(39322);
+		expect(toolOutputLimit(2048)).toBe(4096);
+		expect(toolOutputLimit(1_000_000)).toBe(51200);
 	});
 });
 

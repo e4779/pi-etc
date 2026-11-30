@@ -43,5 +43,12 @@ working directory. One process writes a session at a time.
 A model the server has given up on, and a preset started with
 `--embedding` or `--rerank` (either spelling), are left out of the catalog.
 
+A tool result is bounded by the model's window: two fifths of it in bytes,
+at least 4 KB and at most the library's 50 KB. A run cannot compact a
+result away, so on a small-window model an unbounded one would end the run.
+
+When nothing of the server is in memory, a new session takes the first
+model of the catalog and says so; `-m` or `RIFF_MODEL` names another.
+
 Every dependency is pinned exactly: pi-durable changes its API and its store
 format without notice, so a version moves only deliberately.

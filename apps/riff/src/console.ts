@@ -1,6 +1,7 @@
 // The terminal side of a session: what a run prints while it works, and the
 // loop that reads the next line.
-import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import {
 	AssistantEntry,
 	type Conversation,
@@ -12,8 +13,7 @@ import {
 	ToolResultEntry,
 } from "@earendil-works/pi-durable";
 import { createInterface } from "node:readline";
-import { PROVIDER_ID } from "./llama.ts";
-import { context, pickModel, type RiffSession } from "./session.ts";
+import { context, type RiffSession } from "./session.ts";
 
 const WIDTH = 160;
 
@@ -54,6 +54,15 @@ function failureOf(live: LiveState | undefined): string | undefined {
 /** How a settled input ended, when it ended without an answer. */
 function unanswered(settled: SettledSubmissionRecord): string {
 	return settled.status === "unanswered" ? settled.reason : settled.status;
+}
+
+/** A line that says what to do next, when the failure has one obvious way out. */
+function wayOut(failure: string | undefined): string | undefined {
+	const message = { stopReason: "error", errorMessage: failure } as AssistantMessage;
+	if (failure !== undefined && isContextOverflow(message)) {
+		return "the model's context is full: /model <id> for one with a larger window, or /q and a new session";
+	}
+	return undefined;
 }
 
 /**
@@ -169,7 +178,10 @@ async function finish(
 	stream: boolean,
 ): Promise<boolean> {
 	if (settled.status !== "done" || settled.type !== "input") {
-		printer.note(`unanswered: ${printer.failure ?? unanswered(settled)}`);
+		const failure = printer.failure;
+		printer.note(`unanswered: ${failure ?? unanswered(settled)}`);
+		const next = wayOut(failure);
+		if (next !== undefined) printer.note(next);
 		return false;
 	}
 	// The answer entry may reach the watch after the submission settles: read it here.
@@ -250,9 +262,9 @@ async function listModels(session: RiffSession): Promise<void> {
 }
 
 async function switchModel(session: RiffSession, id: string): Promise<void> {
-	const model = pickModel(await session.refresh(), id);
-	await session.root.configure({ model: { provider: PROVIDER_ID, modelId: model } }, context);
-	process.stderr.write(`model: ${model}\n`);
+	await session.refresh();
+	await session.switchTo(id);
+	process.stderr.write(`model: ${id}\n`);
 }
 
 /** Reads lines until `/q` or end of input; Ctrl-C stops the run in progress. */
@@ -277,6 +289,7 @@ export async function repl(session: RiffSession): Promise<void> {
 	err.write(`riff ${agent.model?.modelId ?? "?"}  ${agent.cwd ?? ""}\n`);
 	err.write(`session ${session.file}\n`);
 	err.write("/model lists the models, /model <id> switches, /q quits; Ctrl-C stops the run\n");
+	if (session.hint !== undefined) err.write(`${session.hint}\n`);
 	await printTail(root);
 	await settleResumed(session);
 	rl.setPrompt("riff> ");
