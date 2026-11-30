@@ -121,3 +121,8 @@ the pin at 1.7.0 ("raise to the latest").
   result by the model's window, sizes the tools again when the model
   changes, and prints the way out on an overflow. Checked live on a 24K
   model: a 53 KB output and two prompts in one session both end well.
+- The prompt line, 2026-11-30: it names the model and how much of its
+  window the conversation holds (`gemma-31b-heretic 38% › `), by the
+  server's count of the last request plus an estimate of what came after
+  it; `RIFF_PROMPT` replaces the line. The operator chose the look and
+  dropped the directory field that was proposed with it.
