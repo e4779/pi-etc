@@ -4,7 +4,9 @@ A console coding agent on [pi-durable](https://www.npmjs.com/package/@earendil-w
 for a local llama.cpp server. It reads and edits files and runs commands
 with the library's coding tools; its system prompt is its own preamble, every
 `AGENTS.md` from `~/.pi/agent/AGENTS.md` down to the working directory's, and
-the directory itself.
+the directory itself. On a real terminal it is
+[pi-tui](https://www.npmjs.com/package/@earendil-works/pi-tui)'s editor over
+the transcript, in the terminal's own scrollback.
 
 ## Run
 
@@ -18,17 +20,22 @@ node apps/riff/bin/riff "summarize src"  # one prompt, the answer on stdout
 ```
 
 `/model` lists the server's models and `/model <id>` switches in the middle
-of a session; `/q` quits. Ctrl-C stops the run in progress.
+of a session; `/q` quits.
+
+The editor takes several lines: Enter sends, Alt+Enter breaks the line, and
+a paste arrives as one message. It stays up while the model works: what is
+typed then waits, and Enter puts it in line. The line between the transcript
+and the editor names the model, says how much of its window the conversation
+holds (by the server's own count of the last request), and counts what
+waits: `gemma-4-31b-heretic 38% · 1 waiting`. Ctrl-C stops the run, or
+clears the line when no run is on; Ctrl-D on an empty line quits.
+
+A pipe gets plain lines instead of the editor: `printf 'prompt\n/q\n' | riff`.
 
 A continued session keeps its model. When the server no longer serves
 it, as after a rename, `-m <id>` moves it, else `RIFF_MODEL` when it
 names a served model; the start says so in one line. With neither, the
 first prompt ends `no_model`, and `/model <id>` names another.
-
-The prompt line names the model and says how much of its window the
-conversation holds, by the server's own count of the last request:
-`gemma-4-31b-heretic 38% › `. `RIFF_PROMPT` replaces the line; its fields are
-`{model}` and `{context}`.
 
 `riff -c "prompt"` finishes the run the last process left before it asks
 the prompt. If that run ends without an answer, it exits with 1 and the
@@ -42,7 +49,6 @@ prompt is not asked.
 | `LLAMA_API_KEY` | unset | the key of a server started with `--api-key` |
 | `RIFF_MODEL` | the model in memory, else the first | the model a new session starts with; where `-c` moves a session whose model the server no longer serves |
 | `RIFF_DIR` | `~/.pi/riff` | where sessions live |
-| `RIFF_PROMPT` | `{model} {context}% › ` | the prompt line, with the fields `{model}` and `{context}` |
 
 A server started with `--api-key` answers `401` to a request without its
 key; riff then says whether `LLAMA_API_KEY` is missing or is not the

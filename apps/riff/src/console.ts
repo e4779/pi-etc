@@ -1,5 +1,5 @@
-// The terminal side of a session: what a run prints while it works, and the
-// loop that reads the next line.
+// What a run shows while it works, for both terminals: a pipe, and the editor
+// of pi-tui. What goes where is a sink; the printer only decides what to show.
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import {
@@ -12,11 +12,34 @@ import {
 	type SettledSubmissionRecord,
 	ToolResultEntry,
 } from "@earendil-works/pi-durable";
-import { createInterface } from "node:readline";
-import { DEFAULT_PROMPT, renderPrompt } from "./context.ts";
-import { context, PROMPT_ENV, type RiffSession } from "./session.ts";
+import { footLine } from "./context.ts";
+import { context, type RiffSession } from "./session.ts";
+import type { ChatDeps } from "./loop.ts";
 
 const WIDTH = 160;
+
+/** Where what a run shows goes. */
+export interface Sink {
+	/** A line about what the run does on the way: a tool call, a retry, a failure. */
+	note(line: string): void;
+	/** A piece of the answer's text, in order. */
+	text(piece: string): void;
+	/** The answer's text ends: what comes next starts on a new line. */
+	endText(): void;
+	/** The answer whole, on a line of its own: for a run whose text was not streamed. */
+	answer(text: string): void;
+}
+
+/** A line of the session that is not a run: the start, what a person sends, a command's answer. */
+export type Say = (line: string) => void;
+
+/** The sink of a pipe: the answer on stdout, the rest on stderr. */
+export const streamSink: Sink = {
+	note: (line) => process.stderr.write(`  ${line}\n`),
+	text: (piece) => process.stdout.write(piece),
+	endText: () => process.stdout.write("\n"),
+	answer: (text) => process.stdout.write(`${text}\n`),
+};
 
 /** The text blocks of a message, joined. */
 function textOf(message: unknown): string {
@@ -70,13 +93,12 @@ function wayOut(failure: string | undefined): string | undefined {
 }
 
 /**
- * What one run prints while it works: each tool call when the model asks for
+ * What one run shows while it works: each tool call when the model asks for
  * it, a failed tool, a retry; with `stream`, the answer as it arrives. What
- * happened before the run is never printed again.
+ * happened before the run is never shown again.
  */
 class RunPrinter {
-	readonly #out: NodeJS.WriteStream;
-	readonly #log: NodeJS.WriteStream;
+	readonly #sink: Sink;
 	readonly #stream: boolean;
 	#printed = "";
 	#turn = -1;
@@ -86,9 +108,8 @@ class RunPrinter {
 	#staleTask: unknown;
 	readonly #seen = new Set<EntryId>();
 
-	constructor(out: NodeJS.WriteStream, log: NodeJS.WriteStream, stream: boolean) {
-		this.#out = out;
-		this.#log = log;
+	constructor(sink: Sink, stream: boolean) {
+		this.#sink = sink;
 		this.#stream = stream;
 	}
 
@@ -99,10 +120,16 @@ class RunPrinter {
 
 	note(text: string): void {
 		this.#end();
-		this.#log.write(`  ${text}\n`);
+		this.#sink.note(text);
 	}
 
-	/** A view of what happened before this run: none of it is printed again. */
+	/** The answer whole: for a run whose text was not streamed. */
+	answer(text: string): void {
+		this.#end();
+		this.#sink.answer(text);
+	}
+
+	/** A view of what happened before this run: none of it is shown again. */
 	skipHistory(view: ConversationView): void {
 		for (const entry of view.entries) this.#seen.add(entry.id);
 		this.#staleTask = liveOf(view)?.runFailure?.taskId;
@@ -110,13 +137,13 @@ class RunPrinter {
 
 	#end(): void {
 		if (this.#printed === "") return;
-		this.#out.write("\n");
+		this.#sink.endText();
 		this.#printed = "";
 	}
 
 	#append(text: string): void {
 		if (text.length <= this.#printed.length || !text.startsWith(this.#printed)) return;
-		this.#out.write(text.slice(this.#printed.length));
+		this.#sink.text(text.slice(this.#printed.length));
 		this.#printed = text;
 	}
 
@@ -191,7 +218,7 @@ async function finish(
 	// The answer entry may reach the watch after the submission settles: read it here.
 	const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
 	if (answer !== undefined) printer.entry(answer);
-	if (!stream) process.stdout.write(`${textOf(answer?.model?.[0])}\n`);
+	if (!stream) printer.answer(textOf(answer?.model?.[0]));
 	return true;
 }
 
@@ -199,10 +226,9 @@ async function finish(
 export async function ask(
 	root: Conversation,
 	text: string,
-	options: { readonly stream: boolean },
+	options: { readonly sink: Sink; readonly stream: boolean },
 ): Promise<boolean> {
-	// The answer goes to stdout; what the run does on the way goes to stderr.
-	const printer = new RunPrinter(process.stdout, process.stderr, options.stream);
+	const printer = new RunPrinter(options.sink, options.stream);
 	const watch = await root.watch(context);
 	printer.skipHistory(watch.value);
 	watch.start(async (call) => {
@@ -219,17 +245,20 @@ export async function ask(
 	return finish(root, printer, settled, options.stream);
 }
 
-/** Shows the run the last process left unfinished, if there is one, until it ends; false when it ended without an answer. */
-export async function settleResumed(session: RiffSession): Promise<boolean> {
+/**
+ * Shows the run the last process left unfinished, if there is one, until it
+ * ends; false when it ended without an answer.
+ */
+export async function settleResumed(session: RiffSession, sink: Sink, say: Say): Promise<boolean> {
 	const { root } = session;
 	const watch = await root.watch(context);
 	if (liveOf(watch.value)?.run === undefined) {
 		await watch.stop();
 		return true;
 	}
-	const printer = new RunPrinter(process.stdout, process.stderr, true);
+	const printer = new RunPrinter(sink, true);
 	printer.skipHistory(watch.value);
-	process.stderr.write("resuming the run the last process left\n");
+	say("resuming the run the last process left");
 	watch.start(async (call) => {
 		if (call.kind === "value") printer.show(call.value);
 	});
@@ -245,81 +274,62 @@ export async function settleResumed(session: RiffSession): Promise<boolean> {
 	return finish(root, printer, settled, true);
 }
 
-/** The session's transcript so far, newest last, cut to short lines. */
-async function printTail(root: Conversation): Promise<void> {
+/** The session's transcript so far, oldest first, cut to short lines. */
+export async function tailLines(root: Conversation): Promise<string[]> {
 	const page = await root.entries({}, 8, undefined, context);
+	const lines: string[] = [];
 	for (const entry of [...page.items].reverse()) {
 		const message = entry.model?.[0];
-		if (message?.role === "user") process.stderr.write(`> ${firstLine(textOf(message))}\n`);
+		if (message?.role === "user") lines.push(`> ${firstLine(textOf(message))}`);
 		else if (message?.role === "assistant" && textOf(message) !== "") {
-			process.stderr.write(`< ${firstLine(textOf(message))}\n`);
+			lines.push(`< ${firstLine(textOf(message))}`);
 		}
 	}
+	return lines;
 }
 
 /** The server's models, the current one marked; asks the server first. */
-async function listModels(session: RiffSession): Promise<void> {
+export async function modelLines(session: RiffSession): Promise<string[]> {
 	const current = (await session.root.agent(context)).model?.modelId;
-	for (const model of await session.refresh()) {
-		process.stderr.write(`${model.id === current ? "*" : " "} ${model.id}  (${model.status.value})\n`);
-	}
+	return (await session.refresh()).map(
+		(model) => `${model.id === current ? "*" : " "} ${model.id}  (${model.status.value})`,
+	);
 }
 
-async function switchModel(session: RiffSession, id: string): Promise<void> {
+/** Moves the session to a model; the line to show. */
+export async function switchLines(session: RiffSession, id: string): Promise<string[]> {
 	await session.refresh();
 	await session.switchTo(id);
-	process.stderr.write(`model: ${id}\n`);
+	return [`model: ${id}`];
 }
 
-/** The prompt line: the model, and how much of its window the conversation holds. */
-async function promptText(session: RiffSession): Promise<string> {
-	const model = (await session.root.agent(context)).model?.modelId ?? "?";
-	return renderPrompt(process.env[PROMPT_ENV] ?? DEFAULT_PROMPT, model, await session.contextFill());
-}
+/** What the line loop needs of the session. */
+export const sessionDeps = (session: RiffSession): ChatDeps => ({
+	ask: (text, sink) => ask(session.root, text, { sink, stream: true }),
+	listModels: () => modelLines(session),
+	switchModel: (id) => switchLines(session, id),
+	foot: async (queued) => {
+		const model = (await session.root.agent(context)).model?.modelId ?? "?";
+		return footLine(model, await session.contextFill(), queued);
+	},
+	stop: interrupt,
+});
 
-/** Reads lines until `/q` or end of input; Ctrl-C stops the run in progress. */
-export async function repl(session: RiffSession): Promise<void> {
-	const { root } = session;
-	const err = process.stderr;
-	const interactive = process.stdin.isTTY === true;
-	const rl = createInterface({ input: process.stdin, output: err, terminal: interactive });
-	let closing = false;
-	// A pipe that reached its end closes the interface while a line is still being answered.
-	rl.on("close", () => {
-		closing = true;
-	});
-	rl.on("SIGINT", async () => {
-		if (closing || (await interrupt())) return;
-		closing = true;
-		rl.close();
-	});
-	// Taken at once: lines that arrive before the loop starts, and the end of a pipe that comes early.
-	const lines = rl[Symbol.asyncIterator]();
-	const agent = await root.agent(context);
-	err.write(`riff ${agent.model?.modelId ?? "?"}  ${agent.cwd ?? ""}\n`);
-	err.write(`session ${session.file}\n`);
-	err.write("/model lists the models, /model <id> switches, /q quits; Ctrl-C stops the run\n");
-	if (session.hint !== undefined) err.write(`${session.hint}\n`);
-	await printTail(root);
-	await settleResumed(session);
-	if (!closing && interactive) {
-		rl.setPrompt(await promptText(session));
-		rl.prompt();
-	}
-	for await (const line of lines) {
-		const text = line.trim();
-		try {
-			if (text === "/q" || text === "/quit") break;
-			else if (text === "/model") await listModels(session);
-			else if (text.startsWith("/model ")) await switchModel(session, text.slice("/model ".length).trim());
-			else if (text !== "") await ask(root, text, { stream: true });
-		} catch (error) {
-			err.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
-		}
-		if (!closing && interactive) {
-			rl.setPrompt(await promptText(session));
-			rl.prompt();
-		}
-	}
-	rl.close();
+/** The help every terminal gets. */
+export const HELP = "/model lists the models, /model <id> switches, /q quits; Ctrl-C stops the run";
+
+/** What a start shows: the session, its help, what it kept, and the run the last process left. */
+export async function open(
+	session: RiffSession,
+	say: Say,
+	sink: Sink,
+	keys: string = "",
+): Promise<void> {
+	const agent = await session.root.agent(context);
+	say(`riff ${agent.model?.modelId ?? "?"}  ${agent.cwd ?? ""}`);
+	say(`session ${session.file}`);
+	say(keys === "" ? HELP : `${HELP}; ${keys}`);
+	if (session.hint !== undefined) say(session.hint);
+	for (const line of await tailLines(session.root)) say(line);
+	await settleResumed(session, sink, say);
 }

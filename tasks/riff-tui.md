@@ -1,0 +1,57 @@
+---
+status: done
+blocked-by: [riff-durable-agent-skeleton.md]
+---
+
+# riff — the input and the transcript on pi-tui
+
+## Objective
+
+On a real terminal, riff talks through the editor of
+`@earendil-works/pi-tui`: several lines in one prompt, a paste that arrives
+as one message, an editor that stays up while the model works. The line
+loop of Node's readline stays for a pipe. The operator's ruling of
+2026-12-01: take the library pi itself is built on, and do not reinvent.
+
+## Checklist
+
+- [x] `@earendil-works/pi-tui` pinned at 1.7.0, as the rest.
+- [x] The terminal: the transcript as text blocks, one line between it and
+      the editor, the editor. In the main screen, so the scrollback stays.
+- [x] Enter sends. While a run works, what is sent waits its turn, and the
+      footer counts it.
+- [x] Ctrl-C stops the run, or clears the line when no run is on. Ctrl-D on
+      an empty line, or `/q`, quits.
+- [x] The footer names the model, the fill of its window, and what waits.
+- [x] A pipe keeps plain lines, with the same commands and the same output
+      as before.
+- [x] What a run shows goes through one sink for both terminals; the pipe's
+      e2e suite ran unchanged as the regression.
+
+## Context (baked)
+
+- Why the editor has to stay up, tried on 2026-12-01: a TUI that is
+  stopped while the model works loses the keys typed meanwhile. So the
+  output of a run goes into the TUI as well, which is how pi does it.
+- pi itself and `apps/p2` both draw pi's footer next to the editor. The
+  prompt line of `RIFF_PROMPT` went for that footer.
+- Node cannot strip parameter properties from types at run time: the
+  classes declare their fields. Type-check alone does not catch it.
+
+## Notes
+
+2026-12-01. Checked in a real terminal (a pty) against the live router:
+
+- A prompt typed on two lines with Alt+Enter reached the model as one
+  message, and the model counted its two lines.
+- A three-line paste arrived as one message; a twelve-line paste too: the
+  editor folds it into a marker and sends it whole.
+- Typed while a run worked: a line with Enter waited and ran after it; a
+  line without Enter stayed in the editor; Ctrl-C stopped the run and
+  left what was typed.
+- `/model` listed the models, the current one marked; Ctrl-D on the empty
+  editor exited.
+
+Tests: the line loop and the transcript's blocks are tested headless, and
+seven mutations of them fail a test. The pty runs are not automated: `script`
+differs between FreeBSD and Linux.

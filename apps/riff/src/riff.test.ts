@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contextTokens, DEFAULT_PROMPT, renderPrompt } from "./context.ts";
+import { contextTokens, contextPercent, type Fill, footLine } from "./context.ts";
 import { contextWindowOf, inferenceUrl, isChatModel, type ServerModel } from "./llama.ts";
 import { agentsCandidates } from "./prompt.ts";
 import { pickModel, toolOutputLimit } from "./session.ts";
@@ -68,12 +68,18 @@ describe("contextTokens", () => {
 	});
 });
 
-describe("renderPrompt", () => {
-	test("the model and the percent of the window; a dash until the server has counted once", () => {
-		expect(renderPrompt(DEFAULT_PROMPT, "m", { used: 15573, window: 40960 })).toBe("m 38% › ");
-		expect(renderPrompt(DEFAULT_PROMPT, "m", undefined)).toBe("m -% › ");
-		expect(renderPrompt("{model}[{context}] ", "m", { used: 5000, window: 4096 })).toBe("m[122] ");
-		expect(renderPrompt("{model} ", "m", undefined)).toBe("m ");
+describe("footLine", () => {
+	const fill: Fill = { used: 15573, window: 40960 };
+
+	test("the model and the percent of its window; a dash until the server has counted once", () => {
+		expect(footLine("m", fill, 0)).toBe("m 38%");
+		expect(footLine("m", undefined, 0)).toBe("m -%");
+		expect(contextPercent({ used: 5000, window: 4096 })).toBe("122");
+	});
+
+	test("what waits for the running prompt, when something does", () => {
+		expect(footLine("m", fill, 1)).toBe("m 38% · 1 waiting");
+		expect(footLine("m", fill, 3)).toBe("m 38% · 3 waiting");
 	});
 });
 

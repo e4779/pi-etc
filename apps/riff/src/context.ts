@@ -1,13 +1,15 @@
-// The prompt line's two facts: the model, and how much of its window the
-// conversation holds.
+// How much of the model's window the conversation holds, for the line under the transcript.
 import type { Message } from "@earendil-works/pi-ai";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 
 /** An entry as far as the count reads it: the message it carries. */
 export type EntryLike = { readonly model?: readonly unknown[] };
 
-/** The prompt line; `RIFF_PROMPT` replaces it. */
-export const DEFAULT_PROMPT = "{model} {context}% › ";
+/** What the conversation holds, against the model's window. */
+export interface Fill {
+	readonly used: number;
+	readonly window: number;
+}
 
 /**
  * Tokens the conversation holds, by the server's own count: those of the last
@@ -35,12 +37,13 @@ export function contextTokens(entries: readonly EntryLike[]): number | undefined
 	return measured === undefined ? undefined : measured + after;
 }
 
-/** The prompt line with its fields filled in; `-` until the server has counted once. */
-export function renderPrompt(
-	template: string,
-	model: string,
-	fill: { readonly used: number; readonly window: number } | undefined,
-): string {
-	const percent = fill === undefined || fill.window <= 0 ? "-" : Math.round((fill.used / fill.window) * 100);
-	return template.replaceAll("{model}", model).replaceAll("{context}", String(percent));
+/** How full the window is, in whole percent; `-` until the server has counted once. */
+export function contextPercent(fill: Fill | undefined): string {
+	return fill === undefined || fill.window <= 0 ? "-" : String(Math.round((fill.used / fill.window) * 100));
+}
+
+/** The footer's line: the model, how full its window is, and what waits for the running prompt. */
+export function footLine(model: string, fill: Fill | undefined, queued: number): string {
+	const waiting = queued > 0 ? ` · ${queued} waiting` : "";
+	return `${model} ${contextPercent(fill)}%${waiting}`;
 }

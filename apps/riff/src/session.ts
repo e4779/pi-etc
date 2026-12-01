@@ -28,8 +28,6 @@ export const context = BACKGROUND_CONTEXT;
 export const RIFF_DIR_ENV = "RIFF_DIR";
 /** The model a new session starts with, when the arguments name none. */
 export const MODEL_ENV = "RIFF_MODEL";
-/** The prompt line's template, with the fields `{model}` and `{context}`. */
-export const PROMPT_ENV = "RIFF_PROMPT";
 
 // Small contexts need small reserves: a 24K model cannot spare the default 16K.
 // A cold model loads from disk before its first token.

@@ -1,6 +1,8 @@
 // riff: a console coding agent on a local llama.cpp server.
-import { ask, interrupt, repl, settleResumed } from "./console.ts";
+import { ask, interrupt, type Say, settleResumed, streamSink } from "./console.ts";
+import { repl } from "./loop.ts";
 import { MODEL_ENV, openSession } from "./session.ts";
+import { chat } from "./tui.ts";
 
 const USAGE = `usage: riff [-c] [-m <id>] [prompt]
   -c, --continue    continue the newest session of this directory
@@ -48,12 +50,20 @@ try {
 	} else {
 		const session = await openSession({ cwd: process.cwd(), continue: options.latest, model: options.model });
 		try {
-			if (options.prompt === undefined) await repl(session);
-			else {
+			if (options.prompt === undefined) {
+				// A real terminal gets the editor; a pipe gets lines.
+				if (process.stdin.isTTY === true) await chat(session);
+				else await repl(session);
+			} else {
 				// A continued session may carry an unfinished run: its answer comes first,
 				// and a Ctrl-C there ends this start.
-				if (options.latest && !(await settleResumed(session))) process.exitCode = 1;
-				else process.exitCode = (await ask(session.root, options.prompt, { stream: false })) ? 0 : 1;
+				const say: Say = (line) => process.stderr.write(`${line}\n`);
+				if (options.latest && !(await settleResumed(session, streamSink, say))) process.exitCode = 1;
+				else {
+					process.exitCode = (await ask(session.root, options.prompt, { sink: streamSink, stream: false }))
+						? 0
+						: 1;
+				}
 			}
 		} finally {
 			await session.close();
