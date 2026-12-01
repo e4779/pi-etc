@@ -134,3 +134,20 @@ passed the card, with four warnings; all closed right after.
 
 Tests after the three reviews: 72 in riff; 16 of them on the terminal path
 (12) and the stop (4).
+
+## The fourth review, 2026-12-01
+
+A fourth independent review passed 46cb3c8: no critical defect. The four
+follow-ups hold at file:line, in a 150-seed random run of the footer's
+count and in a real pty. It left two gaps in the tests, closed at once:
+
+- The regression test of the first review watched a window that had
+  moved: the footer is read once more at a line's start, so the read
+  after a run ended is the third, not the second. With the old number the
+  race could come back and the test stayed green.
+- The footer read at a close had no test: the count was checked only after
+  the run had ended, which reads the footer anyway.
+
+Also gone: a flag of the fake terminal that nothing read. The key
+sequences of the kitty protocol are recognized whatever the protocol's
+state, so the tests emulate no state and say so.

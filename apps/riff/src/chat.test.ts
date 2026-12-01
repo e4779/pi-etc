@@ -11,8 +11,6 @@ class FakeTerminal implements Terminal {
 	readonly written: string[] = [];
 	started = false;
 	stopped = false;
-	/** Whether the terminal answers the keyboard protocol's query, as kitty, ghostty and WezTerm do. */
-	kitty = false;
 
 	start(onInput: (data: string) => void): void {
 		this.onInput = onInput;
@@ -40,7 +38,7 @@ class FakeTerminal implements Terminal {
 	}
 
 	get kittyProtocolActive(): boolean {
-		return this.kitty;
+		return false;
 	}
 
 	moveBy(): void {}
@@ -126,9 +124,8 @@ async function until(condition: () => boolean): Promise<void> {
 }
 
 /** The terminal path up and waiting for keys. */
-async function started(options: { resumedRun?: boolean; kitty?: boolean; abortFails?: boolean } = {}) {
+async function started(options: { resumedRun?: boolean; abortFails?: boolean } = {}) {
 	const terminal = new FakeTerminal();
-	terminal.kitty = options.kitty === true;
 	const place = world(options);
 	const done = chat(place.session, terminal);
 	let finished = false;
@@ -155,7 +152,10 @@ async function givenBack(t: Awaited<ReturnType<typeof started>>): Promise<void> 
 /** A render is a tick away: let the screen follow the keys. */
 const tick = (): Promise<void> => Bun.sleep(40);
 
-/** Ctrl-C as a terminal that speaks the kitty protocol sends it: a press, then a release. */
+/**
+ * Ctrl-C as a terminal that speaks the kitty protocol sends it: a press, then a release. The editor
+ * and the listener read these sequences whatever the protocol's state, so no state is emulated.
+ */
 const KITTY_CONTROL_C = { press: "\x1b[99;5:1u", release: "\x1b[99;5:3u" };
 
 describe("chat", () => {
@@ -251,7 +251,7 @@ describe("chat", () => {
 	});
 
 	test("on a terminal that reports a key as press and release, the release of Ctrl-C is not a second press", async () => {
-		const t = await started({ kitty: true });
+		const t = await started();
 		t.key("slow please");
 		t.key("\r");
 		await until(() => t.open() === 1);
@@ -317,9 +317,10 @@ describe("chat", () => {
 	});
 });
 
-describe("chat, terminals that speak the kitty protocol", () => {
+describe("chat, keys as the kitty protocol sends them", () => {
+	// Alt+Enter there is `CSI 13;3u`; on a legacy terminal it is ESC CR.
 	test("Alt+Enter breaks the line there too, as it does on a legacy terminal", async () => {
-		const t = await started({ kitty: true });
+		const t = await started();
 		t.key("first");
 		t.key("\x1b[13;3u");
 		t.key("second");

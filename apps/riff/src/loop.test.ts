@@ -125,8 +125,9 @@ describe("Chat", () => {
 		chat.submit("two");
 		await until(() => run.asked.length === 1);
 		run.release();
-		// The second read is the one after "one" ended: that is the window.
-		await until(() => reads.length >= 2);
+		// Reads of the footer so far: the line's own, the queue's, and now the one after "one" ended:
+		// that third one is the window.
+		await until(() => reads.length >= 3);
 		// "one" has ended and its footer is being read: this is the window.
 		chat.submit("three");
 		// Every footer read is let go as it comes, until the queue has had its turn.
@@ -397,6 +398,8 @@ describe("Chat, the footer while a queued line runs", () => {
 		chat.submit("second");
 		chat.close();
 		await chat.closed;
+		// Said at once, while the run is still on: nothing waits once the session closes.
+		await until(() => chat.foot === "foot 0");
 		run.release();
 		await chat.settled();
 		await until(() => chat.foot === "foot 0");
