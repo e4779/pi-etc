@@ -14,6 +14,7 @@ import {
 	TuiMainScreen,
 	truncateToWidth,
 } from "@earendil-works/pi-tui";
+import { Spacer } from "@earendil-works/pi-tui";
 import { open, sessionDeps, type Say, type Sink } from "./console.ts";
 import { Chat } from "./loop.ts";
 import type { RiffSession } from "./session.ts";
@@ -35,6 +36,14 @@ const theme: EditorTheme = {
 /** The keys that need saying; the rest of the help is every terminal's. */
 const KEYS = "Alt+Enter breaks the line, Ctrl-D quits";
 
+/** What a tool printed may carry escape sequences and control bytes: a transcript line shows text only. */
+const printable = (text: string): string =>
+	text
+		.replace(/\x1b\[[0-9;?]*[A-Za-z~]/g, "")
+		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
+		// Tab stays: the text block lays it out; the other C0 bytes do not.
+		.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+
 /** What the session shows, as text blocks: one per line, one per answer. */
 export class Transcript implements Sink {
 	readonly blocks = new Container();
@@ -46,14 +55,15 @@ export class Transcript implements Sink {
 		this.#changed = changed;
 	}
 
-	/** A line of the session that is not a run. */
+	/** A line of the session that is not a run. A blank line is a spacer: a text of spaces alone draws nothing. */
 	readonly say: Say = (line) => {
 		this.endText();
-		this.blocks.addChild(new Text(line, 0, 0));
+		this.blocks.addChild(line.trim() === "" ? new Spacer(1) : new Text(line, 0, 0));
 		this.#changed();
 	};
+
 	note(line: string): void {
-		this.say(`  ${dim(line)}`);
+		this.say(`  ${dim(printable(line))}`);
 	}
 
 	text(piece: string): void {
@@ -110,24 +120,34 @@ export async function chat(session: RiffSession, terminal: Terminal = new Proces
 	tui.addChild(editor);
 	tui.setFocus(editor);
 	editor.onSubmit = (text) => chat.submit(text);
-	// In raw mode Ctrl-C is a key, not a signal: it stops the run, or clears the line when no run is on.
+	// In raw mode Ctrl-C and Ctrl-D are keys, not signals.
 	tui.addInputListener((data) => {
 		if (matchesKey(data, "ctrl+c")) {
+			// Ctrl-C stops whatever run is on, and clears the line only when there is none.
 			void chat.interrupt().then((stopped) => {
 				if (!stopped) editor.setText("");
 				tui.requestRender();
 			});
 		} else if (matchesKey(data, "ctrl+d") && editor.getText().trim() === "") {
+			// Ctrl-D quits at once: the run in flight is stopped first, as by Ctrl-C, so `-c` finds nothing half-done.
 			chat.close();
+			void chat.interrupt();
 		}
 		return undefined;
 	});
+	let started = false;
 	try {
 		tui.start();
+		started = true;
+		await chat.refresh();
 		await open(session, chat.show.bind(chat), chat.sink, KEYS);
 		await chat.refresh();
 		await chat.closed;
+		// The prompt stopped on the way out ends here, and says so before the terminal is given back.
+		await chat.settled();
+		// A scheduled render would not come: what was said last is drawn now.
+		tui.renderNow();
 	} finally {
-		tui.stop();
+		if (started) tui.stop();
 	}
 }

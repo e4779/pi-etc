@@ -28,9 +28,11 @@ typed then waits, and Enter puts it in line. The line between the transcript
 and the editor names the model, says how much of its window the conversation
 holds (by the server's own count of the last request), and counts what
 waits: `gemma-4-31b-heretic 38% · 1 waiting`. Ctrl-C stops the run, or
-clears the line when no run is on; Ctrl-D on an empty line quits.
+clears the line when no run is on. Ctrl-D on an empty line quits at once,
+and stops a run in flight first, so `-c` finds nothing half-done.
 
-A pipe gets plain lines instead of the editor: `printf 'prompt\n/q\n' | riff`.
+Without a terminal on both sides, as with a pipe or `riff | tee log`, riff
+uses plain lines instead of the editor: `printf 'prompt\n/q\n' | riff`.
 
 A continued session keeps its model. When the server no longer serves
 it, as after a rename, `-m <id>` moves it, else `RIFF_MODEL` when it

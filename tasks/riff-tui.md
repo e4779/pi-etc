@@ -21,10 +21,11 @@ loop of Node's readline stays for a pipe. The operator's ruling of
 - [x] Enter sends. While a run works, what is sent waits its turn, and the
       footer counts it.
 - [x] Ctrl-C stops the run, or clears the line when no run is on. Ctrl-D on
-      an empty line, or `/q`, quits.
-- [x] The footer names the model, the fill of its window, and what waits.
+      an empty line, or `/q`, quits.- [x] The footer names the model, the fill of its window, and what waits.
 - [x] A pipe keeps plain lines, with the same commands and the same output
       as before.
+- [x] The terminal path is tested headless: a fake terminal takes the keys
+      the way a pty sends them.
 - [x] What a run shows goes through one sink for both terminals; the pipe's
       e2e suite ran unchanged as the regression.
 
@@ -55,3 +56,27 @@ loop of Node's readline stays for a pipe. The operator's ruling of
 Tests: the line loop and the transcript's blocks are tested headless, and
 seven mutations of them fail a test. The pty runs are not automated: `script`
 differs between FreeBSD and Linux.
+
+## The review, 2026-12-01
+
+An independent review of the first commit found one critical defect and
+four warnings; all fixed the same day.
+
+- Critical: Ctrl-C could not stop a run that an earlier process left and
+  the start resumed. The loop asked its own state, and a resumed run is
+  not its own. Ctrl-C now asks the session, which knows every run. The
+  reviewer's words: a raw-mode TUI with no way out.
+- Ctrl-D during a run quit at once and cut the run. Decided: Ctrl-D quits
+  at once and stops the run first, as Ctrl-C would, so `-c` finds nothing
+  half-done; and the stopped run says so before the terminal is given back.
+- The blank line between turns drew nothing: a text of spaces alone is
+  skipped by the library. It is a spacer now.
+- A latent race: a line that arrived while the footer was being read after a
+  run could start a second run beside the next in line. The prompt in hand
+  counts as work until the next one is taken on the same tick.
+- The terminal path had no automated test: seven mutations survived. It
+  has seven now, on a fake terminal; thirteen mutations of the whole fail a
+  test.
+- Smaller: the editor only when both stdin and stdout are a terminal; what
+  a tool printed loses its escape sequences; footer reads are sequenced;
+  the footer is there during a resumed run; a pipe's error line is as it was.

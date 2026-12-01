@@ -6,19 +6,18 @@ import { Chat, type ChatDeps } from "./loop.ts";
 /** A session's answers and two recorders: what was said, and the footer's lines. */
 function harness(deps: Partial<ChatDeps> = {}) {
 	const lines: string[] = [];
-	const notes: string[] = [];
 	const foots: string[] = [];
 	const full: ChatDeps = {
 		ask: async () => true,
 		listModels: async () => ["* a  (loaded)", "  b  (unloaded)"],
 		switchModel: async (id) => [`model: ${id}`],
 		foot: async (waiting) => `foot ${waiting}`,
-		stop: async () => true,
+		stop: async () => false,
 		...deps,
 	};
 	const sink: Sink = {
 		note: (line) => {
-			notes.push(line);
+			lines.push(`  ${line}`);
 		},
 		text: () => {},
 		endText: () => {},
@@ -34,7 +33,28 @@ function harness(deps: Partial<ChatDeps> = {}) {
 			foots.push(line);
 		},
 	);
-	return { chat, lines, notes, foots };
+	return { chat, lines, foots };
+}
+
+/** Prompts that wait until the test lets them go: all of them, or only the first. */
+function held(onlyFirst = false) {
+	const asked: string[] = [];
+	let open = 0;
+	let release: () => void = () => {};
+	const ask = (text: string): Promise<boolean> => {
+		asked.push(text);
+		if (onlyFirst && asked.length > 1) return Promise.resolve(true);
+		return new Promise<boolean>((resolve) => {
+			open += 1;
+			release = () => {
+				open -= 1;
+				release = () => {};
+				resolve(true);
+			};
+		});
+	};
+	// What the real `stop` knows: whether a run is in flight.
+	return { asked, ask, open: () => open, release: () => release(), stop: async () => open > 0 };
 }
 
 async function until(condition: () => boolean): Promise<void> {
@@ -77,28 +97,47 @@ describe("Chat", () => {
 	});
 
 	test("what is sent while a run works waits its turn, in order, and the footer counts it", async () => {
-		const asked: string[] = [];
-		let release: () => void = () => {};
-		const { chat, foots } = harness({
-			// Only the first run is held: the others answer at once.
-			ask: (text) => {
-				asked.push(text);
-				return text === "one"
-					? new Promise<boolean>((resolve) => {
-							release = () => resolve(true);
-						})
-					: Promise.resolve(true);
-			},
-		});
+		const run = held(true);
+		const { chat, foots } = harness({ ask: run.ask });
 		chat.submit("one");
 		chat.submit("two");
 		chat.submit("three");
-		await until(() => asked.length === 1 && foots.includes("foot 2"));
+		await until(() => run.asked.length === 1 && foots.includes("foot 2"));
 		expect(chat.running).toBe(true);
-		release();
+		run.release();
 		await chat.settled();
-		expect(asked).toEqual(["one", "two", "three"]);
+		expect(run.asked).toEqual(["one", "two", "three"]);
 		await until(() => chat.foot === "foot 0");
+	});
+
+	test("a line that lands while the footer is being read waits too: never two runs at once", async () => {
+		const run = held(true);
+		// The footer's read is held by the test, so the next line lands right after a run ended.
+		const reads: (() => void)[] = [];
+		const { chat } = harness({
+			ask: run.ask,
+			foot: () =>
+				new Promise<string>((resolve) => {
+					reads.push(() => resolve("foot"));
+				}),
+		});
+		chat.submit("one");
+		chat.submit("two");
+		await until(() => run.asked.length === 1);
+		run.release();
+		// The second read is the one after "one" ended: that is the window.
+		await until(() => reads.length >= 2);
+		// "one" has ended and its footer is being read: this is the window.
+		chat.submit("three");
+		// Every footer read is let go as it comes, until the queue has had its turn.
+		const settled = chat.settled();
+		for (let i = 0; i < 100; i++) {
+			for (const read of reads.splice(0)) read();
+			await Bun.sleep(5);
+		}
+		await settled;
+		await Bun.sleep(20);
+		expect(run.asked).toEqual(["one", "two", "three"]);
 	});
 
 	test("/model lists the models, /model <id> switches; neither is asked", async () => {
@@ -117,10 +156,10 @@ describe("Chat", () => {
 		expect(lines).toEqual(["* a  (loaded)", "  b  (unloaded)", "model: b"]);
 	});
 
-	test("a step that throws becomes a note, and the session goes on", async () => {
+	test("a step that throws is said as an error, and the session goes on", async () => {
 		let calls = 0;
 		const asked: string[] = [];
-		const { chat, notes } = harness({
+		const { chat, lines } = harness({
 			ask: async (text) => {
 				asked.push(text);
 				if (calls++ === 0) throw new Error("the server went away");
@@ -132,30 +171,36 @@ describe("Chat", () => {
 		chat.submit("second");
 		await chat.settled();
 		expect(asked).toEqual(["first", "second"]);
-		expect(notes).toEqual(["error: the server went away"]);
+		expect(lines).toEqual(["first", "error: the server went away", " ", "second"]);
 		expect(chat.running).toBe(false);
 	});
 
 	test("Ctrl-C stops the run when one is on; with none, there is nothing to stop", async () => {
-		const stopped: number[] = [];
-		let release: () => void = () => {};
-		const { chat } = harness({
-			ask: () =>
-				new Promise<boolean>((resolve) => {
-					release = () => resolve(false);
-				}),
-			stop: async () => {
-				stopped.push(1);
-				return true;
-			},
-		});
+		const run = held();
+		const { chat } = harness({ ask: run.ask, stop: run.stop });
 		expect(await chat.interrupt()).toBe(false);
 		chat.submit("one");
-		await until(() => release !== undefined);
+		await until(() => run.open() === 1);
 		expect(await chat.interrupt()).toBe(true);
-		release();
+		run.release();
 		await chat.settled();
-		expect(stopped.length).toBe(1);
+		expect(run.open()).toBe(0);
+		expect(await chat.interrupt()).toBe(false);
+	});
+
+	test("Ctrl-C reaches a run this loop did not start, as a start's resumed run: it asks the session, not its own state", async () => {
+		// A resumed run is in flight while `running` is false: only the session knows.
+		let resumed = true;
+		const { chat } = harness({
+			stop: async () => {
+				const was = resumed;
+				resumed = false;
+				return was;
+			},
+		});
+		expect(chat.running).toBe(false);
+		expect(await chat.interrupt()).toBe(true);
+		expect(await chat.interrupt()).toBe(false);
 	});
 
 	test("/q closes the session once it has its turn; nothing is taken after it", async () => {
@@ -175,22 +220,17 @@ describe("Chat", () => {
 	});
 
 	test("a close during a run lets that run end, and takes nothing that waited behind it", async () => {
-		const asked: string[] = [];
-		let release: () => void = () => {};
-		const { chat } = harness({
-			ask: (text) =>
-				new Promise<boolean>((resolve) => {
-					asked.push(text);
-					release = () => resolve(true);
-				}),
-		});
+		const run = held();
+		const { chat } = harness({ ask: run.ask });
 		chat.submit("one");
 		chat.submit("two");
 		chat.close();
 		await chat.closed;
-		release();
+		expect(chat.running).toBe(true);
+		run.release();
 		await chat.settled();
-		expect(asked).toEqual(["one"]);
+		await Bun.sleep(20);
+		expect(run.asked).toEqual(["one"]);
 	});
 
 	test("a footer that cannot be read keeps its last line", async () => {
@@ -206,5 +246,25 @@ describe("Chat", () => {
 		await chat.refresh();
 		expect(foots).toEqual(["foot 0"]);
 		expect(chat.foot).toBe("foot 0");
+	});
+
+	test("a slower footer read that started earlier does not overwrite a newer line", async () => {
+		let first: ((line: string) => void) | undefined;
+		let calls = 0;
+		const { chat, foots } = harness({
+			foot: () =>
+				new Promise<string>((resolve) => {
+					calls += 1;
+					if (calls === 1) first = resolve;
+					else resolve("newer");
+				}),
+		});
+		const slow = chat.refresh();
+		await chat.refresh();
+		expect(chat.foot).toBe("newer");
+		first?.("older");
+		await slow;
+		expect(chat.foot).toBe("newer");
+		expect(foots).toEqual(["newer"]);
 	});
 });

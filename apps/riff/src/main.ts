@@ -51,8 +51,8 @@ try {
 		const session = await openSession({ cwd: process.cwd(), continue: options.latest, model: options.model });
 		try {
 			if (options.prompt === undefined) {
-				// A real terminal gets the editor; a pipe gets lines.
-				if (process.stdin.isTTY === true) await chat(session);
+				// A real terminal gets the editor on both sides of the pipe; anything else gets lines.
+				if (process.stdin.isTTY === true && process.stdout.isTTY === true) await chat(session);
 				else await repl(session);
 			} else {
 				// A continued session may carry an unfinished run: its answer comes first,

@@ -37,6 +37,20 @@ describe("Transcript", () => {
 		expect(transcript.blocks.render(80).map(plain)).toEqual(["half", "  bash: true", "after"]);
 	});
 
+	test("a blank line is a line of its own: a text of spaces alone would draw nothing", () => {
+		const transcript = new Transcript(() => {});
+		transcript.say("first turn");
+		transcript.say(" ");
+		transcript.say("second turn");
+		expect(transcript.blocks.render(80).map(plain)).toEqual(["first turn", "", "second turn"]);
+	});
+
+	test("what a tool printed loses its escape sequences and control bytes; a tab stays", () => {
+		const transcript = new Transcript(() => {});
+		transcript.note("\x1b[31mred\x1b[0m done\x07\x1b]8;;https://x\x07link\x1b]8;;\x07\ttab");
+		expect(transcript.blocks.render(80).map(plain)).toEqual(["  red donelink   tab"]);
+	});
+
 	test("a line wraps to the terminal's width, and rewraps when it changes", () => {
 		const transcript = new Transcript(() => {});
 		transcript.say("one two three four five six");
