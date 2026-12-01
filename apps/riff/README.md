@@ -20,9 +20,14 @@ node apps/riff/bin/riff "summarize src"  # one prompt, the answer on stdout
 `/model` lists the server's models and `/model <id>` switches in the middle
 of a session; `/q` quits. Ctrl-C stops the run in progress.
 
+A continued session keeps its model. When the server no longer serves
+it, as after a rename, `-m <id>` moves it, else `RIFF_MODEL` when it
+names a served model; the start says so in one line. With neither, the
+first prompt ends `no_model`, and `/model <id>` names another.
+
 The prompt line names the model and says how much of its window the
 conversation holds, by the server's own count of the last request:
-`gemma-31b-heretic 38% › `. `RIFF_PROMPT` replaces the line; its fields are
+`gemma-4-31b-heretic 38% › `. `RIFF_PROMPT` replaces the line; its fields are
 `{model}` and `{context}`.
 
 `riff -c "prompt"` finishes the run the last process left before it asks
@@ -35,7 +40,7 @@ prompt is not asked.
 |---|---|---|
 | `LLAMA_BASE_URL` | `http://127.0.0.1:8080` | the llama.cpp server, with or without `/v1` |
 | `LLAMA_API_KEY` | unset | the key of a server started with `--api-key` |
-| `RIFF_MODEL` | the model in memory, else the first | the model a new session starts with; `-c` keeps the session's own |
+| `RIFF_MODEL` | the model in memory, else the first | the model a new session starts with; where `-c` moves a session whose model the server no longer serves |
 | `RIFF_DIR` | `~/.pi/riff` | where sessions live |
 | `RIFF_PROMPT` | `{model} {context}% › ` | the prompt line, with the fields `{model}` and `{context}` |
 

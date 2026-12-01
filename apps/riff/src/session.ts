@@ -172,7 +172,25 @@ export async function openSession(options: {
 	try {
 		// The first root of a file takes its choices at creation; a continued one keeps what it had.
 		const root = await harness.root(context, { agent: { model: modelRef, cwd } });
-		if (previous !== undefined && options.model !== undefined) await root.configure({ model: modelRef }, context);
+		let startHint = hint;
+		if (previous !== undefined) {
+			// A continued session keeps its model, and the tools take their size from it.
+			const stored = (await root.agent(context)).model?.modelId ?? model;
+			registry.install(codingTools(windowOf(stored)));
+			// A server can stop serving that model, as after a rename: -m moves the session, else RIFF_MODEL when it is served.
+			const served = catalog.some((entry) => entry.id === stored);
+			const fallback = served ? undefined : process.env[MODEL_ENV] || undefined;
+			const moved =
+				options.model ?? (fallback !== undefined && catalog.some((entry) => entry.id === fallback) ? fallback : undefined);
+			if (!served && options.model === undefined) {
+				if (moved === undefined) startHint = `this session kept ${stored}, which is not served: /model <id> names another`;
+				else startHint = `this session kept ${stored}, which is not served; it continues on ${moved}`;
+			}
+			if (moved !== undefined) {
+				registry.install(codingTools(windowOf(moved)));
+				await root.configure({ model: { provider: PROVIDER_ID, modelId: moved } }, context);
+			}
+		}
 		const waitResumed = async (): Promise<SettledSubmissionRecord | undefined> => {
 			const watch = await root.watch(context);
 			const live = watch.value.docs["pi.live"] as LiveState | undefined;
@@ -193,7 +211,7 @@ export async function openSession(options: {
 		};
 		return {
 			file,
-			hint,
+			hint: startHint,
 			root,
 			async switchTo(id: string) {
 				pickModel(lastCatalog(), id);

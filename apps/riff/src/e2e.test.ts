@@ -51,6 +51,7 @@ function stubServer(
 ) {
 	const authorizations: Record<string, (string | null)[]> = {};
 	const requests: ChatRequest[] = [];
+	const offered = new Set(["stub-1", "stub-2"]);
 	const chunk = (delta: object, finish: string | null): string =>
 		`data: ${JSON.stringify({
 			id: "chatcmpl-stub",
@@ -88,12 +89,12 @@ function stubServer(
 			if (pathname === "/v1/models") {
 				if (options.slowCatalog === true) await Bun.sleep(1500);
 				const status = options.nothingResident === true ? "unloaded" : "loaded";
-				return Response.json({
-					data: [
-						{ id: "stub-1", status: { value: status, args: ["--ctx-size", "4096"] } },
-						{ id: "stub-2", status: { value: "unloaded", args: ["--ctx-size=98304"] } },
-					],
-				});
+				const presets: Record<string, { readonly value: string; readonly args: string[] }> = {
+					"stub-1": { value: status, args: ["--ctx-size", "4096"] },
+					"stub-2": { value: "unloaded", args: ["--ctx-size=98304"] },
+					"stub-3": { value: "unloaded", args: ["--ctx-size=8192"] },
+				};
+				return Response.json({ data: [...offered].map((id) => ({ id, status: presets[id] })) });
 			}
 			if (pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
 			const body = (await request.json()) as ChatRequest;
@@ -145,7 +146,17 @@ function stubServer(
 			return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
 		},
 	});
-	return { url: `http://127.0.0.1:${server.port}`, authorizations, requests, stop: () => server.stop(true) };
+	return {
+		url: `http://127.0.0.1:${server.port}`,
+		authorizations,
+		requests,
+		/** What the server serves from now on, as a rename leaves it. */
+		offer: (ids: readonly string[]): void => {
+			offered.clear();
+			for (const id of ids) offered.add(id);
+		},
+		stop: () => server.stop(true),
+	};
 }
 
 /** A project with an AGENTS.md, and a home and riff directory of their own. */
@@ -384,6 +395,76 @@ test("Ctrl-C while the session is still opening ends the process at once", async
 		stub.stop();
 	}
 }, 30_000);
+
+test("-c after the server stopped serving the session's model", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const env = good(stub.url, riffDir, home);
+			expect((await run(["one"], env, project)).code).toBe(0);
+
+			// The model is served: RIFF_MODEL does not move the session, and nothing is said.
+			const kept = await run(["-c"], { ...env, RIFF_MODEL: "stub-2" }, project, "again\n/q\n");
+			expect(kept.stderr).not.toContain("not served");
+			expect(stub.requests.at(-1)?.model).toBe("stub-1");
+
+			// A rename: only stub-2 and stub-3 are left.
+			stub.offer(["stub-2", "stub-3"]);
+
+			// Nothing names a served model: the run ends with no_model, and the way out is on stderr.
+			const stuck = await run(["-c"], env, project, "again\n/q\n");
+			expect(stuck.stderr).toContain(
+				"this session kept stub-1, which is not served: /model <id> names another\n",
+			);
+			expect(stuck.stderr).toMatch(/^  unanswered: no_model/m);
+			expect(stuck.stderr).toContain(
+				"  /model <id> names a model the server serves; -m <id> moves the session for good\n",
+			);
+			expect(stuck.stdout).toBe("");
+
+			// RIFF_MODEL names a served model: the session continues there, and the start says so.
+			const moved = await run(["-c"], { ...env, RIFF_MODEL: "stub-2" }, project, "again\n/q\n");
+			expect(moved.stderr).toContain("this session kept stub-1, which is not served; it continues on stub-2\n");
+			expect(moved.stdout).toBe(`${ANSWER}\n`);
+			expect(stub.requests.at(-1)?.model).toBe("stub-2");
+
+			// Moved once, it stays; and -m wins over RIFF_MODEL.
+			const stays = await run(["-c"], { ...env, RIFF_MODEL: "stub-3" }, project, "again\n/q\n");
+			expect(stays.stderr).not.toContain("not served");
+			expect(stub.requests.at(-1)?.model).toBe("stub-2");
+			const chosen = await run(["-c", "-m", "stub-3"], { ...env, RIFF_MODEL: "stub-2" }, project, "again\n/q\n");
+			expect(chosen.stderr).not.toContain("not served");
+			expect(chosen.stdout).toBe(`${ANSWER}\n`);
+			expect(stub.requests.at(-1)?.model).toBe("stub-3");
+		});
+	} finally {
+		stub.stop();
+	}
+}, 60_000);
+
+test("-c that finishes an interrupted run settles the model first", async () => {
+	const stub = stubServer();
+	try {
+		await withProject(async ({ project, home, riffDir }) => {
+			const env = good(stub.url, riffDir, home);
+			const before = stub.requests.length;
+			const cut = start(["longtool one"], env, project);
+			await until(() => stub.requests.length > before);
+			await Bun.sleep(300);
+			cut.child.kill("SIGKILL");
+			await cut.done;
+
+			// The rename, then the start that resumes the run.
+			stub.offer(["stub-2"]);
+			const after = await run(["-c"], { ...env, RIFF_MODEL: "stub-2" }, project, "/q\n");
+			expect(after.stdout).toBe(`${ANSWER}\n`);
+			expect(after.stderr).toContain("it continues on stub-2\n");
+			expect(stub.requests.slice(before + 1).map((request) => request.model)).toEqual(["stub-2"]);
+		});
+	} finally {
+		stub.stop();
+	}
+}, 60_000);
 
 test("a prompt the server refuses ends the run unanswered: exit 1, and the reason every time", async () => {
 	const stub = stubServer();

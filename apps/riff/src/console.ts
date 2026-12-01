@@ -63,6 +63,9 @@ function wayOut(failure: string | undefined): string | undefined {
 	if (failure !== undefined && isContextOverflow(message)) {
 		return "the model's context is full: /model <id> for one with a larger window, or /q and a new session";
 	}
+	if (failure?.startsWith("no_model") === true) {
+		return "/model <id> names a model the server serves; -m <id> moves the session for good";
+	}
 	return undefined;
 }
 

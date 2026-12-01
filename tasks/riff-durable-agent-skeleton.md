@@ -126,3 +126,10 @@ the pin at 1.7.0 ("raise to the latest").
   server's count of the last request plus an estimate of what came after
   it; `RIFF_PROMPT` replaces the line. The operator chose the look and
   dropped the directory field that was proposed with it.
+- The host's model ids were renamed on 2026-12-01. A session keeps the
+  model it ran on, so `riff -c` on an older one ended with `no_model`,
+  and `RIFF_MODEL` could not help. On `-c` a session whose model is not
+  served now follows `-m`, else a served `RIFF_MODEL`, and the start
+  says so with both ids; the tools take their size from the session's
+  model. Gone through with the agent that did the rename (NiceGrove):
+  four remarks, all taken. No table of old and new names lives in riff.
