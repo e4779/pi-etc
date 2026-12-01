@@ -1,7 +1,7 @@
 // What becomes of a line a person sends, with the session and the terminal faked.
 import { describe, expect, test } from "bun:test";
 import type { Sink } from "./console.ts";
-import { Chat, type ChatDeps } from "./loop.ts";
+import { Chat, type ChatDeps, editorFor } from "./loop.ts";
 
 /** A session's answers and two recorders: what was said, and the footer's lines. */
 function harness(deps: Partial<ChatDeps> = {}) {
@@ -266,5 +266,112 @@ describe("Chat", () => {
 		await slow;
 		expect(chat.foot).toBe("newer");
 		expect(foots).toEqual(["newer"]);
+	});
+});
+
+/** Runs that answer at once, each remembered, and never more than one in flight. */
+function counted(delay = 10) {
+	const asked: string[] = [];
+	let open = 0;
+	let most = 0;
+	const visit = async (name: string): Promise<void> => {
+		asked.push(name);
+		open += 1;
+		most = Math.max(most, open);
+		await Bun.sleep(delay);
+		open -= 1;
+	};
+	return { asked, visit, ask: async (text: string): Promise<boolean> => (await visit(text), true), most: () => most, open: () => open };
+}
+
+describe("Chat.resume", () => {
+	test("a line sent while a run the loop did not start is on waits, is counted, and is taken after it", async () => {
+		const run = counted();
+		const { chat, foots } = harness({ ask: run.ask });
+		let release: () => void = () => {};
+		const resuming = chat.resume(
+			() =>
+				new Promise<void>((resolve) => {
+					release = resolve;
+				}),
+		);
+		chat.submit("during");
+		await until(() => foots.includes("foot 1"));
+		expect(chat.running).toBe(true);
+		expect(run.asked).toEqual([]);
+		release();
+		await resuming;
+		await chat.settled();
+		expect(run.asked).toEqual(["during"]);
+	});
+
+	test("two holds that overlap never run beside each other: one chain, whatever asks", async () => {
+		const run = counted();
+		// The footer takes a tick: a line can land while it is being read.
+		const { chat } = harness({ ask: run.ask, foot: async (waiting) => (await Bun.sleep(5), `foot ${waiting}`) });
+		const resuming = chat.resume(() => run.visit("resumed"));
+		chat.submit("first");
+		chat.submit("second");
+		await resuming;
+		await chat.settled();
+		await Bun.sleep(20);
+		expect(run.asked).toEqual(["resumed", "first", "second"]);
+		expect(run.most()).toBe(1);
+		expect(run.open()).toBe(0);
+	});
+
+	test("a prompt already in hand when a resumed run comes runs first, one at a time, whatever lands behind it", async () => {
+		const run = counted();
+		const { chat } = harness({ ask: run.ask });
+		// The prompt is taken before the hold of the resumed run is entered, as through a gap in a start.
+		chat.submit("first");
+		const resuming = chat.resume(() => run.visit("resumed"));
+		chat.submit("second");
+		await resuming;
+		await chat.settled();
+		await Bun.sleep(20);
+		expect(run.asked).toEqual(["first", "resumed", "second"]);
+		expect(run.most()).toBe(1);
+		expect(run.open()).toBe(0);
+	});
+
+	test("a close while such a run is on lets it end, and takes nothing that waited behind it", async () => {
+		const run = counted();
+		const { chat } = harness({ ask: run.ask });
+		let release: () => void = () => {};
+		const resuming = chat.resume(
+			() =>
+				new Promise<void>((resolve) => {
+					release = resolve;
+				}),
+		);
+		chat.submit("during");
+		chat.close();
+		await chat.closed;
+		release();
+		await resuming;
+		await Bun.sleep(20);
+		expect(run.asked).toEqual([]);
+	});
+
+	test("a failure of the run held is the caller's to deal with: it is not turned into a line", async () => {
+		const { chat, lines } = harness();
+		await expect(
+			chat.resume(async () => {
+				throw new Error("server down");
+			}),
+		).rejects.toThrow("server down");
+		expect(lines).toEqual([]);
+		expect(chat.running).toBe(false);
+	});
+});
+
+describe("editorFor", () => {
+	test("the editor only when the terminal is one on both sides", () => {
+		expect(editorFor({ isTTY: true }, { isTTY: true })).toBe(true);
+		// A pipe on either side: a prompt fed in, or `riff | tee log`.
+		expect(editorFor({ isTTY: true }, {})).toBe(false);
+		expect(editorFor({}, { isTTY: true })).toBe(false);
+		expect(editorFor({}, {})).toBe(false);
 	});
 });

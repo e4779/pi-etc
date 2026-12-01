@@ -192,12 +192,13 @@ class RunPrinter {
 	}
 }
 
-let interrupted: (() => Promise<void>) | undefined;
+/** How to stop every run in flight, one entry per run: two can be on at once, and each takes only its own with it. */
+const stops = new Set<() => Promise<void>>();
 
-/** What Ctrl-C does: stops the run in progress; false when there is none. */
+/** What Ctrl-C does: stops the runs in progress; false when there is none. */
 export async function interrupt(): Promise<boolean> {
-	if (interrupted === undefined) return false;
-	await interrupted();
+	if (stops.size === 0) return false;
+	for (const stop of [...stops]) await stop();
 	return true;
 }
 
@@ -234,12 +235,13 @@ export async function ask(
 	watch.start(async (call) => {
 		if (call.kind === "value") printer.show(call.value);
 	});
-	interrupted = () => root.abort(context);
+	const stop = async () => root.abort(context);
+	stops.add(stop);
 	let settled: SettledSubmissionRecord;
 	try {
 		settled = await (await root.submit({ type: "input", content: text }, context)).wait(context);
 	} finally {
-		interrupted = undefined;
+		stops.delete(stop);
 		await watch.stop();
 	}
 	return finish(root, printer, settled, options.stream);
@@ -262,12 +264,13 @@ export async function settleResumed(session: RiffSession, sink: Sink, say: Say):
 	watch.start(async (call) => {
 		if (call.kind === "value") printer.show(call.value);
 	});
-	interrupted = () => root.abort(context);
+	const stop = async () => root.abort(context);
+	stops.add(stop);
 	let settled: SettledSubmissionRecord | undefined;
 	try {
 		settled = await session.waitResumed();
 	} finally {
-		interrupted = undefined;
+		stops.delete(stop);
 		await watch.stop();
 	}
 	if (settled === undefined) return true;

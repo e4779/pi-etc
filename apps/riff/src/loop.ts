@@ -18,7 +18,20 @@ export interface ChatDeps {
 	stop(): Promise<boolean>;
 }
 
-/** One session as a person talks to it, whatever shows it. */
+/** The editor only when the terminal is one on both sides: `riff | tee log` is a pipe. */
+export const editorFor = (stdin: { readonly isTTY?: boolean }, stdout: { readonly isTTY?: boolean }): boolean =>
+	stdin.isTTY === true && stdout.isTTY === true;
+
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * One session as a person talks to it, whatever shows it.
+ *
+ * Two things hold the session: a prompt in hand, and a run the loop did not
+ * start, as the run a start resumes. While anything holds it, a line that is
+ * sent waits in a queue; every run goes through one chain, so two runs never
+ * go side by side, whatever asks.
+ */
 export class Chat {
 	private readonly deps: ChatDeps;
 	/** Where the output of a run goes. */
@@ -28,14 +41,17 @@ export class Chat {
 	/** Told when the footer's line changes. */
 	private readonly footChanged: (line: string) => void;
 	private readonly queue: string[] = [];
-	private working = false;
+	/** How many holds are on: a count, since one hold can be entered while another is still on. */
+	private holds = 0;
+	/** The runs so far, one after another; the next one goes behind it. */
+	private chain: Promise<void> = Promise.resolve();
 	private shutting = false;
 	private first = true;
 	private refreshing = 0;
 	private readonly waiters: (() => void)[] = [];
 	/** The footer's line as of the last refresh. */
 	foot = "";
-	/** Resolves once the session is to close: `/q` or Ctrl-D had their turn. */
+	/** Resolves once the session is to close: `/q` or Ctrl-D had its turn. */
 	readonly closed: Promise<void>;
 	private resolveClosed: () => void = () => {};
 
@@ -50,7 +66,7 @@ export class Chat {
 	}
 
 	get running(): boolean {
-		return this.working;
+		return this.holds > 0;
 	}
 
 	get closing(): boolean {
@@ -77,10 +93,10 @@ export class Chat {
 		this.footChanged(line);
 	}
 
-	/** A line a person sends. While a run works, it waits its turn. */
+	/** A line a person sends. While the session is held, it waits its turn. */
 	submit(text: string): void {
 		if (this.shutting) return;
-		if (this.working) {
+		if (this.holds > 0) {
 			this.queue.push(text);
 			void this.refresh();
 			return;
@@ -88,12 +104,27 @@ export class Chat {
 		void this.take(text);
 	}
 
+	/**
+	 * A run this loop did not start is in flight, as the run a start resumes.
+	 * It holds the session like a prompt in hand: what is sent meanwhile waits,
+	 * and the footer counts it. A failure of that run is the caller's to deal with.
+	 */
+	async resume(work: () => Promise<void>): Promise<void> {
+		this.holds += 1;
+		try {
+			await this.behind(work);
+		} finally {
+			this.holds -= 1;
+		}
+		await this.drain();
+	}
+
 	/** The session closes: nothing more is taken, and a run in flight may be stopped by the caller. */
 	close(): void {
 		if (this.shutting) return;
 		this.shutting = true;
 		this.resolveClosed();
-		for (const wake of this.waiters.splice(0)) wake();
+		this.wake();
 	}
 
 	/** Ctrl-C: the run in progress stops, whether this loop started it or a start resumed it; false when there is none. */
@@ -101,13 +132,23 @@ export class Chat {
 		return this.deps.stop();
 	}
 
-	/** Resolves when the prompt in hand has ended and, while the session goes on, nothing waits. */
+	/** Resolves when nothing holds the session and, while it goes on, nothing waits. */
 	async settled(): Promise<void> {
-		while (this.working || (!this.shutting && this.queue.length > 0)) {
+		while (this.holds > 0 || (!this.shutting && this.queue.length > 0)) {
 			await new Promise<void>((resolve) => {
 				this.waiters.push(resolve);
 			});
 		}
+	}
+
+	/** Runs `work` behind every run asked for before it. */
+	private behind(work: () => Promise<void>): Promise<void> {
+		const run = this.chain.then(work);
+		this.chain = run.then(
+			() => {},
+			() => {},
+		);
+		return run;
 	}
 
 	private async take(text: string): Promise<void> {
@@ -116,26 +157,34 @@ export class Chat {
 			this.close();
 			return;
 		}
-		this.working = true;
+		this.holds += 1;
 		try {
-			await this.step(line);
-		} catch (error) {
-			this.say(`error: ${error instanceof Error ? error.message : String(error)}`);
+			await this.behind(() => this.step(line)).catch((error: unknown) => {
+				this.say(`error: ${message(error)}`);
+			});
 		} finally {
-			// The prompt in hand counts as work until the next one is taken on the same tick: a line that
-			// arrives in between waits, and never starts a second run beside it.
+			// The prompt in hand holds until its footer is read: a line that arrives meanwhile waits.
 			try {
 				await this.refresh();
 			} finally {
-				this.working = false;
+				this.holds -= 1;
 			}
 		}
+		await this.drain();
+	}
+
+	/** What waited, in its turn, while the session goes on. */
+	private async drain(): Promise<void> {
 		const next = this.shutting ? undefined : this.queue.shift();
 		if (next === undefined) {
-			for (const wake of this.waiters.splice(0)) wake();
+			this.wake();
 			return;
 		}
 		await this.take(next);
+	}
+
+	private wake(): void {
+		for (const wake of this.waiters.splice(0)) wake();
 	}
 
 	private async step(line: string): Promise<void> {
@@ -159,7 +208,8 @@ export async function repl(session: RiffSession): Promise<void> {
 	const chat = new Chat(sessionDeps(session), streamSink, (line) => process.stderr.write(`${line}\n`));
 	// Taken at once: lines that arrive before the loop starts, and the end of a pipe that comes early.
 	const lines = rl[Symbol.asyncIterator]();
-	await open(session, chat.show.bind(chat), chat.sink);
+	await chat.resume(() => open(session, chat.show.bind(chat), chat.sink));
+	await chat.refresh();
 	for await (const line of lines) {
 		if (chat.closing) break;
 		chat.submit(line);

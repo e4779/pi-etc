@@ -45,6 +45,12 @@ describe("Transcript", () => {
 		expect(transcript.blocks.render(80).map(plain)).toEqual(["first turn", "", "second turn"]);
 	});
 
+	test("a line with escape codes of its own is shown as text only", () => {
+		const transcript = new Transcript(() => {});
+		transcript.say("\x1b[31mred\x1b[0m and \x1b]8;;https://x\x07a link\x1b]8;;\x07");
+		expect(transcript.blocks.render(80).map(plain)).toEqual(["red and a link"]);
+	});
+
 	test("what a tool printed loses its escape sequences and control bytes; a tab stays", () => {
 		const transcript = new Transcript(() => {});
 		transcript.note("\x1b[31mred\x1b[0m done\x07\x1b]8;;https://x\x07link\x1b]8;;\x07\ttab");

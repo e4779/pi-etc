@@ -21,7 +21,8 @@ loop of Node's readline stays for a pipe. The operator's ruling of
 - [x] Enter sends. While a run works, what is sent waits its turn, and the
       footer counts it.
 - [x] Ctrl-C stops the run, or clears the line when no run is on. Ctrl-D on
-      an empty line, or `/q`, quits.- [x] The footer names the model, the fill of its window, and what waits.
+      an empty line, or `/q`, quits.
+- [x] The footer names the model, the fill of its window, and what waits.waits.
 - [x] A pipe keeps plain lines, with the same commands and the same output
       as before.
 - [x] The terminal path is tested headless: a fake terminal takes the keys
@@ -80,3 +81,33 @@ four warnings; all fixed the same day.
 - Smaller: the editor only when both stdin and stdout are a terminal; what
   a tool printed loses its escape sequences; footer reads are sequenced;
   the footer is there during a resumed run; a pipe's error line is as it was.
+
+## The second review, 2026-12-01
+
+A second independent review found two more critical defects of the first
+commit, in the same family as the first one; all fixed the same day.
+
+- Critical: a prompt sent while a start was resuming an interrupted run
+  started beside that run. It was drawn twice, and when the resumed run
+  ended it took the stop of the new run with it: nothing could stop that
+  run, not Ctrl-C, not Ctrl-D. The resumed run now holds the session like a
+  prompt in hand: what is sent waits and is counted. Every run goes
+  through one chain, so two never go side by side, whatever asks.
+- Critical: a terminal that speaks the kitty protocol (kitty, ghostty,
+  WezTerm, foot, tmux 3.3 and later) reports a key as press and release.
+  The release of Ctrl-C was taken for a second press: it found no run and
+  wiped what was typed. A release is ignored now.
+- The stop of a run is kept per run, not in one place: with two runs on,
+  each takes only its own with it. On the way there a test of the loop
+  caught a gap of the author's own: a key that landed between the start of
+  the terminal and the hold was taken outside it, and two holds cleared
+  each other. The hold is a count, and there is no await before it.
+- Three mutations of the terminal path survived; the terminal's hand-back
+  is asserted now, the choice of the editor is a function with a test, and
+  the footer after a resumed run is covered.
+- Smaller: a stop that fails is said, not dropped; every line of the
+  transcript loses its escape sequences.
+
+Tests after it: 66 in riff, 16 of them on the terminal path and the stop.
+Sixteen mutations of the loop, the transcript, the terminal path and the
+stop fail a test.

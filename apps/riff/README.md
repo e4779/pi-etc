@@ -24,9 +24,10 @@ of a session; `/q` quits.
 
 The editor takes several lines: Enter sends, Alt+Enter breaks the line, and
 a paste arrives as one message. It stays up while the model works: what is
-typed then waits, and Enter puts it in line. The line between the transcript
-and the editor names the model, says how much of its window the conversation
-holds (by the server's own count of the last request), and counts what
+typed then waits, and Enter puts it in line. The run a start resumes counts
+the same way. The line between the transcript and the editor names the
+model, says how much of its window the conversation holds (by the server's
+own count of the last request), and counts what
 waits: `gemma-4-31b-heretic 38% · 1 waiting`. Ctrl-C stops the run, or
 clears the line when no run is on. Ctrl-D on an empty line quits at once,
 and stops a run in flight first, so `-c` finds nothing half-done.

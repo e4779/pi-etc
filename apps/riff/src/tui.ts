@@ -6,6 +6,7 @@ import {
 	type Component,
 	Editor,
 	type EditorTheme,
+	isKeyRelease,
 	matchesKey,
 	ProcessTerminal,
 	type Terminal,
@@ -58,12 +59,13 @@ export class Transcript implements Sink {
 	/** A line of the session that is not a run. A blank line is a spacer: a text of spaces alone draws nothing. */
 	readonly say: Say = (line) => {
 		this.endText();
-		this.blocks.addChild(line.trim() === "" ? new Spacer(1) : new Text(line, 0, 0));
+		const shown = printable(line);
+		this.blocks.addChild(shown.trim() === "" ? new Spacer(1) : new Text(shown, 0, 0));
 		this.#changed();
 	};
 
 	note(line: string): void {
-		this.say(`  ${dim(printable(line))}`);
+		this.say(`  ${dim(line)}`);
 	}
 
 	text(piece: string): void {
@@ -121,17 +123,29 @@ export async function chat(session: RiffSession, terminal: Terminal = new Proces
 	tui.setFocus(editor);
 	editor.onSubmit = (text) => chat.submit(text);
 	// In raw mode Ctrl-C and Ctrl-D are keys, not signals.
+	/** Asks the session to stop the run in flight; then `after`, or a line about why the stop failed. */
+	const stopping = (after?: () => void): void => {
+		void chat
+			.interrupt()
+			.then((stopped) => {
+				if (!stopped) after?.();
+				tui.requestRender();
+			})
+			.catch((error: unknown) => {
+				chat.show(`error: ${error instanceof Error ? error.message : String(error)}`);
+			});
+	};
 	tui.addInputListener((data) => {
+		// A terminal that speaks the kitty protocol reports a key twice, as press and release. The
+		// release is not a second press: taken for one, Ctrl-C's release would wipe what was typed.
+		if (isKeyRelease(data)) return undefined;
 		if (matchesKey(data, "ctrl+c")) {
 			// Ctrl-C stops whatever run is on, and clears the line only when there is none.
-			void chat.interrupt().then((stopped) => {
-				if (!stopped) editor.setText("");
-				tui.requestRender();
-			});
+			stopping(() => editor.setText(""));
 		} else if (matchesKey(data, "ctrl+d") && editor.getText().trim() === "") {
 			// Ctrl-D quits at once: the run in flight is stopped first, as by Ctrl-C, so `-c` finds nothing half-done.
 			chat.close();
-			void chat.interrupt();
+			stopping();
 		}
 		return undefined;
 	});
@@ -139,8 +153,11 @@ export async function chat(session: RiffSession, terminal: Terminal = new Proces
 	try {
 		tui.start();
 		started = true;
-		await chat.refresh();
-		await open(session, chat.show.bind(chat), chat.sink, KEYS);
+		// Held from the first tick: a key that lands before the start's run is finished waits its turn.
+		await chat.resume(async () => {
+			await chat.refresh();
+			await open(session, chat.show.bind(chat), chat.sink, KEYS);
+		});
 		await chat.refresh();
 		await chat.closed;
 		// The prompt stopped on the way out ends here, and says so before the terminal is given back.

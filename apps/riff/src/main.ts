@@ -1,6 +1,6 @@
 // riff: a console coding agent on a local llama.cpp server.
 import { ask, interrupt, type Say, settleResumed, streamSink } from "./console.ts";
-import { repl } from "./loop.ts";
+import { editorFor, repl } from "./loop.ts";
 import { MODEL_ENV, openSession } from "./session.ts";
 import { chat } from "./tui.ts";
 
@@ -52,7 +52,7 @@ try {
 		try {
 			if (options.prompt === undefined) {
 				// A real terminal gets the editor on both sides of the pipe; anything else gets lines.
-				if (process.stdin.isTTY === true && process.stdout.isTTY === true) await chat(session);
+				if (editorFor(process.stdin, process.stdout)) await chat(session);
 				else await repl(session);
 			} else {
 				// A continued session may carry an unfinished run: its answer comes first,
