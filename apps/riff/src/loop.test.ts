@@ -375,3 +375,31 @@ describe("editorFor", () => {
 		expect(editorFor({}, {})).toBe(false);
 	});
 });
+
+describe("Chat, the footer while a queued line runs", () => {
+	test("counts what waits for it: a line that left the queue is not counted", async () => {
+		const run = held();
+		const { chat, foots } = harness({ ask: run.ask });
+		chat.submit("first");
+		chat.submit("second");
+		await until(() => foots.includes("foot 1"));
+		run.release();
+		await until(() => run.asked.length === 2);
+		await until(() => chat.foot === "foot 0");
+		run.release();
+		await chat.settled();
+	});
+
+	test("counts nothing after a close: what waited is not run", async () => {
+		const run = held();
+		const { chat } = harness({ ask: run.ask });
+		chat.submit("first");
+		chat.submit("second");
+		chat.close();
+		await chat.closed;
+		run.release();
+		await chat.settled();
+		await until(() => chat.foot === "foot 0");
+		expect(run.asked).toEqual(["first"]);
+	});
+});

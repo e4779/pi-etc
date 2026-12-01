@@ -6,6 +6,7 @@ import {
 	type Component,
 	Editor,
 	type EditorTheme,
+	getKeybindings,
 	isKeyRelease,
 	matchesKey,
 	ProcessTerminal,
@@ -37,6 +38,11 @@ const theme: EditorTheme = {
 /** The keys that need saying; the rest of the help is every terminal's. */
 const KEYS = "Alt+Enter breaks the line, Ctrl-D quits";
 
+// The editor breaks a line on Shift+Enter and Ctrl+J by default. Alt+Enter works on a legacy terminal
+// through an old escape; on one that speaks the kitty protocol (kitty, ghostty, WezTerm, foot, tmux 3.3
+// and later) it sends another sequence, which the editor ignores. So it is named as a line break itself.
+getKeybindings().setUserBindings({ "tui.input.newLine": ["shift+enter", "ctrl+j", "alt+enter"] });
+
 /** What a tool printed may carry escape sequences and control bytes: a transcript line shows text only. */
 const printable = (text: string): string =>
 	text
@@ -65,7 +71,9 @@ export class Transcript implements Sink {
 	};
 
 	note(line: string): void {
-		this.say(`  ${dim(line)}`);
+		this.endText();
+		this.blocks.addChild(new Text(`  ${dim(printable(line))}`, 0, 0));
+		this.#changed();
 	}
 
 	text(piece: string): void {

@@ -72,7 +72,7 @@ class FakeTerminal implements Terminal {
 }
 
 /** A session whose root is fake: every run waits until the test ends or aborts it. */
-function world(options: { resumedRun?: boolean } = {}) {
+function world(options: { resumedRun?: boolean; abortFails?: boolean } = {}) {
 	const asked: string[] = [];
 	let open = 0;
 	let ended = 0;
@@ -100,6 +100,7 @@ function world(options: { resumedRun?: boolean } = {}) {
 			return { wait: () => begin() };
 		},
 		abort: async () => {
+			if (options.abortFails === true) throw new Error("abort refused");
 			finishRun?.(aborted);
 		},
 		configure: async () => {},
@@ -125,7 +126,7 @@ async function until(condition: () => boolean): Promise<void> {
 }
 
 /** The terminal path up and waiting for keys. */
-async function started(options: { resumedRun?: boolean; kitty?: boolean } = {}) {
+async function started(options: { resumedRun?: boolean; kitty?: boolean; abortFails?: boolean } = {}) {
 	const terminal = new FakeTerminal();
 	terminal.kitty = options.kitty === true;
 	const place = world(options);
@@ -313,5 +314,44 @@ describe("chat", () => {
 		t.key("\r");
 		await givenBack(t);
 		expect(t.asked).toEqual([]);
+	});
+});
+
+describe("chat, terminals that speak the kitty protocol", () => {
+	test("Alt+Enter breaks the line there too, as it does on a legacy terminal", async () => {
+		const t = await started({ kitty: true });
+		t.key("first");
+		t.key("\x1b[13;3u");
+		t.key("second");
+		t.key("\r");
+		await until(() => t.asked.length === 1);
+		expect(t.asked).toEqual(["first\nsecond"]);
+		t.end();
+		await until(() => t.open() === 0);
+		t.key("\x04");
+		await givenBack(t);
+	});
+});
+
+describe("chat, a stop that fails", () => {
+	test("is said, and what was typed is kept", async () => {
+		const t = await started({ abortFails: true });
+		t.key("slow please");
+		t.key("\r");
+		await until(() => t.open() === 1);
+		t.key("kept text");
+		t.key("\x03");
+		await until(() => t.terminal.screen.includes("error: abort refused"));
+		// The run is still on; once it ends, what was typed is still in the editor.
+		expect(t.open()).toBe(1);
+		t.end();
+		await until(() => t.open() === 0);
+		t.key("\r");
+		await until(() => t.asked.length === 2);
+		expect(t.asked[1]).toBe("kept text");
+		t.end();
+		await until(() => t.open() === 0);
+		t.key("\x04");
+		await givenBack(t);
 	});
 });

@@ -22,7 +22,7 @@ loop of Node's readline stays for a pipe. The operator's ruling of
       footer counts it.
 - [x] Ctrl-C stops the run, or clears the line when no run is on. Ctrl-D on
       an empty line, or `/q`, quits.
-- [x] The footer names the model, the fill of its window, and what waits.waits.
+- [x] The footer names the model, the fill of its window, and what waits.
 - [x] A pipe keeps plain lines, with the same commands and the same output
       as before.
 - [x] The terminal path is tested headless: a fake terminal takes the keys
@@ -108,6 +108,29 @@ commit, in the same family as the first one; all fixed the same day.
 - Smaller: a stop that fails is said, not dropped; every line of the
   transcript loses its escape sequences.
 
-Tests after it: 66 in riff, 16 of them on the terminal path and the stop.
+Tests after it: 66 in riff, 13 of them on the terminal path and the stop.
 Sixteen mutations of the loop, the transcript, the terminal path and the
 stop fail a test.
+
+## The third review, 2026-12-01
+
+A third independent review of a03fa40 found no critical defect: 1,200
+randomized orders of submit, resume, close and Ctrl-C never put two runs
+in flight, lost or doubled a line, or hung; the same in a real pty. It
+passed the card, with four warnings; all closed right after.
+
+- The footer counted a queued line one too many for the whole run of that
+  line: it was read when a run ended, before the next line left the
+  queue. It is read when that line starts, and counts nothing after a
+  close.
+- The line that breaks a prompt was not Alt+Enter on a terminal that speaks
+  the kitty protocol (kitty, ghostty, WezTerm, foot, tmux 3.3 and later):
+  the editor ignored the sequence, and the two halves came to the model
+  joined. Alt+Enter is bound as a line break itself.
+- The lines about tools had lost their dim style on the way; they have it
+  back.
+- "A stop that fails is said" had no test; it has one, and so does the
+  stop of two runs with one Ctrl-C.
+
+Tests after the three reviews: 72 in riff; 16 of them on the terminal path
+(12) and the stop (4).

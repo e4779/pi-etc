@@ -23,6 +23,7 @@ function world() {
 		}),
 		commit: async (change: (tx: unknown) => unknown) => change({ entry: () => undefined }),
 		submit: async () => ({ wait: () => begin() }),
+		// One abort stops one run, the one that began last: so the test can tell whether every stop is reached.
 		abort: async () => {
 			waiting.pop()?.(aborted);
 		},
@@ -75,6 +76,20 @@ describe("the stop of a run", () => {
 		await Bun.sleep(10);
 		w.end();
 		await resumed;
+		expect(await interrupt()).toBe(false);
+	});
+});
+
+describe("the stop of a run, with two on", () => {
+	test("Ctrl-C stops both", async () => {
+		const w = world();
+		const resumed = settleResumed(w.session, quiet, () => {});
+		const prompt = ask(w.root, "hello", { sink: quiet, stream: true });
+		await Bun.sleep(10);
+		expect(w.waiting.length).toBe(2);
+		expect(await interrupt()).toBe(true);
+		expect(await resumed).toBe(false);
+		expect(await prompt).toBe(false);
 		expect(await interrupt()).toBe(false);
 	});
 });

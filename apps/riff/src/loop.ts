@@ -83,7 +83,8 @@ export class Chat {
 		const asked = ++this.refreshing;
 		let line: string;
 		try {
-			line = await this.deps.foot(this.queue.length);
+			// After a close nothing waits: what waited is not run.
+			line = await this.deps.foot(this.shutting ? 0 : this.queue.length);
 		} catch {
 			return;
 		}
@@ -125,6 +126,7 @@ export class Chat {
 		this.shutting = true;
 		this.resolveClosed();
 		this.wake();
+		void this.refresh();
 	}
 
 	/** Ctrl-C: the run in progress stops, whether this loop started it or a start resumed it; false when there is none. */
@@ -158,6 +160,8 @@ export class Chat {
 			return;
 		}
 		this.holds += 1;
+		// The footer counts what waits: this line just left the queue.
+		void this.refresh();
 		try {
 			await this.behind(() => this.step(line)).catch((error: unknown) => {
 				this.say(`error: ${message(error)}`);

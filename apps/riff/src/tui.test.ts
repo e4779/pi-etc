@@ -77,3 +77,14 @@ describe("Footer", () => {
 		expect(narrow.replace(/\x1b\[[0-9;]*m/g, "").length).toBe(20);
 	});
 });
+
+describe("Transcript, style", () => {
+	test("a note is drawn dim, with its own escape codes stripped first", () => {
+		const transcript = new Transcript(() => {});
+		transcript.note("\x1b[31mbash: ls\x1b[0m");
+		const [line] = transcript.blocks.render(80);
+		expect(plain(line)).toBe("  bash: ls");
+		expect(line.includes("\x1b[2m")).toBe(true);
+		expect(line.includes("\x1b[31m")).toBe(false);
+	});
+});
