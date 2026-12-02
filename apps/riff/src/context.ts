@@ -1,4 +1,4 @@
-// How much of the model's window the conversation holds, for the line under the transcript.
+// How much of the model's window the conversation holds, for the prompt of the shell.
 import type { Message } from "@earendil-works/pi-ai";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 
@@ -42,7 +42,7 @@ export function contextPercent(fill: Fill | undefined): string {
 	return fill === undefined || fill.window <= 0 ? "-" : String(Math.round((fill.used / fill.window) * 100));
 }
 
-/** The footer's line: the model, how full its window is, and what waits for the running prompt. */
+/** The line about the model, its window and what waits: the prompt of the shell, the footer of a pipe. */
 export function footLine(model: string, fill: Fill | undefined, queued: number): string {
 	const waiting = queued > 0 ? ` · ${queued} waiting` : "";
 	return `${model} ${contextPercent(fill)}%${waiting}`;

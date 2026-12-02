@@ -204,6 +204,20 @@ describe("Chat", () => {
 		expect(await chat.interrupt()).toBe(false);
 	});
 
+	test("/quit closes the session like /q, and is no prompt", async () => {
+		const asked: string[] = [];
+		const { chat } = harness({
+			ask: async (text) => {
+				asked.push(text);
+				return true;
+			},
+		});
+		chat.submit("/quit");
+		await chat.closed;
+		await chat.settled();
+		expect(asked).toEqual([]);
+	});
+
 	test("/q closes the session once it has its turn; nothing is taken after it", async () => {
 		const asked: string[] = [];
 		const { chat } = harness({
@@ -228,6 +242,8 @@ describe("Chat", () => {
 		chat.close();
 		await chat.closed;
 		expect(chat.running).toBe(true);
+		// The run starts a tick after its line was sent: release only once it is in flight.
+		await until(() => run.open() === 1);
 		run.release();
 		await chat.settled();
 		await Bun.sleep(20);

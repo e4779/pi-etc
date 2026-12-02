@@ -1,8 +1,8 @@
 // riff: a console coding agent on a local llama.cpp server.
-import { ask, interrupt, type Say, settleResumed, streamSink } from "./console.ts";
+import { ask, sigint, type Say, settleResumed, streamSink } from "./console.ts";
 import { editorFor, repl } from "./loop.ts";
 import { MODEL_ENV, openSession } from "./session.ts";
-import { chat } from "./tui.ts";
+import { shell } from "./shell.ts";
 
 const USAGE = `usage: riff [-c] [-m <id>] [prompt]
   -c, --continue    continue the newest session of this directory
@@ -32,10 +32,6 @@ function parse(argv: readonly string[]): Options {
 	return { latest, model, prompt: words.length === 0 ? undefined : words.join(" ") };
 }
 
-process.on("SIGINT", async () => {
-	if (!(await interrupt())) process.exit(130);
-});
-
 let options: Options;
 try {
 	options = parse(process.argv.slice(2));
@@ -44,6 +40,11 @@ try {
 	process.exit(2);
 }
 
+// Ctrl-C stops the run in progress. With none on, a pipe or a one-shot ends, as any command does.
+// The shell brings its own listener for its session, and asks again instead.
+const onShell = !("help" in options) && options.prompt === undefined && editorFor(process.stdin, process.stdout);
+if (!onShell) process.on("SIGINT", sigint(() => process.exit(130)));
+
 try {
 	if ("help" in options) {
 		console.log(USAGE);
@@ -51,8 +52,8 @@ try {
 		const session = await openSession({ cwd: process.cwd(), continue: options.latest, model: options.model });
 		try {
 			if (options.prompt === undefined) {
-				// A real terminal gets the editor on both sides of the pipe; anything else gets lines.
-				if (editorFor(process.stdin, process.stdout)) await chat(session);
+				// A real terminal gets the prompt on the line of the input; anything else gets lines.
+				if (editorFor(process.stdin, process.stdout)) await shell(session);
 				else await repl(session);
 			} else {
 				// A continued session may carry an unfinished run: its answer comes first,

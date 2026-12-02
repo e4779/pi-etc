@@ -7,6 +7,10 @@ blocked-by: [riff-durable-agent-skeleton.md]
 
 ## Objective
 
+Superseded on 2026-12-01 by riff-shell.md: three reviews of an editor that
+stays up while the model works ended in the operator's ruling that a shell
+is enough, and the editor of pi-tui and its tests are gone from the code.
+
 On a real terminal, riff talks through the editor of
 `@earendil-works/pi-tui`: several lines in one prompt, a paste that arrives
 as one message, an editor that stays up while the model works. The line

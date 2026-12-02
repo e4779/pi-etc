@@ -1,5 +1,5 @@
-// What a run shows while it works, for both terminals: a pipe, and the editor
-// of pi-tui. What goes where is a sink; the printer only decides what to show.
+// What a run shows while it works, for a pipe and for the screen of the shell.
+// What goes where is a sink; the printer only decides what to show.
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import {
@@ -202,6 +202,28 @@ export async function interrupt(): Promise<boolean> {
 	return true;
 }
 
+/** The words of an error, whatever was thrown. */
+export const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * What Ctrl-C is as a signal: stops the runs in progress, and with none, leaves it to `idle`.
+ * A pipe and a one-shot end there, as any command does; the shell asks again.
+ */
+export function sigint(idle: () => void): () => void {
+	return (): void => {
+		void interrupt().then(
+			(stopped) => {
+				if (!stopped) idle();
+			},
+			(error: unknown) => {
+				// A stop that fails is said, not dropped. A SIGINT can only arrive while the prompt is
+				// down, so this cannot land on the input line.
+				process.stderr.write(`error: ${message(error)}\n`);
+			},
+		);
+	};
+}
+
 /** The end of a run: its answer, or why there is none. */
 async function finish(
 	root: Conversation,
@@ -306,7 +328,7 @@ export async function switchLines(session: RiffSession, id: string): Promise<str
 	return [`model: ${id}`];
 }
 
-/** What the line loop needs of the session. */
+/** What the line loop needs of the session, and the prompt of the shell. */
 export const sessionDeps = (session: RiffSession): ChatDeps => ({
 	ask: (text, sink) => ask(session.root, text, { sink, stream: true }),
 	listModels: () => modelLines(session),

@@ -1,7 +1,7 @@
 // What becomes of a line a person sends: a command, or a prompt. While a run
 // works, the next lines wait their turn.
 import { createInterface } from "node:readline";
-import { open, sessionDeps, streamSink, type Say, type Sink } from "./console.ts";
+import { message, open, sessionDeps, streamSink, type Say, type Sink } from "./console.ts";
 import type { RiffSession } from "./session.ts";
 
 /** What the loop needs: of the session, and of the terminal. */
@@ -18,11 +18,31 @@ export interface ChatDeps {
 	stop(): Promise<boolean>;
 }
 
-/** The editor only when the terminal is one on both sides: `riff | tee log` is a pipe. */
+/** The shell only when the terminal is one on both sides: `riff | tee log` is a pipe. */
 export const editorFor = (stdin: { readonly isTTY?: boolean }, stdout: { readonly isTTY?: boolean }): boolean =>
 	stdin.isTTY === true && stdout.isTTY === true;
 
-const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** The lines that are commands: `/q`, `/quit`, `/model`, and `/model` with an id. Anything else may be a prompt. */
+export const isCommand = (line: string): boolean =>
+	line === "/q" || line === "/quit" || line === "/model" || line.startsWith("/model ");
+
+/**
+ * The commands: `/q` closes the session, `/model` lists the models or moves to one.
+ * Undefined when the line is none of them, and so is a prompt, or nothing.
+ */
+export async function command(line: string, deps: ChatDeps, say: Say): Promise<"quit" | "model" | undefined> {
+	if (!isCommand(line)) return undefined;
+	if (line === "/q" || line === "/quit") return "quit";
+	if (line === "/model") {
+		for (const shown of await deps.listModels()) say(shown);
+		return "model";
+	}
+	if (line.startsWith("/model ")) {
+		for (const shown of await deps.switchModel(line.slice("/model ".length).trim())) say(shown);
+		return "model";
+	}
+	return undefined;
+}
 
 /**
  * One session as a person talks to it, whatever shows it.
@@ -192,17 +212,13 @@ export class Chat {
 	}
 
 	private async step(line: string): Promise<void> {
-		if (line === "/model") {
-			for (const shown of await this.deps.listModels()) this.say(shown);
-		} else if (line.startsWith("/model ")) {
-			for (const shown of await this.deps.switchModel(line.slice("/model ".length).trim())) this.say(shown);
-		} else if (line !== "") {
-			// What the person sent stays in the transcript, a line apart from the turn before it.
-			if (!this.first) this.say(" ");
-			this.first = false;
-			this.say(line);
-			await this.deps.ask(line, this.sink);
-		}
+		if ((await command(line, this.deps, this.say)) !== undefined) return;
+		if (line === "") return;
+		// What the person sent stays in the transcript, a line apart from the turn before it.
+		if (!this.first) this.say(" ");
+		this.first = false;
+		this.say(line);
+		await this.deps.ask(line, this.sink);
 	}
 }
 

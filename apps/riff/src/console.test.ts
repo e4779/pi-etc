@@ -1,7 +1,7 @@
 // The stop of a run: only the run that set it clears it.
 import type { Conversation, ConversationView, SettledSubmissionRecord } from "@earendil-works/pi-durable";
 import { describe, expect, test } from "bun:test";
-import { ask, interrupt, settleResumed, type Sink } from "./console.ts";
+import { ask, interrupt, settleResumed, sigint, type Sink } from "./console.ts";
 import type { RiffSession } from "./session.ts";
 
 /** A session with two runs that each wait for the test. */
@@ -78,6 +78,40 @@ describe("the stop of a run", () => {
 		await resumed;
 		expect(await interrupt()).toBe(false);
 	});
+});
+
+test("a stop that rejects is said on stderr, and is no unhandled rejection", async () => {
+	const waiting: ((settled: SettledSubmissionRecord) => void)[] = [];
+	const root = {
+		watch: async () => ({ value: { entries: [], docs: {} }, start() {}, stop: async () => {} }),
+		commit: async (change: (tx: unknown) => unknown) => change({ entry: () => undefined }),
+		submit: async () => ({
+			wait: () => new Promise<SettledSubmissionRecord>((resolve) => waiting.push(resolve)),
+		}),
+		abort: async () => {
+			throw new Error("the stop went wrong");
+		},
+	} as unknown as Conversation;
+	const pending = ask(root, "hello", { sink: quiet, stream: true });
+	await Bun.sleep(10);
+	const listener = sigint(() => {});
+	const pieces: string[] = [];
+	const real = process.stderr.write;
+	process.stderr.write = ((piece: string | Uint8Array) => {
+		pieces.push(String(piece));
+		return true;
+	}) as typeof process.stderr.write;
+	try {
+		listener();
+		await Bun.sleep(20);
+	} finally {
+		process.stderr.write = real;
+	}
+	expect(pieces.join("")).toContain("error: the stop went wrong");
+	// The run ends all the same, and its stop is gone from the set.
+	waiting.pop()?.({ status: "done", type: "input", answer: 1 } as SettledSubmissionRecord);
+	await pending;
+	expect(await interrupt()).toBe(false);
 });
 
 describe("the stop of a run, with two on", () => {

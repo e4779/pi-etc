@@ -36,7 +36,8 @@ const settings: HarnessSettings = {
 	stream: { timeoutMs: 600_000 },
 };
 
-const riffDir = (): string => process.env[RIFF_DIR_ENV] || join(homedir(), ".pi", "riff");
+/** Where riff keeps its sessions, and the prompts it remembers; the default follows p2 and p3. */
+export const riffDir = (): string => process.env[RIFF_DIR_ENV] || join(homedir(), ".pi", "riff");
 
 /**
  * The sessions of one working directory: `<riff dir>/sessions/<path>.<hash>/`.
