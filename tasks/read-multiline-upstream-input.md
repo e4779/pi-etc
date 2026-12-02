@@ -16,9 +16,10 @@ for the merge.
 
 - [x] The fork (`e4779/read-multiline`) is cloned at
       `~/projects/read-multiline`, `upstream` is set.
-- [ ] A branch from `upstream/main`: tests that fail on main for the five
+- [x] A branch from `upstream/main`: tests that fail on main for the five
       cases below, the fix, a changeset (patch). Every check of the CI
-      passes locally.
+      passes locally. The first review confirmed both; its own finding was
+      in the tests, see the next item.
 - [ ] The skeptic's review is passed: mutations are caught, and what
       follows a submit inside one read is kept for the next read.
 - [ ] The operator reads the text of the PR before it is sent.
@@ -68,8 +69,8 @@ for the merge.
 
 - This does not give riff a type-ahead that submits by itself. While the
   model works the terminal is cooked, Enter arrives as `\n`, and the
-  library reads `\n` as Ctrl+J by design. That choice stays in riff: the
-  limit stays, or riff reads the lines typed during a run itself.
+  library reads `\n` as Ctrl+J by design. The choice was made in riff on
+  2026-12-02: the limit stays (`riff-shell.md`).
 - When the pin moves, the lines typed during a run should come to the
   prompt apart, each as a line, not glued. Said from reading the code;
   not run yet.
