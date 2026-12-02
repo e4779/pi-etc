@@ -60,15 +60,18 @@ and a web face is where this ends.
   comes back as text, without its Enter.
 - The library ships no LICENSE file: `MIT` is declared in `package.json`
   and in its README only.
-- Why what is typed while the model works stays a draft (the operator's
-  ruling of 2026-12-02): it is never sent by itself. Either the run is
-  stopped and the draft is sent then, or the turn ends first. A steer and a
-  queue of prompts were weighed and set aside: a line that waits to be sent
-  asks for a way to be taken back, and that is not a shell. The queue has
-  its place on a pipe, where lines are sent to run unwatched (`repl` in
-  `loop.ts`). A steer is pi-durable's to give (`whenBusy: "steer"`): it
-  lands after the current round of tools, never inside a request, and it
-  waits in the library's inbox until then.
+- Two answers of this card were replaced the same day by
+  `riff-three-keys.md`: what Ctrl-C does, at the prompt and during a run,
+  and what becomes of the keys typed during a run. What the operator
+  ruled twice on 2026-12-02, first that they stay a draft, then that riff
+  drops them: the second ruling wins.
+- What was weighed on the way, and set aside: a steer and a queue of
+  prompts on the terminal. A line that waits to be sent asks for a way to
+  be taken back, and that is not a shell. The queue has its place on a
+  pipe, where lines are sent to run unwatched (`repl` in `loop.ts`). A
+  steer is pi-durable's to give (`whenBusy: "steer"`): it lands after the
+  current round of tools, never inside a request, and it waits in the
+  library's inbox until then.
 
 ## Known limits
 

@@ -67,10 +67,8 @@ for the merge.
 
 ## Known limits
 
-- This does not give riff a type-ahead that submits by itself. While the
-  model works the terminal is cooked, Enter arrives as `\n`, and the
-  library reads `\n` as Ctrl+J by design. The choice was made in riff on
-  2026-12-02: the limit stays (`riff-shell.md`).
-- When the pin moves, the lines typed during a run should come to the
-  prompt apart, each as a line, not glued. Said from reading the code;
-  not run yet.
+- This gives riff no type-ahead that submits by itself, and riff wants
+  none: since `riff-three-keys.md` riff holds the keyboard during a run
+  and drops what is typed (the operator's ruling of 2026-12-02). While
+  that card is open, the limit of `riff-shell.md` stands: the lines typed
+  during a run come back as one text.
