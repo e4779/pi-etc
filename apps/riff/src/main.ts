@@ -53,8 +53,10 @@ try {
 		try {
 			if (options.prompt === undefined) {
 				// A real terminal gets the prompt on the line of the input; anything else gets lines.
-				if (editorFor(process.stdin, process.stdout)) await shell(session);
-				else await repl(session);
+				if (editorFor(process.stdin, process.stdout)) {
+					// How the session ended: a Ctrl-C ended the whole session, and is 130.
+					if ((await shell(session)) === "ctrl-c") process.exitCode = 130;
+				} else await repl(session);
 			} else {
 				// A continued session may carry an unfinished run: its answer comes first,
 				// and a Ctrl-C there ends this start.

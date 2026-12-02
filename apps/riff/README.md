@@ -36,22 +36,18 @@ server fails says `unanswered: ...`, and goes on too. Prompts are remembered in
 lines left out; the Up arrow brings the last ones back, the Down arrow
 goes forward again.
 
-While the model works there is no input line at all. What is typed then is
-held by the terminal and lands, once the prompt returns, as one text
-without its Enters: two lines typed then come back glued into one, and the
-editing keys are the terminal's own while the model works. An arrow typed
-ahead is read as its own key when the prompt returns: Up recalls the
-previous prompt, and Enter sends it again. With other keys before it, the
-arrow turns into letters like `[A`. A Ctrl-D typed then, on a line of its
-own, ends the session. While the prompt is up,
-riff itself writes nothing to the screen, or it would land on the input
-line. Ctrl-C at the prompt drops the line and asks again; while a run is
-on it is a real signal: the run stops and the prompt returns. `/q` quits,
-and so does Ctrl-D on an empty prompt; with text in the editor, Ctrl-D
-deletes forward instead. When the process ends with the prompt up, on
-SIGHUP, SIGTERM or SIGQUIT included, the terminal gets back what the
-reader asked of it.
-A run a start resumes settles before the first prompt.
+While the model works riff holds the keyboard itself: it sets raw mode on
+the input, so no input line is drawn, nothing typed is echoed, and there is
+no draft — what is typed then is dropped, except three keys. Esc stops the
+run and the prompt returns. Ctrl-C ends riff with 130. Ctrl-D ends it with
+0. While the prompt is up the reader holds the keys, and riff itself writes
+nothing to the screen, or it would land on the input line. Ctrl-C at the
+prompt ends riff the same way, with 130. `/q` quits, and so does Ctrl-D on
+an empty prompt; with text in the editor, Ctrl-D deletes forward instead.
+When the process ends, the terminal gets the reader's resets back; while
+riff holds the keyboard, its own raw mode goes off too, on SIGHUP, SIGTERM
+or SIGQUIT included.
+A run a start resumes settles before the first prompt, with the same keys.
 
 Without a terminal on both sides, as with a pipe or `riff | tee log`, riff
 uses plain lines instead of the shell: `printf 'prompt\n/q\n' | riff`. A

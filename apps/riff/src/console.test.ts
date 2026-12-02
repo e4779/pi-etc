@@ -1,7 +1,7 @@
 // The stop of a run: only the run that set it clears it.
 import type { Conversation, ConversationView, SettledSubmissionRecord } from "@earendil-works/pi-durable";
 import { describe, expect, test } from "bun:test";
-import { ask, interrupt, settleResumed, sigint, type Sink } from "./console.ts";
+import { ask, interrupt, open, settleResumed, sigint, type Sink } from "./console.ts";
 import type { RiffSession } from "./session.ts";
 
 /** A session with two runs that each wait for the test. */
@@ -125,5 +125,27 @@ describe("the stop of a run, with two on", () => {
 		expect(await resumed).toBe(false);
 		expect(await prompt).toBe(false);
 		expect(await interrupt()).toBe(false);
+	});
+});
+
+describe("the help of a start", () => {
+	test("a pipe keeps the words about Ctrl-C, a terminal names its own keys", async () => {
+		const root = {
+			agent: async () => ({ model: { modelId: "stub-1" }, cwd: "/project" }),
+			entries: async () => ({ items: [] }),
+			watch: async () => ({ value: { entries: [], docs: {} }, start() {}, stop: async () => {} }),
+		};
+		const session = {
+			file: "/sessions/fake",
+			hint: undefined,
+			root,
+			waitResumed: async () => undefined,
+		} as unknown as RiffSession;
+		const lines: string[] = [];
+		await open(session, (line) => lines.push(line), quiet);
+		expect(lines).toContain("/model lists the models, /model <id> switches, /q quits; Ctrl-C stops the run");
+		lines.length = 0;
+		await open(session, (line) => lines.push(line), quiet, "Esc stops the run, Ctrl-C ends riff");
+		expect(lines).toContain("/model lists the models, /model <id> switches, /q quits; Esc stops the run, Ctrl-C ends riff");
 	});
 });

@@ -3,7 +3,7 @@
 // terminal's own.
 import { join } from "node:path";
 import { readMultiline, type TTYInput } from "@toiroakr/read-multiline";
-import { message, open, sessionDeps, sigint, type Sink } from "./console.ts";
+import { interrupt, message, open, sessionDeps, sigint, type Sink } from "./console.ts";
 import { command, isCommand } from "./loop.ts";
 import { riffDir, type RiffSession } from "./session.ts";
 
@@ -13,8 +13,12 @@ export interface Terminal {
 	readonly output: NodeJS.WritableStream;
 }
 
+/** How the session ended: the person quit, or a key ended it. main turns Ctrl-C into 130. */
+export type End = "quit" | "eof" | "ctrl-c";
+
 /** The keys that need saying; the rest of the help is every terminal's. */
-const KEYS = "Alt+Enter or Ctrl+J breaks the line, Ctrl-D on an empty prompt quits";
+const KEYS =
+	"Esc stops the run, Ctrl-C ends riff, Ctrl-D on an empty prompt quits, Alt+Enter or Ctrl+J breaks the line";
 
 /** How many prompts are remembered, across the sessions of every directory. */
 const HISTORY_ENTRIES = 1000;
@@ -36,14 +40,20 @@ const printable = (text: string): string =>
 /** What Ctrl-C is in the shell when no run is on: nothing. The shell asks again; a pipe and a one-shot prompt end with 130 instead. */
 const askAgain = (): void => {};
 
-// A crash while the prompt is up leaves the reader's modes on: on the way out the process writes
-// the reader's own resets to the terminal riff last talked to.
+// A crash while the prompt is up leaves the reader's modes on, and a crash while a run is on
+// leaves riff's own raw mode on too: on the way out the terminal gets both back.
 let lastOutput: NodeJS.WritableStream | undefined;
+let lastInput: TTYInput | undefined;
+let rawOn = false;
 let exitHook = false;
 const READER_RESETS = "\x1b[<u\x1b[?2004l";
 
-/** The reader's modes come off: the terminal is asked for what it had before the reader came. */
-export const resetReaderModes = (): void => {
+/**
+ * The terminal goes back to what it was: riff's raw mode comes off first, when riff was the one
+ * who set it, then the reader's resets go out.
+ */
+export const restoreTerminal = (): void => {
+	if (rawOn) lastInput?.setRawMode?.(false);
 	lastOutput?.write(READER_RESETS);
 };
 
@@ -54,7 +64,7 @@ export const resetReaderModes = (): void => {
 const dyingOn =
 	(signal: NodeJS.Signals): (() => void) =>
 	() => {
-		resetReaderModes();
+		restoreTerminal();
 		process.kill(process.pid, signal);
 	};
 const FATAL = ["SIGHUP", "SIGQUIT", "SIGTERM"] as const;
@@ -112,27 +122,67 @@ export class Screen implements Sink {
 }
 
 /**
- * Talks to the session on a real terminal until Ctrl-D on an empty prompt or `/q`. Ctrl-C while
- * the model works is a signal, as for any command: the prompt is down then, and it stops the run.
+ * One run with the keyboard to itself. In a cooked terminal riff cannot see a lone Esc, so for
+ * the run it sets raw mode on the input itself, resumes it, and reads it with one listener of its
+ * own: a chunk that is only Esc stops the run; only Ctrl-C stops it and ends the session; only
+ * Ctrl-D ends it with 0; any other chunk is dropped, and no draft is kept. A key is told by the
+ * whole chunk — a lone Esc is one byte, an arrow three, Alt+x two — and no timeout and no parser
+ * decides: an escape sequence torn between two reads reads as Esc, and a local pty delivers a
+ * sequence whole. Whatever ends the run, the listener goes, the input pauses and raw mode goes
+ * off again. Returns the end a key asked for, if one did.
+ */
+async function withKeys(input: TTYInput, run: () => Promise<unknown>): Promise<"ctrl-c" | "eof" | undefined> {
+	let end: "ctrl-c" | "eof" | undefined;
+	const onKey = (chunk: Buffer): void => {
+		const key = String(chunk);
+		if (key === "\x03") end = "ctrl-c";
+		else if (key === "\x04") end = "eof";
+		else if (key !== "\x1b") return;
+		// A stop that fails is said, not dropped, as a signal's is: the run settles when it settles.
+		void interrupt().catch((error: unknown) => {
+			process.stderr.write(`error: ${message(error)}\n`);
+		});
+	};
+	input.setRawMode?.(true);
+	lastInput = input;
+	rawOn = true;
+	input.resume();
+	input.on("data", onKey);
+	try {
+		await run();
+	} finally {
+		input.removeListener("data", onKey);
+		input.pause();
+		input.setRawMode?.(false);
+		rawOn = false;
+	}
+	return end;
+}
+
+/**
+ * Talks to the session on a real terminal until `/q`, Ctrl-D on an empty prompt, or Ctrl-C, and
+ * says how it ended: main turns Ctrl-C into 130. While the model works riff holds the keyboard
+ * itself; at the prompt the reader does, and its Ctrl-C comes back as a cancel — that end too.
  */
 export async function shell(
 	session: RiffSession,
 	terminal: Terminal = { input: process.stdin, output: process.stdout },
-): Promise<void> {
+): Promise<End> {
 	const deps = sessionDeps(session);
 	const screen = new Screen(terminal.output);
 	// A method passed as a function loses its screen: bound once, for the start and the commands.
 	const say = screen.say.bind(screen);
-	// Ctrl-C is ours for the whole session: with a run on it stops the run, with none on the
-	// shell asks again. Off again on every way out, so a pipe or a one-shot keeps main's 130.
+	// A SIGINT keeps what it meant: with a run on it stops the run, with none on the shell asks
+	// again. In raw mode the terminal makes no signal of Ctrl-C, so on a terminal only a SIGINT
+	// from outside can meet this. Off again on every way out, so a pipe or a one-shot keeps main's 130.
 	const onSigint = sigint(askAgain);
 	process.on("SIGINT", onSigint);
-	// The reader's modes come off even when the process dies with the prompt up: on exit, and on a
+	// The terminal comes back even when the process dies with riff's modes on: on exit, and on a
 	// fatal signal, which runs no exit handler.
 	lastOutput = terminal.output;
 	if (!exitHook) {
 		exitHook = true;
-		process.on("exit", resetReaderModes);
+		process.on("exit", restoreTerminal);
 	}
 	const deaths = FATAL.map((signal) => {
 		const handler = dyingOn(signal);
@@ -140,7 +190,10 @@ export async function shell(
 		return [signal, handler] as const;
 	});
 	try {
-		await open(session, say, screen, KEYS);
+		// The keys are held for the whole start: a run that it resumes settles inside open, and
+		// has the same keys as a run of this loop.
+		const resumed = await withKeys(terminal.input, () => open(session, say, screen, KEYS));
+		if (resumed !== undefined) return resumed;
 		// The last prompt stands when the model and the fill cannot be read, as a pipe's footer
 		// keeps its last line. Before the first was read there is this one.
 		let prompt = "> ";
@@ -168,15 +221,18 @@ export async function shell(
 			} finally {
 				screen.release();
 			}
-			// Ctrl-D on an empty prompt ends the session; Ctrl-C drops the line and asks again.
-			if (reading[1]?.kind === "eof") return;
-			if (reading[1] !== null) continue;
+			// Ctrl-D on an empty prompt and Ctrl-C at the prompt end the session; main sets the code.
+			if (reading[1]?.kind === "eof") return "eof";
+			if (reading[1]?.kind === "cancel") return "ctrl-c";
 			const [text] = reading;
 			const line = text.trim();
 			try {
 				const outcome = await command(line, deps, say);
-				if (outcome === "quit") return;
-				if (outcome === undefined && line !== "") await deps.ask(line, screen);
+				if (outcome === "quit") return "quit";
+				if (outcome === undefined && line !== "") {
+					const end = await withKeys(terminal.input, () => deps.ask(line, screen));
+					if (end !== undefined) return end;
+				}
 			} catch (error) {
 				// An error the pipe survives says "error: ..." and the session goes on; so does the shell.
 				say(`error: ${message(error)}`);

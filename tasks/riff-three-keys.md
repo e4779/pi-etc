@@ -16,32 +16,32 @@ The operator's ruling of 2026-12-02 on the third of three designs
 
 ## Checklist
 
-- [ ] While a run is on, riff sets raw mode on the input, resumes it, and
+- [x] While a run is on, riff sets raw mode on the input, resumes it, and
       reads it with one listener of its own.
-- [ ] A write that is only Esc (`\x1b`) stops the run: `unanswered:
+- [x] A write that is only Esc (`\x1b`) stops the run: `unanswered:
       aborted` is said, and the prompt returns.
-- [ ] A write that is only Ctrl-C (`\x03`) stops the run and ends the
+- [x] A write that is only Ctrl-C (`\x03`) stops the run and ends the
       session with exit code 130. A write that is only Ctrl-D (`\x04`)
       stops the run and ends it with 0.
-- [ ] Any other write during a run reaches no editor and no model: text,
+- [x] Any other write during a run reaches no editor and no model: text,
       Enter, an arrow, an Alt-combo, a paste. The next prompt is empty.
-- [ ] When the run is over, whatever its end, the listener is gone, the
+- [x] When the run is over, whatever its end, the listener is gone, the
       input is paused and raw mode is off. The next read of the reader
       works as before.
-- [ ] A run that a start resumes has the same keys.
-- [ ] Ctrl-C at the prompt ends the session with 130. Ctrl-D on an empty
+- [x] A run that a start resumes has the same keys.
+- [x] Ctrl-C at the prompt ends the session with 130. Ctrl-D on an empty
       prompt ends it with 0; with text in the editor it deletes forward,
       as before.
-- [ ] On every way out of the process with riff's raw mode on, the exit
+- [x] On every way out of the process with riff's raw mode on, the exit
       hook and a fatal signal, raw mode is put back before the process
       ends, with the reader's resets.
-- [ ] The help line and the README say the three keys. The help of a pipe
+- [x] The help line and the README say the three keys. The help of a pipe
       keeps its words.
-- [ ] A pipe and a one-shot keep what they had: the same commands, the
+- [x] A pipe and a one-shot keep what they had: the same commands, the
       same output, the same exit codes.
-- [ ] A SIGINT from outside keeps its meaning on a terminal: it stops the
+- [x] A SIGINT from outside keeps its meaning on a terminal: it stops the
       run; with none on, the shell asks again.
-- [ ] Checked on a pty, without tmux, against the stub server of the e2e
+- [x] Checked on a pty, without tmux, against the stub server of the e2e
       kind.
 
 ## Context (baked)
@@ -83,6 +83,89 @@ The operator's ruling of 2026-12-02 on the third of three designs
   prompt.
 - Baseline on `main` at `b12331b`: `tsc --noEmit` clean;
   `bun test apps/riff` 76 pass, 0 fail, 5 files.
+
+## Verification (2026-12-02, by the worker)
+
+Commands, from the root of the repository:
+
+- `node_modules/.bin/tsc --noEmit -p apps/riff/tsconfig.json`: exit 0.
+- `bun test apps/riff`: 85 pass, 0 fail, 5 files, three runs in a row with
+  the same count. The baseline had 76; the nine new tests of the keys are
+  in.
+- `npm run lint:skills`: clean.
+- `tsk check .`: 0 findings.
+- The pre-commit hook (lint:skills, the gate on the staged files, tsk):
+  passed on the commit.
+
+Tests: the suite went from 76 to 85. New: Ctrl-C at the prompt ends the
+session; Esc during a run; Ctrl-C during a run (the 130 is main's line,
+pinned by reading); Ctrl-D during a run; text, Enter, an arrow, an
+Alt-combo and a paste during a run reach nothing; the listener and raw
+mode after the run, and the order at the start; a run that a start resumes
+has the same keys; Ctrl-D with text in the editor; the exit hook; a fatal
+signal while a run is on. Changed: the help line (a terminal names its
+keys, a pipe keeps "Ctrl-C stops the run", pinned in console.test.ts);
+Ctrl-D on an empty prompt now says `eof`. Removed: the two tests that
+described what changed (the line dropped by Ctrl-C at the prompt, the
+typed-ahead line kept as a draft).
+
+Mutations, one at a time in a scratch copy, each caught by its test:
+
+- the listener never attached: "Esc during a run stops it".
+- raw mode never set: "when the run is over the listener is gone and raw
+  mode is off".
+- the finally removed: the same test.
+- the listener left on after the run: the same test.
+- the order at the start swapped: the same test (`raw:true` before
+  `on:data`).
+- Esc mapped to nothing: "Esc during a run stops it".
+- Ctrl-C during a run mapped to stop only: "Ctrl-C during a run stops it
+  and ends the session".
+- the cancel at the prompt ignored: "Ctrl-C at the prompt ends the
+  session".
+- the exit hook not restoring raw mode: "the exit hook puts riff's raw
+  mode back while a run is on".
+- the fatal handler raising before the restore: "a fatal signal puts the
+  reader's modes back first".
+
+(A failed test leaks its shell into the next one, so the fatal-signal test
+fails a second time as a shadow; the first name in each row is the
+catcher.)
+
+The pty check is the next section. The run of it by the worker could not
+follow a Ctrl-C in a run to the exit, and read a slowness of the shell
+path's requests that the run by the parent does not show.
+
+## Verification (2026-12-02, on a pty, by the parent)
+
+python3's `pty` module; a stub server of the e2e kind (the `stubServer` of
+`src/e2e.test.ts` as a process of its own, which writes down every request
+with its time); riff as `node apps/riff/bin/riff` in a scratch project with
+a home and a riff directory of its own. Eighteen checks, all passed:
+
+- The start names the three keys.
+- The prompt reaches the stub as it was typed, and nothing else does.
+- Keys typed during a run (text, Enter, an arrow, `Alt+x`, a paste) echo
+  nothing, and the arrow and Alt stop nothing.
+- Esc during a run says `unanswered: aborted`, and the prompt returns.
+- The next editor is empty: an Enter there sends nothing.
+- A run goes on after an arrow and Alt: the answer comes.
+- Ctrl-C during a run stops it and ends riff with 130. The shell that ran
+  riff finds the terminal cooked again (`stty -a`: `icanon isig iexten
+  echo`).
+- Ctrl-C at the prompt ends with 130; Ctrl-D at an empty prompt with 0.
+- A start with `-c` resumes the run a killed process left. Esc stops it,
+  the keys typed before it echo nothing, and Ctrl-C at the prompt ends
+  with 130.
+
+Every chat request reached the stub within a second of its Enter: no retry,
+no delay.
+
+Two facts of the harness, for whoever repeats it. Text and Enter go as two
+writes: in one write the reader of 0.4.3 loses the Enter, which
+`read-multiline-upstream-input.md` fixes, and the prompt is never sent.
+The port of the stub is read from a file that must not be left over from
+an earlier run.
 
 ## Known limits
 

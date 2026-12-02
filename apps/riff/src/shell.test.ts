@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import type { SettledSubmissionRecord } from "@earendil-works/pi-durable";
 import type { RiffSession } from "./session.ts";
-import { resetReaderModes, Screen, shell } from "./shell.ts";
+import { restoreTerminal, Screen, shell } from "./shell.ts";
 
 const ANSWER = "The stub says: hello.";
 const PROMPT = "stub-1 38% > ";
@@ -15,6 +15,8 @@ const PROMPT = "stub-1 38% > ";
 function fakeSession(
 	options: {
 		readonly held?: boolean;
+		/** The start's resumed run waits for the test, and the watch says a run is live. */
+		readonly heldResume?: boolean;
 		/** The next listing of the models fails with these words. */
 		readonly refreshError?: string;
 		/** Every run fails with these words. */
@@ -41,7 +43,13 @@ function fakeSession(
 			watch: async () => {
 				let emit: ((call: { readonly kind: string; readonly value: unknown }) => void) | undefined;
 				const handle = {
-					value: { entries: [], docs: {} },
+					value: {
+						entries: [],
+						docs:
+							options.heldResume === true
+								? { "pi.live": { run: { taskId: 1, inputs: [1] } } }
+								: {},
+					},
 					start: (fire: (call: { readonly kind: string; readonly value: unknown }) => void) => {
 						emit = fire;
 					},
@@ -94,7 +102,10 @@ function fakeSession(
 		switchTo: async (id: string) => {
 			model = id;
 		},
-		waitResumed: async () => undefined,
+		waitResumed: async () => {
+			if (options.heldResume !== true) return undefined;
+			return new Promise<SettledSubmissionRecord>((resolve) => waiters.push(resolve));
+		},
 		close: async () => {},
 	} as unknown as RiffSession;
 	return {
@@ -115,7 +126,29 @@ function fakeSession(
 
 /** A terminal of the reader's own kind: a raw-mode input that never was one, and an output that remembers. */
 function terminal() {
-	const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => input });
+	/** What setRawMode was told, and how many data listeners were on at the call. riff's cleanup
+	 * takes its listener off before raw mode, the reader's after, so the count tells them apart. */
+	const raws: { data: number; mode: boolean }[] = [];
+	/** Every raw-mode call and every attach and detach of a data listener, in the order they came. */
+	const events: string[] = [];
+	const input = Object.assign(new PassThrough(), {
+		isTTY: true,
+		setRawMode: (mode: boolean) => {
+			raws.push({ data: input.listenerCount("data"), mode });
+			events.push(`raw:${mode}`);
+			return input;
+		},
+	});
+	const listen = input.on.bind(input) as (event: string, listener: (...args: unknown[]) => unknown) => unknown;
+	const forget = input.removeListener.bind(input) as (event: string, listener: (...args: unknown[]) => unknown) => unknown;
+	input.on = ((event: string, listener: (...args: unknown[]) => unknown) => {
+		if (event === "data") events.push("on:data");
+		return listen(event, listener);
+	}) as unknown as typeof input.on;
+	input.removeListener = ((event: string, listener: (...args: unknown[]) => unknown) => {
+		if (event === "data") events.push("off:data");
+		return forget(event, listener);
+	}) as unknown as typeof input.removeListener;
 	const chunks: string[] = [];
 	const output = Object.assign(
 		new Writable({
@@ -126,7 +159,14 @@ function terminal() {
 		}),
 		{ columns: 60, rows: 12, isTTY: true },
 	);
-	return { input, output, text: () => chunks.join(""), count: (piece: string) => chunks.join("").split(piece).length - 1 };
+	return {
+		input,
+		output,
+		text: () => chunks.join(""),
+		count: (piece: string) => chunks.join("").split(piece).length - 1,
+		raws,
+		events,
+	};
 }
 
 /** Text, then Enter on its own write: in one write the reader loses the Enter. */
@@ -143,6 +183,10 @@ async function until(condition: () => boolean): Promise<void> {
 		await Bun.sleep(5);
 	}
 }
+
+/** How many times a data listener has been attached on this terminal: the reader's once per prompt, riff's once per run. */
+const reads = (term: ReturnType<typeof terminal>): number =>
+	term.events.filter((event) => event === "on:data").length;
 
 let dir = "";
 
@@ -165,8 +209,10 @@ describe("shell", () => {
 		await until(() => term.count(PROMPT) > 0);
 		expect(term.text()).toContain("riff stub-1  /project");
 		expect(term.text()).toContain("session /sessions/fake");
-		expect(term.text()).toContain("/model lists the models, /model <id> switches, /q quits; Ctrl-C stops the run");
-		expect(term.text()).toContain("Alt+Enter or Ctrl+J breaks the line, Ctrl-D on an empty prompt quits");
+		// A terminal names its own keys; a pipe keeps "Ctrl-C stops the run" instead.
+		expect(term.text()).toContain(
+			"/model lists the models, /model <id> switches, /q quits; Esc stops the run, Ctrl-C ends riff, Ctrl-D on an empty prompt quits, Alt+Enter or Ctrl+J breaks the line",
+		);
 		expect(term.count(PROMPT)).toBe(1);
 		expect(asked).toEqual([]);
 		await type(term.input, "/q");
@@ -251,43 +297,142 @@ describe("shell", () => {
 		await done;
 	});
 
-	test("Ctrl-C at the prompt drops the line, and the model is not called", async () => {
+	test("Ctrl-C at the prompt ends the session, and the model is not called", async () => {
 		const { session, asked } = fakeSession();
 		const term = terminal();
 		const done = shell(session, term);
 		await until(() => term.count(PROMPT) > 0);
 		term.input.write("hello there");
 		await Bun.sleep(15);
+		// The reader hands the key back as a cancel: the session ends, with text in the editor or without.
 		term.input.write("\x03");
-		await until(() => term.count(PROMPT) > 1);
+		expect(await done).toBe("ctrl-c");
 		expect(asked).toEqual([]);
-		await type(term.input, "/q");
-		await done;
 	});
 
-	test("a line typed ahead during a run waits in the next editor, as text without its Enter", async () => {
+	test("Esc during a run stops it, and the prompt returns", async () => {
+		const { session, asked } = fakeSession({ held: true });
+		const term = terminal();
+		const done = shell(session, term);
+		await until(() => term.count(PROMPT) > 0);
+		await type(term.input, "slow one");
+		await until(() => asked.length === 1);
+		term.input.write("\x1b");
+		await until(() => term.text().includes("unanswered: aborted"));
+		// The prompt returns: the reader is reading again.
+		await until(() => reads(term) >= 4);
+		// The session goes on after the stopped run.
+		expect(asked).toEqual(["slow one"]);
+		await type(term.input, "/q");
+		expect(await done).toBe("quit");
+	});
+
+	test("Ctrl-C during a run stops it and ends the session; the 130 is main's line, pinned by reading", async () => {
+		const { session, asked } = fakeSession({ held: true });
+		const term = terminal();
+		const done = shell(session, term);
+		await until(() => term.count(PROMPT) > 0);
+		await type(term.input, "slow one");
+		await until(() => asked.length === 1);
+		term.input.write("\x03");
+		// The shell only says how the session ended; main's line sets the code.
+		const main = await readFile(join(import.meta.dir, "main.ts"), "utf8");
+		expect(main).toContain('=== "ctrl-c"');
+		expect(main).toContain("process.exitCode = 130");
+		await until(() => term.text().includes("unanswered: aborted"));
+		expect(await done).toBe("ctrl-c");
+		expect(asked).toEqual(["slow one"]);
+	});
+
+	test("Ctrl-D during a run stops it and ends the session", async () => {
+		const { session, asked } = fakeSession({ held: true });
+		const term = terminal();
+		const done = shell(session, term);
+		await until(() => term.count(PROMPT) > 0);
+		await type(term.input, "slow one");
+		await until(() => asked.length === 1);
+		term.input.write("\x04");
+		await until(() => term.text().includes("unanswered: aborted"));
+		expect(await done).toBe("eof");
+		expect(asked).toEqual(["slow one"]);
+	});
+
+	test("text, Enter, an arrow, an Alt-combo and a paste during a run reach nothing and echo nothing", async () => {
 		const { session, asked, release } = fakeSession({ held: true });
 		const term = terminal();
 		const done = shell(session, term);
 		await until(() => term.count(PROMPT) > 0);
 		await type(term.input, "slow one");
 		await until(() => asked.length === 1);
-		// While the run is on there is no reader: the terminal driver holds the line, and its Enter
-		// reaches riff as \n, the key that breaks the line.
-		term.input.write("typed ahead\n");
+		// Each in its own write, so each is its own chunk, as a terminal delivers them.
+		term.input.write("typed ahead");
+		await Bun.sleep(15);
+		term.input.write("\n");
+		await Bun.sleep(15);
+		term.input.write("\x1b[A");
+		await Bun.sleep(15);
+		term.input.write("\x1bx");
+		await Bun.sleep(15);
+		term.input.write("\x1b[200~pasted text\x1b[201~");
 		await Bun.sleep(30);
+		// Raw mode does not echo, and nothing but the three keys is read: no draft is kept.
+		expect(term.text()).not.toContain("typed ahead");
+		expect(term.text()).not.toContain("pasted text");
 		expect(asked).toEqual(["slow one"]);
 		release();
 		await until(() => term.text().includes(ANSWER));
-		await until(() => term.count(PROMPT) > 1);
-		expect(asked).toEqual(["slow one"]);
-		await type(term.input, "");
+		// The next editor is up: the reader has attached its listener again.
+		await until(() => reads(term) >= 4);
+		// The next editor is empty: what was typed during the run does not come back.
+		await type(term.input, "second");
 		await until(() => asked.length === 2);
-		// The card's fact, pinned: the line comes back as text, and its Enter is gone.
-		expect(asked[1]).toBe("typed ahead");
-		await until(() => term.count(PROMPT) > 2);
+		expect(asked).toEqual(["slow one", "second"]);
 		await type(term.input, "/q");
 		await done;
+	});
+
+	test("when the run is over the listener is gone and raw mode is off, and raw mode came on before the listener", async () => {
+		const { session, asked, release } = fakeSession({ held: true });
+		const term = terminal();
+		const done = shell(session, term);
+		await until(() => term.count(PROMPT) > 0);
+		const before = term.events.length;
+		const rawsBefore = term.raws.length;
+		await type(term.input, "slow one");
+		await until(() => asked.length === 1);
+		// Between the two prompts riff's run took the keyboard: raw mode came on before its listener
+		// could read, and only riff's one listener is on (the reader took its own off at the submit).
+		const since = term.events.slice(before);
+		// riff's raw:true is there, and before its listener can read.
+		const rawOn = since.indexOf("raw:true");
+		expect(rawOn).toBeGreaterThan(-1);
+		expect(rawOn).toBeLessThan(since.indexOf("on:data"));
+		const listeners = term.input.listeners("data");
+		expect(listeners.length).toBe(1);
+		const riffListener = listeners[0];
+		release();
+		await until(() => term.events.slice(before).filter((event) => event === "on:data").length >= 2);
+		// The listener is gone; riff's raw mode came off with no listener of its own on any more
+		// (the reader's own raw-off call happens with its listener still attached).
+		expect(term.input.listeners("data")).not.toContain(riffListener);
+		expect(term.raws.slice(rawsBefore).some((call) => call.mode === false && call.data === 0)).toBe(true);
+		await type(term.input, "/q");
+		await done;
+	});
+
+	test("a run that a start resumes has the same keys", async () => {
+		const { session, asked } = fakeSession({ heldResume: true });
+		const term = terminal();
+		const done = shell(session, term);
+		await until(() => term.text().includes("resuming the run the last process left"));
+		// riff holds the keyboard for it, as for a run of its own.
+		await until(() => term.raws.at(-1)?.mode === true);
+		term.input.write("\x1b");
+		await until(() => term.text().includes("unanswered: aborted"));
+		await until(() => term.count(PROMPT) > 0);
+		expect(asked).toEqual([]);
+		await type(term.input, "/q");
+		expect(await done).toBe("quit");
 	});
 
 	test("Ctrl-D on an empty prompt ends the session", async () => {
@@ -296,8 +441,28 @@ describe("shell", () => {
 		const done = shell(session, term);
 		await until(() => term.count(PROMPT) > 0);
 		term.input.write("\x04");
-		await done;
+		expect(await done).toBe("eof");
 		expect(asked).toEqual([]);
+	});
+
+	test("Ctrl-D with text in the editor deletes forward, and the session goes on", async () => {
+		const { session, asked } = fakeSession();
+		const term = terminal();
+		const done = shell(session, term);
+		await until(() => term.count(PROMPT) > 0);
+		term.input.write("kept");
+		await Bun.sleep(15);
+		term.input.write("\x1b[D");
+		await Bun.sleep(15);
+		term.input.write("\x04");
+		await Bun.sleep(15);
+		// Not the end of the session: the line is still in the editor, and Enter sends what is left.
+		await type(term.input, "");
+		await until(() => asked.length === 1);
+		expect(asked[0]).toBe("kep");
+		await type(term.input, "/q");
+		await done;
+		expect(asked).toEqual(["kep"]);
 	});
 
 	test("a SIGINT while a run is on stops the run, and the prompt returns", async () => {
@@ -403,13 +568,62 @@ describe("shell", () => {
 		}
 	});
 
+	test("the exit hook puts riff's raw mode back while a run is on", async () => {
+		const { session, asked, release } = fakeSession({ held: true });
+		const term = terminal();
+		const done = shell(session, term);
+		await until(() => term.count(PROMPT) > 0);
+		await type(term.input, "slow one");
+		await until(() => asked.length === 1);
+		expect(term.raws.at(-1)?.mode).toBe(true);
+		// The hook is the function the shell registered on "exit"; here it is called by hand,
+		// since emitting "exit" in a test would tell the runtime to stop.
+		restoreTerminal();
+		expect(term.raws.at(-1)?.mode).toBe(false);
+		release();
+		// The next editor is up: the reader has attached its listener again (the fourth read on
+		// this terminal: the start, the first prompt, the run, now this prompt).
+		await until(() => reads(term) >= 4);
+		await type(term.input, "/q");
+		await done;
+	});
+
+	test("a fatal signal while a run is on puts raw mode back before it is raised again", async () => {
+		const { session, asked, release } = fakeSession({ held: true });
+		const term = terminal();
+		const realKill = process.kill;
+		// What the terminal looked like at each raise: raw mode off, and the resets already out.
+		const atRaise: { mode: boolean | undefined; screen: string }[] = [];
+		process.kill = ((pid: number, signal?: number | NodeJS.Signals) => {
+			if (pid === process.pid) atRaise.push({ mode: term.raws.at(-1)?.mode, screen: term.text() });
+			return true;
+		}) as typeof process.kill;
+		try {
+			const done = shell(session, term);
+			await until(() => term.count(PROMPT) > 0);
+			await type(term.input, "slow one");
+			await until(() => asked.length === 1);
+			process.emit("SIGTERM");
+			await Bun.sleep(20);
+			expect(atRaise.some((raise) => raise.mode === false && raise.screen.endsWith("\x1b[<u\x1b[?2004l"))).toBe(true);
+			// The signal itself does not stop the run: it goes on, and is let go by hand.
+			release();
+			await until(() => term.text().includes(ANSWER));
+			await until(() => reads(term) >= 4);
+			await type(term.input, "/q");
+			await done;
+		} finally {
+			process.kill = realKill;
+		}
+	});
+
 	test("the reader's reset is on the process for good once the shell has run, and is not added again", async () => {
 		const { session } = fakeSession();
 		const term = terminal();
 		const done = shell(session, term);
 		await until(() => term.count(PROMPT) > 0);
 		// A death with the prompt up runs this: registered once for the process.
-		expect(process.listeners("exit")).toContain(resetReaderModes);
+		expect(process.listeners("exit")).toContain(restoreTerminal);
 		const exits = process.listenerCount("exit");
 		const other = terminal();
 		const second = shell(session, other);

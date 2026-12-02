@@ -340,8 +340,8 @@ export const sessionDeps = (session: RiffSession): ChatDeps => ({
 	stop: interrupt,
 });
 
-/** The help every terminal gets. */
-export const HELP = "/model lists the models, /model <id> switches, /q quits; Ctrl-C stops the run";
+/** The help every path shares: the commands. */
+export const HELP = "/model lists the models, /model <id> switches, /q quits";
 
 /** What a start shows: the session, its help, what it kept, and the run the last process left. */
 export async function open(
@@ -353,7 +353,8 @@ export async function open(
 	const agent = await session.root.agent(context);
 	say(`riff ${agent.model?.modelId ?? "?"}  ${agent.cwd ?? ""}`);
 	say(`session ${session.file}`);
-	say(keys === "" ? HELP : `${HELP}; ${keys}`);
+	// On a pipe Ctrl-C is still the signal it was; a terminal names its own keys instead.
+	say(keys === "" ? `${HELP}; Ctrl-C stops the run` : `${HELP}; ${keys}`);
 	if (session.hint !== undefined) say(session.hint);
 	for (const line of await tailLines(session.root)) say(line);
 	await settleResumed(session, sink, say);
