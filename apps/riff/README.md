@@ -44,9 +44,9 @@ run and the prompt returns. Ctrl-C ends riff with 130. Ctrl-D ends it with
 nothing to the screen, or it would land on the input line. Ctrl-C at the
 prompt ends riff the same way, with 130. `/q` quits, and so does Ctrl-D on
 an empty prompt; with text in the editor, Ctrl-D deletes forward instead.
-When the process ends, the terminal gets the reader's resets back; while
-riff holds the keyboard, its own raw mode goes off too, on SIGHUP, SIGTERM
-or SIGQUIT included.
+When the process ends, the terminal gets back what was asked of it, raw
+mode and the reader's resets alike, on SIGHUP, SIGTERM or SIGQUIT
+included.
 A run a start resumes settles before the first prompt, with the same keys.
 
 Without a terminal on both sides, as with a pipe or `riff | tee log`, riff

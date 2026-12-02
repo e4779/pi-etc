@@ -17,6 +17,8 @@ function fakeSession(
 		readonly held?: boolean;
 		/** The start's resumed run waits for the test, and the watch says a run is live. */
 		readonly heldResume?: boolean;
+		/** Every stop fails with these words. */
+		readonly abortError?: string;
 		/** The next listing of the models fails with these words. */
 		readonly refreshError?: string;
 		/** Every run fails with these words. */
@@ -85,6 +87,7 @@ function fakeSession(
 				return { wait: async () => done };
 			},
 			abort: async () => {
+				if (options.abortError !== undefined) throw new Error(options.abortError);
 				waiters.pop()?.(aborted);
 			},
 		},
@@ -149,6 +152,11 @@ function terminal() {
 		if (event === "data") events.push("off:data");
 		return forget(event, listener);
 	}) as unknown as typeof input.removeListener;
+	const halt = input.pause.bind(input);
+	input.pause = (() => {
+		events.push("pause");
+		halt();
+	}) as typeof input.pause;
 	const chunks: string[] = [];
 	const output = Object.assign(
 		new Writable({
@@ -357,6 +365,35 @@ describe("shell", () => {
 		expect(asked).toEqual(["slow one"]);
 	});
 
+	test("a stop that fails is said, and the run ends by itself", async () => {
+		const { session, asked, release } = fakeSession({ held: true, abortError: "the stop failed" });
+		const term = terminal();
+		const realWrite = process.stderr.write;
+		const said: string[] = [];
+		process.stderr.write = ((piece: string | Uint8Array) => {
+			said.push(String(piece));
+			return true;
+		}) as typeof process.stderr.write;
+		try {
+			const done = shell(session, term);
+			await until(() => term.count(PROMPT) > 0);
+			await type(term.input, "slow one");
+			await until(() => asked.length === 1);
+			term.input.write("\x1b");
+			await until(() => said.join("").includes("error: the stop failed"));
+			// Nothing stopped the run: it ends when it is let go, with its answer.
+			await Bun.sleep(30);
+			expect(term.text()).not.toContain("unanswered: aborted");
+			release();
+			await until(() => term.text().includes(ANSWER));
+			await until(() => term.count(PROMPT) > 1);
+			await type(term.input, "/q");
+			await done;
+		} finally {
+			process.stderr.write = realWrite;
+		}
+	});
+
 	test("text, Enter, an arrow, an Alt-combo and a paste during a run reach nothing and echo nothing", async () => {
 		const { session, asked, release } = fakeSession({ held: true });
 		const term = terminal();
@@ -416,6 +453,10 @@ describe("shell", () => {
 		// (the reader's own raw-off call happens with its listener still attached).
 		expect(term.input.listeners("data")).not.toContain(riffListener);
 		expect(term.raws.slice(rawsBefore).some((call) => call.mode === false && call.data === 0)).toBe(true);
+		// riff's cleanup, in its order: its listener off, the input paused, then raw mode off.
+		const all = term.events.slice(before);
+		const off = all.indexOf("off:data", rawOn);
+		expect(all.slice(off, off + 3)).toEqual(["off:data", "pause", "raw:false"]);
 		await type(term.input, "/q");
 		await done;
 	});
@@ -434,6 +475,22 @@ describe("shell", () => {
 		await type(term.input, "/q");
 		expect(await done).toBe("quit");
 	});
+
+	for (const [key, end] of [
+		["\x03", "ctrl-c"],
+		["\x04", "eof"],
+	] as const) {
+		test(`a run that a start resumes is ended by ${key === "\x03" ? "Ctrl-C" : "Ctrl-D"}, and no prompt follows`, async () => {
+			const { session } = fakeSession({ heldResume: true });
+			const term = terminal();
+			const done = shell(session, term);
+			await until(() => term.text().includes("resuming the run the last process left"));
+			await until(() => term.raws.at(-1)?.mode === true);
+			term.input.write(key);
+			expect(await done).toBe(end);
+			expect(term.count(PROMPT)).toBe(0);
+		});
+	}
 
 	test("Ctrl-D on an empty prompt ends the session", async () => {
 		const { session, asked } = fakeSession();
@@ -605,11 +662,36 @@ describe("shell", () => {
 			await until(() => asked.length === 1);
 			process.emit("SIGTERM");
 			await Bun.sleep(20);
-			expect(atRaise.some((raise) => raise.mode === false && raise.screen.endsWith("\x1b[<u\x1b[?2004l"))).toBe(true);
+			expect(atRaise.every((raise) => raise.mode === false && raise.screen.endsWith("\x1b[<u\x1b[?2004l"))).toBe(true);
 			// The signal itself does not stop the run: it goes on, and is let go by hand.
 			release();
 			await until(() => term.text().includes(ANSWER));
 			await until(() => reads(term) >= 4);
+			await type(term.input, "/q");
+			await done;
+		} finally {
+			process.kill = realKill;
+		}
+	});
+
+	test("a fatal signal at the prompt puts raw mode back too, before it is raised again", async () => {
+		const { session } = fakeSession();
+		const term = terminal();
+		const realKill = process.kill;
+		const atRaise: { mode: boolean | undefined; screen: string }[] = [];
+		process.kill = ((pid: number) => {
+			if (pid === process.pid) atRaise.push({ mode: term.raws.at(-1)?.mode, screen: term.text() });
+			return true;
+		}) as typeof process.kill;
+		try {
+			const done = shell(session, term);
+			await until(() => term.count(PROMPT) > 0);
+			// At the prompt the reader holds the keyboard in raw mode, not riff.
+			expect(term.raws.at(-1)?.mode).toBe(true);
+			process.emit("SIGHUP");
+			await Bun.sleep(20);
+			expect(atRaise.every((raise) => raise.mode === false && raise.screen.endsWith("\x1b[<u\x1b[?2004l"))).toBe(true);
+			// Raised for real the signal would end riff; here the session goes on to its end.
 			await type(term.input, "/q");
 			await done;
 		} finally {
@@ -715,7 +797,7 @@ describe("shell", () => {
 		await until(() => firstTerm.count(PROMPT) > 0);
 		await type(firstTerm.input, "");
 		await type(firstTerm.input, "   ");
-		// A typed-ahead Enter comes back as a line that is only a newline: no prompt either.
+		// A newline on its own makes a line that is only a newline: no prompt either.
 		await type(firstTerm.input, "slow one");
 		await until(() => first.asked.length === 1);
 		firstTerm.input.write("\n");
@@ -728,7 +810,7 @@ describe("shell", () => {
 		await until(() => first.asked.length === 2);
 		await type(firstTerm.input, "/q");
 		await firstDone;
-		// The empty line, the spaces, the typed-ahead newline and /q left no entry.
+		// The empty line, the spaces, the lone newline and /q left no entry.
 		const kept = JSON.parse(await readFile(join(dir, "history.json"), "utf8")) as string[];
 		expect(kept).toEqual(["slow one", "remembered line"]);
 

@@ -37,23 +37,19 @@ const printable = (text: string): string =>
 		// Tab stays: the line keeps its layout; the other C0 bytes do not.
 		.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 
-/** What Ctrl-C is in the shell when no run is on: nothing. The shell asks again; a pipe and a one-shot prompt end with 130 instead. */
+/** What a SIGINT from outside does in the shell when no run is on: nothing. The shell asks again; a pipe and a one-shot end with 130 instead. */
 const askAgain = (): void => {};
 
-// A crash while the prompt is up leaves the reader's modes on, and a crash while a run is on
-// leaves riff's own raw mode on too: on the way out the terminal gets both back.
+// A death with the prompt up leaves the reader's modes on, raw mode with them; a death while a
+// run is on leaves riff's own raw mode on. On the way out the terminal gets both back.
 let lastOutput: NodeJS.WritableStream | undefined;
 let lastInput: TTYInput | undefined;
-let rawOn = false;
 let exitHook = false;
 const READER_RESETS = "\x1b[<u\x1b[?2004l";
 
-/**
- * The terminal goes back to what it was: riff's raw mode comes off first, when riff was the one
- * who set it, then the reader's resets go out.
- */
+/** The terminal goes back to what it was: raw mode comes off, whoever asked for it, then the reader's resets go out. */
 export const restoreTerminal = (): void => {
-	if (rawOn) lastInput?.setRawMode?.(false);
+	lastInput?.setRawMode?.(false);
 	lastOutput?.write(READER_RESETS);
 };
 
@@ -144,8 +140,6 @@ async function withKeys(input: TTYInput, run: () => Promise<unknown>): Promise<"
 		});
 	};
 	input.setRawMode?.(true);
-	lastInput = input;
-	rawOn = true;
 	input.resume();
 	input.on("data", onKey);
 	try {
@@ -154,7 +148,6 @@ async function withKeys(input: TTYInput, run: () => Promise<unknown>): Promise<"
 		input.removeListener("data", onKey);
 		input.pause();
 		input.setRawMode?.(false);
-		rawOn = false;
 	}
 	return end;
 }
@@ -177,9 +170,10 @@ export async function shell(
 	// from outside can meet this. Off again on every way out, so a pipe or a one-shot keeps main's 130.
 	const onSigint = sigint(askAgain);
 	process.on("SIGINT", onSigint);
-	// The terminal comes back even when the process dies with riff's modes on: on exit, and on a
-	// fatal signal, which runs no exit handler.
+	// The terminal comes back even when the process dies with its modes on, the reader's or
+	// riff's: on exit, and on a fatal signal, which runs no exit handler.
 	lastOutput = terminal.output;
+	lastInput = terminal.input;
 	if (!exitHook) {
 		exitHook = true;
 		process.on("exit", restoreTerminal);

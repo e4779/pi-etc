@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 ---
 
 # riff — three keys: Esc stops, Ctrl-C ends, Ctrl-D ends
@@ -167,11 +167,41 @@ writes: in one write the reader of 0.4.3 loses the Enter, which
 The port of the stub is read from a file that must not be left over from
 an earlier run.
 
+## Verification (2026-12-02, the review)
+
+An independent review, with fresh eyes, of the commit as the worker left
+it: no CRITICAL; 19 mutations, 11 of the brief caught and 4 more that
+survived; 8 of 8 checks on a real pty, on a harness of its own. What it
+found was fixed the same day:
+
+- Raw mode stayed on after a fatal signal at the prompt. The restore
+  looked at riff's own raw mode only, and at the prompt the reader holds
+  it. Now raw mode comes off on every way out, whoever asked for it; the
+  flag that told whose it was is gone.
+- Four mutations survived: the end of a resumed run not returned, the
+  input not paused after a run, a failed stop not said, and that flag.
+  Each has its test now.
+- The test of a fatal signal during a run could pass on another shell's
+  raise. It asks now that every raise has the restore before it.
+- The limits below say when Ctrl-C is a signal, exactly.
+
+After the fixes: `tsc --noEmit` clean; `bun test apps/riff` 89 pass,
+0 fail (85 and 4 new), three times in a row; the five mutations caught,
+each by the test meant for it; the pty check of the parent 21 of 21,
+with SIGTERM at the prompt: riff ends with 143, and the shell that ran
+it finds the terminal cooked.
+
+Not tested by any suite, and said so in its name: the line of `main.ts`
+that turns the end into 130. `main.ts` runs in no test with a terminal.
+
 ## Known limits
 
 - Keys typed during a run vanish in silence: raw mode does not echo.
 - An escape sequence torn between two reads reads as Esc. A local pty,
   tmux and SSH deliver a sequence in one write; a serial line may not.
-- In the moments the terminal is cooked (before the first read, around
-  `/model`), Ctrl-C is a signal with its old meaning: nothing stops, and
-  the shell asks again.
+- Ctrl-C is a signal, and not a key, in three places. While the session
+  is being opened, before the shell listens for anything: the default
+  action ends riff. Around `/model`, and in the moment before each
+  prompt: the shell hears it and asks again, and nothing stops. Elsewhere
+  the key is read: by riff during a run and the start, by the reader at
+  the prompt.
