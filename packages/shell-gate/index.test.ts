@@ -107,6 +107,91 @@ describe("defaults, through the handler", () => {
   });
 });
 
+describe("own rules: a tmux command names its socket", () => {
+  // Commands are unique across the file: an identical repeat passes the retry valve unchecked.
+  test("a bare tmux is blocked, the harmless verbs too, wherever the command sits", async () => {
+    const call = await toolCall();
+    const cases: [string, RegExp][] = [
+      // On the default socket this takes every session on the machine with it.
+      ["tmux -f /dev/null kill-server", /tmux-socket \(error\) line 1:1 — .*Name it: tmux -L <name>/],
+      ["tmux ls", /tmux-socket/],
+      ["echo \"$(tmux list-sessions)\" | wc -l", /tmux-socket \(error\) line 1:9/],
+      ["true && tmux show-options; tmux kill-session", /1\. tmux-socket .*\n2\. tmux-socket/],
+      ["t() { tmux kill-server; }", /tmux-socket/],
+      ["tmux -L default ls", /-L default is the default socket/],
+      ["tmux -Ldefault ls", /-L default is the default socket/],
+    ];
+    for (const [command, expected] of cases) {
+      const result = await call(bash(command), {});
+      expect(result?.block).toBe(true);
+      expect(result?.reason).toMatch(expected);
+    }
+  });
+
+  test("a named socket, and a command that is only mentioned, pass", async () => {
+    const call = await toolCall();
+    for (const command of [
+      "tmux -L probe ls",
+      "tmux -Lprobe kill-server",
+      "tmux -S /tmp/tmux-1000/default ls",
+      "TMUX_TMPDIR=/tmp/probe tmux new-session -d",
+      'tmux -L "$SOCKET" ls',
+      "echo 'tmux kill-server, on your own socket'",
+      "cat <<'EOF'\ntmux kill-server\nEOF",
+    ]) {
+      expect((await call(bash(command), {}))?.block).toBeUndefined();
+    }
+  });
+
+  test("the directive is offered only where it works: on ShellCheck notes", async () => {
+    const call = await toolCall();
+    const own = await call(bash("tmux attach"), {});
+    expect(own?.reason).toMatch(/tmux-socket/);
+    expect(own?.reason).not.toMatch(/shellcheck disable/);
+    const both = await call(bash("cd /tmp; tmux list-windows"), {});
+    expect(both?.reason).toMatch(/SC2164/);
+    expect(both?.reason).toMatch(/tmux-socket/);
+    expect(both?.reason).toMatch(/shellcheck disable=SCxxxx/);
+  });
+
+  test("an identical retry is held again: the rule takes no hatch", async () => {
+    const call = await toolCall();
+    const command = `tmux kill-session -t ${++n}`;
+    expect((await call(bash(command), {}))?.block).toBe(true);
+    const again = await call(bash(command), {});
+    expect(again?.reason).toMatch(/tmux-socket/);
+  });
+
+  test(".sh writes name the socket too", async () => {
+    const call = await toolCall();
+    const result = await call(write(`/tmp/sg-${++n}.sh`, "mkdir -p /tmp/probe\ntmux new-session -d -s probe\n"), {});
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toMatch(/tmux-socket/);
+  });
+
+  test("switches: \"eslint\": false turns the layer off, TMUX_TMPDIR in the environment silences the rule", async () => {
+    const config = join(tmpdir(), `sg-config-${++n}.json`);
+    writeFileSync(config, JSON.stringify({ eslint: false }));
+    process.env.PI_SHELL_GATE_CONFIG = config;
+    try {
+      expect((await (await toolCall())(bash("tmux display-message -p x"), {}))?.block).toBeUndefined();
+    } finally {
+      process.env.PI_SHELL_GATE_CONFIG = "/nonexistent";
+      rmSync(config, { force: true });
+    }
+    process.env.TMUX_TMPDIR = join(tmpdir(), `sg-tmux-${++n}`);
+    try {
+      expect((await (await toolCall())(bash("tmux switch-client -c"), {}))?.block).toBeUndefined();
+    } finally {
+      delete process.env.TMUX_TMPDIR;
+    }
+  });
+
+  test("a script the parser cannot read is no issue of the rule's", async () => {
+    expect(await gate.eslintIssues('echo "unterminated', "bash")).toEqual([]);
+  });
+});
+
 describe("the wasm engine (no host binary on PATH)", () => {
   // The engine runs one lint per child process: its runtime crashed inside
   // the agent process and could take that process down. These tests spawn
@@ -166,6 +251,7 @@ describe("the wasm engine (no host binary on PATH)", () => {
     try {
       symlinkSync(join(import.meta.dir, "..", "..", "node_modules"), join(copy, "node_modules"));
       copyFileSync(join(import.meta.dir, "index.ts"), join(copy, "index.ts"));
+      copyFileSync(join(import.meta.dir, "eslint-lint.ts"), join(copy, "eslint-lint.ts"));
       writeFileSync(join(copy, "wasm-lint.ts"), `${helper}\n`);
       const script = `const gate = await import(${JSON.stringify(join(copy, "index.ts"))});\n${body}`;
       const child = Bun.spawnSync([process.execPath, "-e", script], {

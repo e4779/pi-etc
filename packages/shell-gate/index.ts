@@ -14,17 +14,24 @@
  *      machine without it — `shellcheck-wasm`, run by wasm-lint.ts in a child
  *      process, one per lint. Catches word splitting, unquoted variables,
  *      rm -rf on empty variables.
+ *   3. The gate's own rules, on ESLint with the @eslint/shell language, in
+ *      process (eslint-lint.ts). Today one rule: a tmux command names its
+ *      socket. These rules answer for themselves: minSeverity and the SC
+ *      suppression lists do not reach them.
  *
- * Blocked calls return { block: true, reason }. Escape hatch: prepend a
- * "# shellcheck disable=SCxxxx" directive line (a plain bash comment,
- * respected by ShellCheck) to confirm an intentional pattern. User "!"-bash
- * is a different event (user_bash) and is never gated.
+ * Blocked calls return { block: true, reason }. Escape hatch for ShellCheck
+ * notes: prepend a "# shellcheck disable=SCxxxx" directive line (a plain bash
+ * comment, respected by ShellCheck) to confirm an intentional pattern. The
+ * gate's own rules take no directive; their switches are the "eslint" config
+ * key and, for tmux, a TMUX_TMPDIR already set in the environment. User
+ * "!"-bash is a different event (user_bash) and is never gated.
  *
  * Config: ~/.pi/agent/shell-gate.json (or PI_SHELL_GATE_CONFIG env):
  *   {
  *     "enabled": true,
  *     "syntaxCheck": true,       // bash -n layer
  *     "shellcheck": true,        // ShellCheck layer, skipped if unavailable
+ *     "eslint": true,            // own-rules layer
  *     "minSeverity": "info",     // info+ keeps the quote/word-split class
  *     "maxIssues": 6,
  *     "skipTrivial": true,       // no shellcheck on metachar-free commands
@@ -44,19 +51,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { eslintIssues, type Issue } from "./eslint-lint.ts";
 
-interface Issue {
-  severity: string;
-  line: number;
-  col: number;
-  message: string;
-  code: string;
-}
+export { eslintIssues };
 
 interface ShellGateConfig {
   enabled?: boolean;
   syntaxCheck?: boolean;
   shellcheck?: boolean;
+  eslint?: boolean;
   minSeverity?: string;
   maxIssues?: number;
   skipTrivial?: boolean;
@@ -230,6 +233,23 @@ export async function shellCheckIssues(
   );
 }
 
+/**
+ * Both semantic layers in one list; a layer that cannot answer adds nothing.
+ * Trivial commands skip ShellCheck only: the gate's own rules read every
+ * command, metacharacters or not.
+ */
+async function semanticIssues(
+  script: string,
+  cfg: ShellGateConfig,
+  opts?: { command?: boolean },
+): Promise<Issue[]> {
+  const issues: Issue[] = [];
+  const skipShellcheck =
+    cfg.shellcheck === false || (opts?.command === true && (cfg.skipTrivial ?? true) && isTrivial(script));
+  if (!skipShellcheck) issues.push(...((await shellCheckIssues(script, cfg, opts)) ?? []));
+  if (cfg.eslint !== false) issues.push(...((await eslintIssues(script, detectDialect(script))) ?? []));
+  return issues;
+}
 
 export function formatReason(what: string, issues: Issue[], maxIssues: number): string {
   const shown = issues.slice(0, Math.max(1, maxIssues));
@@ -237,20 +257,24 @@ export function formatReason(what: string, issues: Issue[], maxIssues: number): 
     (i, n) => (n + 1) + ". " + i.code + " (" + i.severity + ") line " + i.line + ":" + i.col + " — " + i.message,
   );
   if (issues.length > shown.length) lines.push("(+" + (issues.length - shown.length) + " more — raise maxIssues to see all)");
-  const head = `shell-gate: blocked ${what} — ${issues.length} shell issue(s). Fix and retry; if a warning is intentional, prepend "# shellcheck disable=SCxxxx" directive line(s) matching the codes above.\n`;
-  return head + lines.join("\n");
+  // The directive is ShellCheck's: it says nothing about the gate's own rules.
+  const hatch = issues.some((i) => i.code.startsWith("SC"))
+    ? '; if a ShellCheck warning is intentional, prepend "# shellcheck disable=SCxxxx" directive line(s) matching the SC codes above'
+    : "";
+  return `shell-gate: blocked ${what} — ${issues.length} shell issue(s). Fix and retry${hatch}.\n` + lines.join("\n");
 }
 
 /**
  * Retry valve: the first attempt at a command is checked (and blocked with
- * diagnostics if dirty). An IDENTICAL retry passes unchecked — the model
- * already got its lesson, and re-blocking the same string only spams the
- * TUI event tail and burns turns. A genuinely fixed command has a different
- * string and gets checked fresh.
+ * diagnostics if dirty). An IDENTICAL retry passes the parse and ShellCheck
+ * layers unchecked — the model already got its lesson, and re-blocking the
+ * same string only spams the TUI event tail and burns turns. A genuinely
+ * fixed command has a different string and gets checked fresh.
  *
  * The key is the whole command and every call counts, clean or blocked: only
- * a byte-identical repeat skips both layers. The counters are module state,
- * cleared on session_start and session_shutdown.
+ * a byte-identical repeat skips those two layers. The gate's own rules hold
+ * on it as well: they take no hatch. The counters are module state, cleared
+ * on session_start and session_shutdown.
  */
 const blockCounts = new Map<string, number>();
 
@@ -278,15 +302,18 @@ export default function shellGate(pi: ExtensionAPI): void {
     if (isToolCallEventType("bash", event)) {
       const cmd = event.input.command;
       if (typeof cmd !== "string" || cmd.trim().length === 0) return;
-      if (shouldPassRepeat(cmd)) return;
+      if (shouldPassRepeat(cmd)) {
+        // An identical retry has had ShellCheck's lesson; the gate's own rules hold every time.
+        const own = cfg.eslint === false ? [] : ((await eslintIssues(cmd, detectDialect(cmd))) ?? []);
+        if (own.length > 0) return { block: true, reason: formatReason("command", own, cfg.maxIssues ?? 6) };
+        return;
+      }
       if (cfg.syntaxCheck !== false) {
         const parseErr = bashParseError(cmd);
         if (parseErr) return { block: true, reason: "shell-gate: bash cannot parse this — fix before running:\n" + parseErr };
       }
-      if (cfg.shellcheck === false) return;
-      if ((cfg.skipTrivial ?? true) && isTrivial(cmd)) return;
-      const issues = await shellCheckIssues(cmd, cfg, { command: true });
-      if (issues && issues.length > 0) return { block: true, reason: formatReason("command", issues, cfg.maxIssues ?? 6) };
+      const issues = await semanticIssues(cmd, cfg, { command: true });
+      if (issues.length > 0) return { block: true, reason: formatReason("command", issues, cfg.maxIssues ?? 6) };
       return;
     }
     if (isToolCallEventType("write", event)) {
@@ -301,8 +328,7 @@ export default function shellGate(pi: ExtensionAPI): void {
         const parseErr = bashParseError(text);
         if (parseErr) return { block: true, reason: "shell-gate: " + path + " does not parse:\n" + parseErr };
       }
-      if (cfg.shellcheck === false) return;
-      const issues = await shellCheckIssues(text, cfg);
+      const issues = await semanticIssues(text, cfg);
       if (issues && issues.length > 0) return { block: true, reason: "shell-gate: " + path + "\n" + formatReason("script", issues, cfg.maxIssues ?? 6) };
     }
   });

@@ -20,8 +20,17 @@ is one turn, with SC codes in hand.
    per lint. In-process that runtime crashed after a run of back-to-back
    lints and its crash could end the agent process; in its own process every
    crash dies with the lint that caused it, which alone is skipped, silently.
+3. The gate's own rules — ESLint with the `@eslint/shell` language, in
+   process (`eslint-lint.ts`). ShellCheck takes no rule from us; a real shell
+   parser does, and a rule on the syntax tree never trips over a quoted
+   mention. One rule today: **a tmux command names its socket** (`-L <name>`,
+   `-S <path>` or a `TMUX_TMPDIR=` prefix), on commands and `.sh` writes
+   alike. A bare `tmux` lands on whichever server the environment picks, and
+   `-L default` is that same socket. Blind spots: a wrapper (`command tmux`,
+   a function defined elsewhere, `eval`) and a script-wide
+   `export TMUX_TMPDIR=` — name the socket per command instead.
 
-Both layers fail open: any internal error passes the command through.
+Every layer fails open: any internal error passes the command through.
 
 Bash commands start from a wider suppression list than `.sh` writes: the
 notes that fire on correct one-off commands (unused variables, bare globs,
@@ -41,7 +50,10 @@ safety — that is a different gate.
 
 - The model may prepend `# shellcheck disable=SCxxxx` directive lines to
   confirm an intentional pattern (plain bash comments; ShellCheck respects
-  them). The block reason lists the exact codes to use.
+  them). The block reason lists the exact codes to use, and a byte-identical
+  retry passes. The gate's own rules have neither way round: their switches
+  are `"eslint": false` in the config and, for tmux, a `TMUX_TMPDIR` already
+  set in the agent's environment.
 - `PI_SHELL_GATE=off` disables the gate for a session.
 - `~/.pi/agent/shell-gate.json` tunes thresholds — see the header of
   `index.ts` for every key.
