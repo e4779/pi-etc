@@ -20,8 +20,9 @@ for the merge.
       cases below, the fix, a changeset (patch). Every check of the CI
       passes locally. The first review confirmed both; its own finding was
       in the tests, see the next item.
-- [ ] The skeptic's review is passed: mutations are caught, and what
-      follows a submit inside one read is kept for the next read.
+- [x] The skeptic's review is passed: mutations are caught, and what
+      follows a submit inside one read is kept for the next read. On the
+      fourth review; see Notes.
 - [ ] The operator reads the text of the PR before it is sent.
 - [ ] The PR is open upstream.
 - [ ] A release carries it: the pin of `apps/riff` moves, and the
@@ -64,6 +65,31 @@ for the merge.
   `gh pr list -R toiroakr/read-multiline --state merged`.
 - Every PR gets a preview build:
   `npm i https://pkg.pr.new/@toiroakr/read-multiline@<number>`.
+
+## Notes
+
+2026-12-02, four reviews with fresh eyes, each after a round of fixes:
+
+- The first found no defect in the fix, and failed the branch on its
+  tests: two that lied, and two rules of the grammar without a test. All
+  fixed.
+- The second found two defects, both reproduced. The ESC grammar ran
+  inside a bracketed paste, so an unterminated reply, or a lone ESC before
+  the end marker, left the reader in paste mode for good. The key map was
+  a plain object, so a word such as `valueOf` was looked up on
+  `Object.prototype`. Now a string reply is one token, dropped whole;
+  inside a paste the tokenizer knows the markers only; the key map has no
+  prototype.
+- The third found the rule of the deadline breaking on two torn
+  sequences in one chunk, and lines to delete.
+- The fourth passed: no CRITICAL, 23 mutations caught, 446 tests. Two
+  tests said more than they checked; both are corrected, and each guard
+  is caught by its test.
+
+The branch is at `b21ff05`, not pushed. 56 tests are new, and 40 of them
+fail on `3665003`. Checked on a pty by the reviews, 8 of 8, and by the
+parent, 8 of 8. The texts of the issue and of the pull request are
+written and wait for the operator's reading.
 
 ## Known limits
 
