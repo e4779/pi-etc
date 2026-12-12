@@ -36,8 +36,10 @@ mid-run it would abort the task. Parameters:
 - `instructions` — what to keep and what to drop, in the model's own words.
 - `next_step` — what the model should do after the compaction.
 
-After compaction the model resumes via a followUp message carrying its next
-step and the before/after token counts. The resume fires whatever the
+After compaction the model resumes via a followUp carrying its next step and
+the before/after token counts. The resume rides an invisible custom message
+(`display: false`): the model sees it in context, the terminal stays free of a
+highlighted block. The resume fires whatever the
 compaction outcome. Aborted runs drop the pending prune. At most five
 resumes per session; after that the tool points at `/compact`.
 

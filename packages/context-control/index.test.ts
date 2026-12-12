@@ -14,7 +14,7 @@ const SETTLED = { type: "agent_settled" };
 function makeFake(commands: Array<{ name: string }> = [{ name: "pi-vcc" }]) {
 	const handlers = new Map<string, Handler[]>();
 	const tools: any[] = [];
-	const sent: string[] = [];
+	const sent: Array<{ message: any; options?: any }> = [];
 	const compactCalls: any[] = [];
 	const appendCalls: string[] = [];
 	const pi = {
@@ -26,7 +26,7 @@ function makeFake(commands: Array<{ name: string }> = [{ name: "pi-vcc" }]) {
 		},
 		registerTool: (tool: any) => tools.push(tool),
 		getCommands: () => commands,
-		sendUserMessage: async (content: string) => void sent.push(content),
+		sendMessage: async (message: any, options?: any) => void sent.push({ message, options }),
 		appendEntry: (customType: string) => void appendCalls.push(customType),
 	};
 	defaultExport(pi as unknown as ExtensionAPI);
@@ -80,7 +80,10 @@ test("agent_settled routes the sentinel and resumes on completion", async () => 
 	expect(f.compactCalls[0].customInstructions).toBe("__pi_vcc__");
 	f.compactCalls[0].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
 	expect(f.sent.length).toBe(1);
-	expect(f.sent[0]).toContain("compaction done: 41.2k → 9.1k tokens");
+	expect(f.sent[0].message.content).toContain("compaction done: 41.2k → 9.1k tokens");
+	expect(f.sent[0].message.display).toBe(false);
+	expect(f.sent[0].message.customType).toBe("context-control-resume");
+	expect(f.sent[0].options).toEqual({ triggerTurn: true, deliverAs: "followUp" });
 });
 
 test("an aborted run drops the pending prune", async () => {
@@ -99,7 +102,8 @@ test("compaction failure still resumes the model", async () => {
 	f.settle();
 	f.compactCalls[0].onError(new Error("boom"));
 	expect(f.sent.length).toBe(1);
-	expect(f.sent[0]).toContain("compaction failed (boom)");
+	expect(f.sent[0].message.content).toContain("compaction failed (boom)");
+	expect(f.sent[0].message.display).toBe(false);
 });
 
 test("the resume cap refuses after five completed resumes", async () => {

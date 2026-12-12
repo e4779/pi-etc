@@ -24,8 +24,31 @@ import { loadSettings } from "./settings.ts";
  * compaction runs at `agent_settled`, where `ctx.compact()` is safe (mid-run
  * it would abort the task, spec C2). pi-vcc takes the compaction via its
  * `__pi_vcc__` sentinel when loaded, else pi-native; the model resumes via a
- * followUp message carrying its next step.
+ * followUp carrying its next step.
  */
+
+/**
+ * The resume rides an invisible custom message (display: false) with
+ * triggerTurn: the model gets it in context, the terminal stays free of a
+ * highlighted user block (pi-vcc's invisible-continue pattern).
+ */
+function sendResume(
+	pi: ExtensionAPI,
+	nextStep: string | undefined,
+	before: number | undefined,
+	after: number | undefined,
+	vccPresent: boolean,
+	failure?: string,
+): void {
+	pi.sendMessage(
+		{
+			customType: "context-control-resume",
+			content: buildResumeMessage(nextStep, before, after, { vccPresent, failure }),
+			display: false,
+		},
+		{ triggerTurn: true, deliverAs: "followUp" },
+	);
+}
 export default function (pi: ExtensionAPI) {
 	if (!loadSettings(process.env).enabled) return;
 
@@ -122,22 +145,11 @@ export default function (pi: ExtensionAPI) {
 			}),
 			onComplete: (result) => {
 				resumes++;
-				pi.sendUserMessage(
-					buildResumeMessage(request.nextStep, result.tokensBefore, result.estimatedTokensAfter, {
-						vccPresent: routedVcc(),
-					}),
-					{ deliverAs: "followUp" },
-				);
+				sendResume(pi, request.nextStep, result.tokensBefore, result.estimatedTokensAfter, routedVcc());
 			},
 			onError: (err) => {
 				resumes++;
-				pi.sendUserMessage(
-					buildResumeMessage(request.nextStep, undefined, undefined, {
-						vccPresent: routedVcc(),
-						failure: err.message,
-					}),
-					{ deliverAs: "followUp" },
-				);
+				sendResume(pi, request.nextStep, undefined, undefined, routedVcc(), err.message);
 			},
 		});
 	});
