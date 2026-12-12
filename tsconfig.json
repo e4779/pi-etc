@@ -20,6 +20,6 @@
     "isolatedModules": true,
     "types": ["node", "bun-types"]
   },
-  "include": ["packages/whoami/**/*.ts", "packages/co-author/**/*.ts", "packages/shell-gate/**/*.ts"],
+  "include": ["packages/whoami/**/*.ts", "packages/co-author/**/*.ts", "packages/shell-gate/**/*.ts", "packages/context-control/**/*.ts"],
   "exclude": ["node_modules"]
 }
