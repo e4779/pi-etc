@@ -1,0 +1,140 @@
+import { expect, test } from "bun:test";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import defaultExport from "./index.ts";
+import { MAX_AUTO_RESUMES } from "./prune.ts";
+
+type Handler = (event: any, ctx: any) => any;
+
+const USAGE = { tokens: 41200, contextWindow: 200000, percent: 20.6 };
+const SETTLED = { type: "agent_settled" };
+
+function makeFake(commands: Array<{ name: string }> = [{ name: "pi-vcc" }]) {
+	const handlers = new Map<string, Handler[]>();
+	const tools: any[] = [];
+	const sent: string[] = [];
+	const compactCalls: any[] = [];
+	const appendCalls: string[] = [];
+	const pi = {
+		on: (event: string, handler: Handler) => {
+			const list = handlers.get(event) ?? [];
+			list.push(handler);
+			handlers.set(event, list);
+			return () => {};
+		},
+		registerTool: (tool: any) => tools.push(tool),
+		getCommands: () => commands,
+		sendUserMessage: async (content: string) => void sent.push(content),
+		appendEntry: (customType: string) => void appendCalls.push(customType),
+	};
+	defaultExport(pi as unknown as ExtensionAPI);
+	const ctx = () => ({
+		getContextUsage: () => USAGE,
+		compact: (options?: any) => void compactCalls.push(options),
+	});
+	const fire = (event: string, e: any) =>
+		(handlers.get(event) ?? []).map((h) => h(e, ctx()));
+	const execute = (params: any = {}) =>
+		tools[0].execute("call-1", params, undefined, undefined, ctx());
+	const settle = () => fire("agent_settled", { ...SETTLED, aborted: false });
+	return { handlers, tools, sent, compactCalls, appendCalls, fire, execute, settle };
+}
+
+test("the context handler tail-appends the meter note without mutating the input", () => {
+	const f = makeFake();
+	const input = [{ role: "user", content: "hi" }];
+	const result = f.fire("context", { type: "context", messages: input })[0];
+	expect(result.messages.length).toBe(2);
+	expect(result.messages[1].role).toBe("custom");
+	expect(result.messages[1].customType).toBe("context-control-meter");
+	expect(result.messages[1].display).toBe(false);
+	expect(input.length).toBe(1);
+	expect(f.sent.length).toBe(0);
+	expect(f.appendCalls.length).toBe(0);
+});
+
+test("the tool queues the prune and terminates without compacting mid-run", async () => {
+	const f = makeFake();
+	const result = await f.execute({});
+	expect(result.terminate).toBe(true);
+	expect(f.compactCalls.length).toBe(0);
+	expect(result.content[0].text).toContain("[prune_context] queued");
+});
+
+test("a second call in the same turn finds the prune already queued", async () => {
+	const f = makeFake();
+	await f.execute({});
+	const result = await f.execute({});
+	expect(result.content[0].text).toContain("already queued");
+	expect(result.terminate).toBe(true);
+	expect(f.compactCalls.length).toBe(0);
+});
+
+test("agent_settled routes the sentinel and resumes on completion", async () => {
+	const f = makeFake();
+	await f.execute({});
+	f.settle();
+	expect(f.compactCalls.length).toBe(1);
+	expect(f.compactCalls[0].customInstructions).toBe("__pi_vcc__");
+	f.compactCalls[0].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
+	expect(f.sent.length).toBe(1);
+	expect(f.sent[0]).toContain("compaction done: 41.2k → 9.1k tokens");
+});
+
+test("an aborted run drops the pending prune", async () => {
+	const f = makeFake();
+	await f.execute({});
+	f.fire("agent_settled", { ...SETTLED, aborted: true });
+	expect(f.compactCalls.length).toBe(0);
+	expect(f.sent.length).toBe(0);
+	f.settle();
+	expect(f.compactCalls.length).toBe(0);
+});
+
+test("compaction failure still resumes the model", async () => {
+	const f = makeFake();
+	await f.execute({ next_step: "fix the test" });
+	f.settle();
+	f.compactCalls[0].onError(new Error("boom"));
+	expect(f.sent.length).toBe(1);
+	expect(f.sent[0]).toContain("compaction failed (boom)");
+});
+
+test("the resume cap refuses after five completed resumes", async () => {
+	const f = makeFake();
+	for (let i = 0; i < MAX_AUTO_RESUMES; i++) {
+		await f.execute({});
+		f.settle();
+		f.compactCalls[i].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
+	}
+	const result = await f.execute({});
+	expect(result.content[0].text).toContain("resume cap reached");
+	expect(result.terminate).toBeUndefined();
+	f.settle();
+	expect(f.compactCalls.length).toBe(MAX_AUTO_RESUMES);
+});
+
+test("session_start resets pending and the resume counter", async () => {
+	const f = makeFake();
+	await f.execute({});
+	f.fire("session_start", { type: "session_start" });
+	f.settle();
+	expect(f.compactCalls.length).toBe(0);
+	for (let i = 0; i < MAX_AUTO_RESUMES; i++) {
+		await f.execute({});
+		f.settle();
+		f.compactCalls[i].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
+	}
+	const result = await f.execute({});
+	expect(result.content[0].text).toContain("resume cap reached");
+});
+
+test("without pi-vcc the settle path routes native instructions or none", async () => {
+	const f = makeFake([]);
+	await f.execute({ instructions: "keep the API contract" });
+	f.settle();
+	expect(f.compactCalls[0].customInstructions).toContain("keep the API contract");
+	const g = makeFake([]);
+	await g.execute({});
+	g.settle();
+	expect(g.compactCalls[0].customInstructions).toBeUndefined();
+});

@@ -1,15 +1,41 @@
+import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { buildMeterNote } from "./meter.ts";
+import {
+	MAX_AUTO_RESUMES,
+	buildResumeMessage,
+	buildToolResultText,
+	routeInstructions,
+	type PendingPrune,
+	type PruneParams,
+} from "./prune.ts";
 import { loadSettings } from "./settings.ts";
 
 /**
- * context-control — show the model its own context usage.
+ * context-control — show the model its own context usage and let it trigger
+ * compaction at task boundaries.
  *
- * The meter rides pi's `context` hook as a request-only, tail-appended
- * custom message: never written to the session, cached prefix untouched.
- * Signal-only (spec A1): it says where the model stands, never what to do.
+ * The meter rides pi's `context` hook as a request-only, tail-appended custom
+ * message: never written to the session, cached prefix untouched. Signal-only
+ * (spec A1): it says where the model stands, never what to do.
+ *
+ * `prune_context` queues a prune and ends the batch with `terminate: true`;
+ * compaction runs at `agent_settled`, where `ctx.compact()` is safe (mid-run
+ * it would abort the task, spec C2). pi-vcc takes the compaction via its
+ * `__pi_vcc__` sentinel when loaded, else pi-native; the model resumes via a
+ * followUp message carrying its next step.
  */
 export default function (pi: ExtensionAPI) {
+	let pending: PendingPrune | null = null;
+	let resumes = 0;
+
+	const vccPresent = () => pi.getCommands().some((c) => c.name === "pi-vcc");
+
+	pi.on("session_start", () => {
+		pending = null;
+		resumes = 0;
+	});
+
 	pi.on("context", (event, ctx) => {
 		const settings = loadSettings(process.env);
 		if (!settings.enabled) return;
@@ -27,5 +53,84 @@ export default function (pi: ExtensionAPI) {
 				},
 			],
 		};
+	});
+
+	pi.registerTool({
+		name: "prune_context",
+		label: "Prune context",
+		description:
+			"Queue a context compaction for the end of this turn. Use at task boundaries when the context meter shows the window filling. The prune runs after the turn settles and you are resumed automatically with your next step.",
+		parameters: Type.Object({
+			instructions: Type.Optional(Type.String()),
+			next_step: Type.Optional(Type.String()),
+		}),
+		async execute(_toolCallId, params: PruneParams, _signal, _onUpdate, ctx) {
+			if (resumes >= MAX_AUTO_RESUMES) {
+				return {
+					content: [
+						{
+							type: "text" as const,
+							text: `[prune_context] resume cap reached (${MAX_AUTO_RESUMES} per session); compact manually with /compact.`,
+						},
+					],
+					details: undefined,
+				};
+			}
+			if (pending) {
+				return {
+					content: [
+						{
+							type: "text" as const,
+							text: "[prune_context] a prune is already queued for this turn.",
+						},
+					],
+					details: undefined,
+					terminate: true,
+				};
+			}
+			pending = { instructions: params.instructions, nextStep: params.next_step };
+			return {
+				content: [
+					{
+						type: "text" as const,
+						text: buildToolResultText(ctx.getContextUsage(), vccPresent()),
+					},
+				],
+				details: undefined,
+				terminate: true,
+			};
+		},
+	});
+
+	pi.on("agent_settled", (event, ctx) => {
+		if (!pending || event.aborted) {
+			pending = null;
+			return;
+		}
+		const request = pending;
+		pending = null;
+		const settings = loadSettings(process.env);
+		ctx.compact({
+			customInstructions: routeInstructions(settings.engine, vccPresent(), request),
+			onComplete: (result) => {
+				resumes++;
+				pi.sendUserMessage(
+					buildResumeMessage(request.nextStep, result.tokensBefore, result.estimatedTokensAfter, {
+						vccPresent: vccPresent(),
+					}),
+					{ deliverAs: "followUp" },
+				);
+			},
+			onError: (err) => {
+				resumes++;
+				pi.sendUserMessage(
+					buildResumeMessage(request.nextStep, undefined, undefined, {
+						vccPresent: vccPresent(),
+						failure: err.message,
+					}),
+					{ deliverAs: "followUp" },
+				);
+			},
+		});
 	});
 }
