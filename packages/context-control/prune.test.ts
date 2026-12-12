@@ -51,6 +51,24 @@ test("resume message carries the next step and the recall hint", () => {
 	);
 });
 
+test("resume message appends the handoff after the next step", () => {
+	expect(
+		buildResumeMessage("fix the test", 41200, 9100, { vccPresent: true, handoff: "Decided: X" }),
+	).toBe(
+		"[context-control] compaction done: 41.2k → 9.1k tokens. Pruned content stays searchable via vcc_recall. Continue with: fix the test. Your note from before compaction: Decided: X.",
+	);
+});
+
+test("resume message drops the handoff on failure", () => {
+	expect(
+		buildResumeMessage("fix the test", undefined, undefined, {
+			vccPresent: true,
+			failure: "boom",
+			handoff: "Decided: X",
+		}),
+	).not.toContain("Your note");
+});
+
 test("resume message reports failure and unchanged context", () => {
 	expect(
 		buildResumeMessage("fix the test", undefined, undefined, {

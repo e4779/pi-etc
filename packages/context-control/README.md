@@ -34,6 +34,10 @@ prune, ends the batch with `terminate: true`, and compaction runs at
 mid-run it would abort the task. Parameters:
 
 - `next_step` — what the model should do after the compaction.
+- `handoff` — a short note the model writes for its post-compaction self: decisions
+  with reasons, open blockers, rejected approaches (max 600 chars). One hop: on the
+  pi-vcc route it drops out of context at the next cut, so the tool description tells
+  the model to carry forward what still matters.
 
 After compaction the model resumes via a followUp carrying its next step, and
 the user sees a short toast with the before/after token counts. The resume

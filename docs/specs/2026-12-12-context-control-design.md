@@ -129,7 +129,13 @@ package has no pi-fabric integration — see C6.
 - B2. `prune_context` schema: parameters (instructions? keep? next_step?), result text
   (stats + recall hint), resume cap per session (pi-fuel-gauge uses five). Settled
   2026-12-12: `next_step` only; the result text stays model-facing (stats only); the
-  recall hint lives in the resume message and a post-compaction toast.
+  recall hint lives in the resume message and a post-compaction toast. Settled later
+  the same day: `handoff` (maxLength 600) — a model-authored note to its post-compaction
+  self (Decided/Open/Avoid, no next steps), delivered in the resume as "Your note from
+  before compaction"; one hop on the pi-vcc route (custom-role messages drop at the next
+  cut), contract stated in the tool description; never fed to native customInstructions;
+  dropped on the failure resume. Skeptic-reviewed (run 84e84094): right layer, the
+  amendments above close the findings.
 - B3. File layout: `packages/context-control/{index.ts,meter.ts,prune.ts}` plus tests
   in repo style.
 - B4. Final package name and initial version.

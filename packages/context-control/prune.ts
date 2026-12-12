@@ -8,10 +8,12 @@ export const MAX_AUTO_RESUMES = 5;
 
 export interface PruneParams {
 	next_step?: string;
+	handoff?: string;
 }
 
 export interface PendingPrune {
 	nextStep?: string;
+	handoff?: string;
 }
 
 const NATIVE_BASE =
@@ -68,8 +70,15 @@ export function buildResumeMessage(
 	nextStep: string | undefined,
 	before: number | undefined,
 	after: number | undefined,
-	opts: { vccPresent: boolean; failure?: string },
+	opts: { vccPresent: boolean; failure?: string; handoff?: string },
 ): string {
 	const next = nextStep ? ` Continue with: ${nextStep}.` : "";
-	return `${buildCompactionNote(before, after, opts)}${next}`;
+	// shortcut: one hop on the pi-vcc route — the next cut drops custom-role messages,
+	// so the handoff survives a single compaction; the durable alternative is pi-vcc
+	// preserving a designated note type (out of scope).
+	const handoff =
+		opts.failure === undefined && opts.handoff !== undefined
+			? ` Your note from before compaction: ${opts.handoff}.`
+			: "";
+	return `${buildCompactionNote(before, after, opts)}${next}${handoff}`;
 }

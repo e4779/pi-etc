@@ -94,6 +94,34 @@ test("agent_settled routes the sentinel and resumes on completion", async () => 
 	expect(f.toasts[0].message).toContain("vcc_recall");
 });
 
+test("the resume carries the handoff after the next step", async () => {
+	const f = makeFake();
+	await f.execute({ next_step: "write tests", handoff: "Decided: X because Y" });
+	f.settle();
+	f.compactCalls[0].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
+	const text: string = f.sent[0].message.content;
+	expect(text).toContain("Continue with: write tests.");
+	expect(text).toContain("Your note from before compaction: Decided: X because Y");
+	expect(text.indexOf("Your note")).toBeGreaterThan(text.indexOf("Continue with:"));
+});
+
+test("the failure resume drops the handoff", async () => {
+	const f = makeFake();
+	await f.execute({ next_step: "fix", handoff: "Decided: keep" });
+	f.settle();
+	f.compactCalls[0].onError(new Error("boom"));
+	expect(f.sent[0].message.content).toContain("compaction failed (boom)");
+	expect(f.sent[0].message.content).not.toContain("Your note");
+});
+
+test("the native instructions stay without the handoff", async () => {
+	const f = makeFake([]);
+	await f.execute({ next_step: "finish", handoff: "Decided: Z" });
+	f.settle();
+	expect(f.compactCalls[0].customInstructions).not.toContain("Decided: Z");
+	expect(f.compactCalls[0].customInstructions).toContain("Next step after compaction: finish.");
+});
+
 test("an aborted run drops the pending prune", async () => {
 	const f = makeFake();
 	await f.execute({});
