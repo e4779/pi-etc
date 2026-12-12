@@ -37,8 +37,7 @@ package has no pi-fabric integration — see C6.
   whatever the compaction outcome (C2).
 - G3. Engine routing: pi-vcc present → `__pi_vcc__` sentinel; otherwise pi-native
   `ctx.compact`. Overridable via settings. The sentinel matches by strict equality and
-  carries no agent instructions: the `keep`/`instructions` parameters feed the resume
-  text and the pi-native path only.
+  carries no agent instructions.
 - G4. Small and publishable: ~150–200 LOC plus tests; repo conventions (gate, OIDC
   publish, Conventional Commits).
 
@@ -117,6 +116,10 @@ package has no pi-fabric integration — see C6.
   model, safe commit time from the host — but the package works without fabric.
 - Under pi-fabric the tool coexists if the user surfaces it via `foreground.tools`; it
   never claims compaction ownership.
+- The `instructions` parameter is removed: dead on the pi-vcc route (strict-equality
+  sentinel), misleading elsewhere. The recall hint moved out of the tool result into
+  the resume message and a post-compaction toast. No system-prompt injection: the tool
+  description already carries the trigger.
 
 ## Left to the builder
 
@@ -124,7 +127,9 @@ package has no pi-fabric integration — see C6.
   prefix preserved) versus appending to the last tool result (pi-freehand's pattern,
   which persists). Constraint either way: never persisted, cache-safe.
 - B2. `prune_context` schema: parameters (instructions? keep? next_step?), result text
-  (stats + recall hint), resume cap per session (pi-fuel-gauge uses five).
+  (stats + recall hint), resume cap per session (pi-fuel-gauge uses five). Settled
+  2026-12-12: `next_step` only; the result text stays model-facing (stats only); the
+  recall hint lives in the resume message and a post-compaction toast.
 - B3. File layout: `packages/context-control/{index.ts,meter.ts,prune.ts}` plus tests
   in repo style.
 - B4. Final package name and initial version.

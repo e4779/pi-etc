@@ -17,6 +17,7 @@ function makeFake(commands: Array<{ name: string }> = [{ name: "pi-vcc" }]) {
 	const sent: Array<{ message: any; options?: any }> = [];
 	const compactCalls: any[] = [];
 	const appendCalls: string[] = [];
+	const toasts: Array<{ message: string; type?: string }> = [];
 	const pi = {
 		on: (event: string, handler: Handler) => {
 			const list = handlers.get(event) ?? [];
@@ -33,13 +34,16 @@ function makeFake(commands: Array<{ name: string }> = [{ name: "pi-vcc" }]) {
 	const ctx = () => ({
 		getContextUsage: () => USAGE,
 		compact: (options?: any) => void compactCalls.push(options),
+		ui: {
+			notify: (message: string, type?: string) => void toasts.push({ message, type }),
+		},
 	});
 	const fire = (event: string, e: any) =>
 		(handlers.get(event) ?? []).map((h) => h(e, ctx()));
 	const execute = (params: any = {}) =>
 		tools[0].execute("call-1", params, undefined, undefined, ctx());
 	const settle = () => fire("agent_settled", { ...SETTLED, aborted: false });
-	return { handlers, tools, sent, compactCalls, appendCalls, fire, execute, settle };
+	return { handlers, tools, sent, compactCalls, appendCalls, toasts, fire, execute, settle };
 }
 
 test("the context handler tail-appends the meter note without mutating the input", () => {
@@ -61,6 +65,7 @@ test("the tool queues the prune and terminates without compacting mid-run", asyn
 	expect(result.terminate).toBe(true);
 	expect(f.compactCalls.length).toBe(0);
 	expect(result.content[0].text).toContain("[prune_context] queued");
+	expect(result.content[0].text).not.toContain("vcc_recall");
 });
 
 test("a second call in the same turn finds the prune already queued", async () => {
@@ -84,6 +89,9 @@ test("agent_settled routes the sentinel and resumes on completion", async () => 
 	expect(f.sent[0].message.display).toBe(false);
 	expect(f.sent[0].message.customType).toBe("context-control-resume");
 	expect(f.sent[0].options).toEqual({ triggerTurn: true, deliverAs: "followUp" });
+	expect(f.toasts.length).toBe(1);
+	expect(f.toasts[0].message).toContain("compaction done: 41.2k → 9.1k tokens");
+	expect(f.toasts[0].message).toContain("vcc_recall");
 });
 
 test("an aborted run drops the pending prune", async () => {
@@ -104,6 +112,7 @@ test("compaction failure still resumes the model", async () => {
 	expect(f.sent.length).toBe(1);
 	expect(f.sent[0].message.content).toContain("compaction failed (boom)");
 	expect(f.sent[0].message.display).toBe(false);
+	expect(f.toasts[0].message).toContain("compaction failed");
 });
 
 test("the resume cap refuses after five completed resumes", async () => {
@@ -140,15 +149,11 @@ test("session_start resets pending and a saturated resume counter", async () => 
 	expect(f.compactCalls.length).toBe(MAX_AUTO_RESUMES + 1);
 });
 
-test("without pi-vcc the settle path routes native instructions or none", async () => {
+test("without pi-vcc the settle path routes native base instructions", async () => {
 	const f = makeFake([]);
-	await f.execute({ instructions: "keep the API contract" });
+	await f.execute({});
 	f.settle();
-	expect(f.compactCalls[0].customInstructions).toContain("keep the API contract");
-	const g = makeFake([]);
-	await g.execute({});
-	g.settle();
-	expect(g.compactCalls[0].customInstructions).toBeUndefined();
+	expect(f.compactCalls[0].customInstructions).toContain("Preserve:");
 });
 
 test("the native settle path carries next_step into the instructions", async () => {
@@ -183,8 +188,11 @@ test("the recall hint follows the routed engine, not mere presence", async () =>
 	process.env.PI_CONTEXT_CONTROL_CONFIG = cfg;
 	try {
 		const f = makeFake();
-		const result = await f.execute({});
-		expect(result.content[0].text).not.toContain("vcc_recall");
+		await f.execute({});
+		f.settle();
+		f.compactCalls[0].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
+		expect(f.sent[0].message.content).not.toContain("vcc_recall");
+		expect(f.toasts[0].message).not.toContain("vcc_recall");
 	} finally {
 		if (prev === undefined) delete process.env.PI_CONTEXT_CONTROL_CONFIG;
 		else process.env.PI_CONTEXT_CONTROL_CONFIG = prev;

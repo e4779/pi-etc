@@ -33,13 +33,12 @@ prune, ends the batch with `terminate: true`, and compaction runs at
 `agent_settled` — the one moment where `ctx.compact()` is safe, because
 mid-run it would abort the task. Parameters:
 
-- `instructions` — what to keep and what to drop, in the model's own words.
 - `next_step` — what the model should do after the compaction.
 
-After compaction the model resumes via a followUp carrying its next step and
-the before/after token counts. The resume rides an invisible custom message
-(`display: false`): the model sees it in context, the terminal stays free of a
-highlighted block. The resume fires whatever the
+After compaction the model resumes via a followUp carrying its next step, and
+the user sees a short toast with the before/after token counts. The resume
+rides an invisible custom message (`display: false`): the model sees it in
+context, the terminal stays free of a highlighted block. The resume fires whatever the
 compaction outcome. Aborted runs drop the pending prune. At most five
 resumes per session; after that the tool points at `/compact`.
 
@@ -50,9 +49,8 @@ Compaction is routed, not owned:
 1. **pi-vcc present** (the `/pi-vcc` command is registered) → pi-vcc takes
    the compaction via its `__pi_vcc__` sentinel. Algorithmic, no LLM calls,
    and the pruned content stays searchable.
-2. **Otherwise** → pi-native `ctx.compact` with an LLM summary. `instructions`
-   and `next_step` become its custom instructions; with neither, pi's default
-   summary prompt runs.
+2. **Otherwise** → pi-native `ctx.compact` with an LLM summary; the custom
+   instructions say what to preserve and carry the model's `next_step`.
 
 The settings `engine` field overrides detection: `"auto"` (default),
 `"pi-vcc"` (native fallback when pi-vcc is absent), `"pi-native"` (never the
@@ -74,7 +72,8 @@ Missing or malformed file → defaults (on, auto). Environment:
 ## Recall
 
 With pi-vcc, pruned content stays searchable via `vcc_recall` — compaction is
-not deletion. The tool result and the resume message both say so.
+not deletion. The resume message and the post-compaction toast both say so;
+the tool result stays terse and model-facing.
 
 ## pi-fabric
 

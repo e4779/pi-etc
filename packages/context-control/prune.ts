@@ -7,12 +7,10 @@ export const PI_VCC_SENTINEL = "__pi_vcc__";
 export const MAX_AUTO_RESUMES = 5;
 
 export interface PruneParams {
-	instructions?: string;
 	next_step?: string;
 }
 
 export interface PendingPrune {
-	instructions?: string;
 	nextStep?: string;
 }
 
@@ -30,35 +28,40 @@ export function usesVcc(
 export function routeInstructions(
 	engine: ContextControlSettings["engine"],
 	vccPresent: boolean,
-	params: PruneParams,
-): string | undefined {
+	nextStep?: string,
+): string {
 	if (usesVcc(engine, vccPresent)) {
 		return PI_VCC_SENTINEL;
 	}
-	return buildNativeInstructions(params.instructions, params.next_step);
+	return buildNativeInstructions(nextStep);
 }
 
-export function buildNativeInstructions(
-	instructions?: string,
-	nextStep?: string,
-): string | undefined {
-	if (!instructions && !nextStep) return undefined;
-	let text = NATIVE_BASE;
-	if (instructions) text += ` Agent priorities: ${instructions}.`;
-	if (nextStep) text += ` Next step after compaction: ${nextStep}.`;
-	return text;
+export function buildNativeInstructions(nextStep?: string): string {
+	return `${NATIVE_BASE}${nextStep ? ` Next step after compaction: ${nextStep}.` : ""}`;
 }
 
-export function buildToolResultText(
-	usage: ContextUsage | undefined,
-	vccPresent: boolean,
-): string {
+export function buildToolResultText(usage: ContextUsage | undefined): string {
 	const stats =
 		usage && usage.tokens !== null
 			? `ctx ${fmt(usage.tokens)} / ${fmt(usage.contextWindow)}, ${usage.percent?.toFixed(1) ?? "?"}%`
 			: "ctx unknown";
-	const recall = vccPresent ? " Pruned content stays searchable via vcc_recall." : "";
-	return `[prune_context] queued (${stats}): compaction runs when this turn settles; you will be resumed automatically.${recall}`;
+	return `[prune_context] queued (${stats}): compaction runs when this turn settles; you will be resumed automatically.`;
+}
+
+/** Operator-facing line: compaction outcome plus the recall hint when pi-vcc is routed. */
+export function buildCompactionNote(
+	before: number | undefined,
+	after: number | undefined,
+	opts: { vccPresent: boolean; failure?: string },
+): string {
+	if (opts.failure)
+		return `[context-control] compaction failed (${opts.failure}); context unchanged.`;
+	const stats =
+		before !== undefined && after !== undefined
+			? `: ${fmt(before)} → ${fmt(after)} tokens`
+			: "";
+	const recall = opts.vccPresent ? " Pruned content stays searchable via vcc_recall." : "";
+	return `[context-control] compaction done${stats}.${recall}`;
 }
 
 export function buildResumeMessage(
@@ -67,14 +70,6 @@ export function buildResumeMessage(
 	after: number | undefined,
 	opts: { vccPresent: boolean; failure?: string },
 ): string {
-	const head = opts.failure
-		? `[context-control] compaction failed (${opts.failure}); context unchanged.`
-		: `[context-control] compaction done${
-				before !== undefined && after !== undefined
-					? `: ${fmt(before)} → ${fmt(after)} tokens`
-					: ""
-			}.`;
 	const next = nextStep ? ` Continue with: ${nextStep}.` : "";
-	const recall = opts.vccPresent ? " Pruned content stays searchable via vcc_recall." : "";
-	return `${head}${next}${recall}`;
+	return `${buildCompactionNote(before, after, opts)}${next}`;
 }

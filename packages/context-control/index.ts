@@ -3,6 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { buildMeterNote } from "./meter.ts";
 import {
 	MAX_AUTO_RESUMES,
+	buildCompactionNote,
 	buildResumeMessage,
 	buildToolResultText,
 	routeInstructions,
@@ -89,7 +90,6 @@ export default function (pi: ExtensionAPI) {
 		description:
 			"Queue a context compaction for the end of this turn. Use at task boundaries when the context meter shows the window filling. The prune runs after the turn settles and you are resumed automatically with your next step.",
 		parameters: Type.Object({
-			instructions: Type.Optional(Type.String()),
 			next_step: Type.Optional(Type.String()),
 		}),
 		async execute(_toolCallId, params: PruneParams, _signal, _onUpdate, ctx) {
@@ -116,12 +116,12 @@ export default function (pi: ExtensionAPI) {
 					terminate: true,
 				};
 			}
-			pending = { instructions: params.instructions, nextStep: params.next_step };
+			pending = { nextStep: params.next_step };
 			return {
 				content: [
 					{
 						type: "text" as const,
-						text: buildToolResultText(ctx.getContextUsage(), routedVcc()),
+						text: buildToolResultText(ctx.getContextUsage()),
 					},
 				],
 				details: undefined,
@@ -139,17 +139,27 @@ export default function (pi: ExtensionAPI) {
 		pending = null;
 		const settings = loadSettings(process.env);
 		ctx.compact({
-			customInstructions: routeInstructions(settings.engine, vccPresent(), {
-				instructions: request.instructions,
-				next_step: request.nextStep,
-			}),
+			customInstructions: routeInstructions(settings.engine, vccPresent(), request.nextStep),
 			onComplete: (result) => {
 				resumes++;
 				sendResume(pi, request.nextStep, result.tokensBefore, result.estimatedTokensAfter, routedVcc());
+				ctx.ui.notify(
+					buildCompactionNote(result.tokensBefore, result.estimatedTokensAfter, {
+						vccPresent: routedVcc(),
+					}),
+					"info",
+				);
 			},
 			onError: (err) => {
 				resumes++;
 				sendResume(pi, request.nextStep, undefined, undefined, routedVcc(), err.message);
+				ctx.ui.notify(
+					buildCompactionNote(undefined, undefined, {
+						vccPresent: routedVcc(),
+						failure: err.message,
+					}),
+					"error",
+				);
 			},
 		});
 	});
