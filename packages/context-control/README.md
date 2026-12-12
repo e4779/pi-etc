@@ -89,7 +89,7 @@ hook is engine-agnostic). Fabric users' native compaction path remains
 From this repository:
 
 ```
-pi install path:./packages/context-control
+pi install ./packages/context-control
 ```
 
 Or as a git dependency: `@e4779/pi-context-control` from
