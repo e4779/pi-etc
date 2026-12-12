@@ -1,6 +1,6 @@
 # Context Control — design
 
-Date: 2026-12-12 · Status: draft, builder check pending
+Date: 2026-12-12 · Status: draft, builder check done, pending operator approval
 Target: new package `packages/context-control` in this repo, published as `@e4779/pi-context-control`
 
 ## Intent and why
@@ -24,8 +24,8 @@ the harness decides when. Ecosystem state:
   compaction is user-command (`/pi-vcc`) or threshold-driven.
 
 Goal: give the agent signal and means — the agent decides when and whether to compress;
-an engine compresses. Engine-agnostic: pi-vcc (algorithmic), pi-native (LLM summary),
-pi-fabric.
+an engine compresses. Engines: pi-vcc (algorithmic) and pi-native (LLM summary). The
+package has no pi-fabric integration — see C6.
 
 ## Goals
 
@@ -44,7 +44,9 @@ pi-fabric.
 
 ## Non-goals
 
-- N1. No new compaction engine — pi-vcc, pi-native, pi-fabric do the compressing.
+- N1. No new compaction engine — pi-vcc and pi-native do the compressing. pi-fabric may
+  act as the compaction engine through its own hooks when present, but the package
+  carries no fabric-specific code or claims.
 - N2. No git checkpoint / resume verification (pi-fuel-gauge's extra layer; add later
   if the resume pattern proves it necessary).
 - N3. No selective folding / unfold (Accordion's territory).
@@ -76,12 +78,15 @@ pi-fabric.
 - C4. This repo is public: no machine names, paths, addresses, proxies, or working
   identities in files or commit messages.
 - C5. Peer dependency `@earendil-works/pi-coding-agent: *`; Node ≥ 22.19.
-- C6. pi-fabric hides model tools by default (`fullCodeMode: true`: `fabric_exec` is the
-  only declared tool unless `foreground.tools` names others), ships its own compaction
-  primitive (`fabric_exec compact.request`) at the same `agent_settled` boundary, and has
-  an owner-claim protocol (`pi-fabric:compaction-owner:v1`). Under Fabric the meter still
-  runs (the `context` hook is engine-agnostic); the tool's relationship to Fabric is an
-  open operator decision.
+- C6. The package has no connection to pi-fabric. The trigger pattern follows pi-fabric's
+  `compact.request` (advisory request, commit at `agent_settled`, resume afterwards), but
+  the implementation is plain pi and works without fabric. pi-fabric hides model tools by
+  default (`fullCodeMode: true`: `fabric_exec` is the only declared tool unless
+  `foreground.tools` names others), so under Fabric the tool is invisible unless the user
+  surfaces it; if surfaced, it coexists — the owner-claim protocol
+  (`pi-fabric:compaction-owner:v1`) is not touched. The meter still runs under Fabric (the
+  `context` hook is engine-agnostic). Fabric users' native compaction path remains
+  `compact.request`.
 
 ## Approaches
 
@@ -107,6 +112,11 @@ pi-fabric.
 - Standalone package (pi-recall pattern), not embedded into pi-vcc.
 - Meter is signal-only, Freehand-style: tell the model where it stands, never what to
   do about it.
+- No connection to pi-fabric: no dependency, no fabric-specific code. The tool's behavior
+  is modeled on pi-fabric's `compact.request` — request time and instructions from the
+  model, safe commit time from the host — but the package works without fabric.
+- Under pi-fabric the tool coexists if the user surfaces it via `foreground.tools`; it
+  never claims compaction ownership.
 
 ## Left to the builder
 
