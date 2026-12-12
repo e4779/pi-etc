@@ -226,16 +226,19 @@ fi
 # with a green lint. Entries and directory names carry no spaces.
 skills_pkg="$ROOT/packages/skills"
 if [ -f "$skills_pkg/package.json" ]; then
-	manifest_issues=$(node -e '
+	# the dir travels via env, not argv: on hosts where `node` is a bun-based
+	# shim, `bun -e` drops positional arguments (argv carries only the runtime
+	# path); env vars are honored by both runtimes
+	manifest_issues=$(PI_LINT_SKILLS_DIR="$skills_pkg" node -e '
 		const fs = require("node:fs"), path = require("node:path");
-		const dir = process.argv[1];
+		const dir = process.env.PI_LINT_SKILLS_DIR;
 		const listed = (JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).pi || {}).skills || [];
 		for (const entry of listed) {
 			if (!fs.existsSync(path.join(dir, entry, "SKILL.md"))) console.log("missing:" + entry);
 		}
 		for (const name of fs.readdirSync(dir)) {
 			if (fs.existsSync(path.join(dir, name, "SKILL.md")) && !listed.includes("./" + name)) console.log("unlisted:" + name);
-		}' "$skills_pkg")
+		}')
 	for issue in $manifest_issues; do
 		case $issue in
 		missing:*) fail "pi.skills entry '${issue#missing:}' has no SKILL.md" ;;
