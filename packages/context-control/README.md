@@ -1,0 +1,86 @@
+# context-control
+
+Shows the model its own context usage on every request and lets it trigger
+compaction on demand. Freehand's insight in one line: the model should curate
+its own context — the harness only supplies the meter.
+
+## What it does
+
+**The meter.** Every model request gets one tail-appended custom message:
+
+```
+[context] 41.2k / 200.0k tokens (20.6%) · from the last reply; newest tool
+results may not be counted.
+```
+
+It rides pi's `context` hook, so it is request-only — never written to the
+session file, and the cached prompt prefix survives. Signal-only: the note
+says where the model stands, never what to do about it. When usage is unknown
+(right after a compaction, before the next reply) the note says so.
+
+**`prune_context`.** A tool the model calls at task boundaries. It queues a
+prune, ends the batch with `terminate: true`, and compaction runs at
+`agent_settled` — the one moment where `ctx.compact()` is safe, because
+mid-run it would abort the task. Parameters:
+
+- `instructions` — what to keep and what to drop, in the model's own words.
+- `next_step` — what the model should do after the compaction.
+
+After compaction the model resumes via a followUp message carrying its next
+step and the before/after token counts. The resume fires whatever the
+compaction outcome. Aborted runs drop the pending prune. At most five
+resumes per session; after that the tool points at `/compact`.
+
+## Engine routing
+
+Compaction is routed, not owned:
+
+1. **pi-vcc present** (the `/pi-vcc` command is registered) → pi-vcc takes
+   the compaction via its `__pi_vcc__` sentinel. Algorithmic, no LLM calls,
+   and the pruned content stays searchable.
+2. **Otherwise** → pi-native `ctx.compact` with an LLM summary. `instructions`
+   and `next_step` become its custom instructions; with neither, pi's default
+   summary prompt runs.
+
+The settings `engine` field overrides detection: `"auto"` (default),
+`"pi-vcc"` (native fallback when pi-vcc is absent), `"pi-native"` (never the
+sentinel).
+
+## Settings
+
+`~/.pi/agent/context-control.json`:
+
+```json
+{ "enabled": true, "engine": "auto" }
+```
+
+Missing or malformed file → defaults (on, auto). Environment:
+
+- `PI_CONTEXT_CONTROL_CONFIG` — alternate config path.
+- `PI_CONTEXT_CONTROL=off` — kill switch; silences the meter.
+
+## Recall
+
+With pi-vcc, pruned content stays searchable via `vcc_recall` — compaction is
+not deletion. The tool result and the resume message both say so.
+
+## pi-fabric
+
+No integration, by design. The tool is plain pi and works without fabric.
+pi-fabric hides model tools by default (`fullCodeMode: true`), so under
+Fabric the tool is invisible unless the user surfaces it via
+`foreground.tools`; if surfaced, it coexists — the compaction owner-claim
+protocol is not touched. The meter still runs under Fabric (the `context`
+hook is engine-agnostic). Fabric users' native compaction path remains
+`compact.request`.
+
+## Install
+
+From this repository:
+
+```
+pi install path:./packages/context-control
+```
+
+Or as a git dependency: `@e4779/pi-context-control` from
+`github.com/e4779/pi-etc`.
