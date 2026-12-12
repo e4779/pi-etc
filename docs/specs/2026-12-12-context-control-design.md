@@ -31,10 +31,14 @@ pi-fabric.
 
 - G1. Model-visible meter: context stats on every request, request-only — never saved
   to the session, appended at the tail so the cached prefix survives.
-- G2. `prune_context` tool: agent-triggered compaction, deferred to an idle-safe point,
-  with automatic resume after completion (followUp user message carrying state).
+- G2. `prune_context` tool: agent-triggered compaction. The tool returns `terminate:
+  true`, compaction runs at `agent_settled`, and the model resumes via a followUp user
+  message carrying state. A pending prune is dropped on an aborted run; the resume fires
+  whatever the compaction outcome (C2).
 - G3. Engine routing: pi-vcc present → `__pi_vcc__` sentinel; otherwise pi-native
-  `ctx.compact`. Overridable via settings.
+  `ctx.compact`. Overridable via settings. The sentinel matches by strict equality and
+  carries no agent instructions: the `keep`/`instructions` parameters feed the resume
+  text and the pi-native path only.
 - G4. Small and publishable: ~150–200 LOC plus tests; repo conventions (gate, OIDC
   publish, Conventional Commits).
 
@@ -61,9 +65,10 @@ pi-fabric.
   onComplete, onError})` exist in tool context. `ctx.navigateTree` is command-context
   only and rejects while an agent response is active → a model-driven `/tree` bridge is
   not available from a tool.
-- C2. A model-called tool executes while pi is busy; pi ignores `ctx.compact()` in that
-  state (pi-fuel-gauge's documented lesson). The trigger must defer to an idle-safe
-  point.
+- C2. pi 1.10's `AgentSession.compact()` begins with `await this.abort()` and never
+  retries the interrupted turn: called mid-run it kills the task, it is not ignored
+  (pi-fuel-gauge's "pi ignores it" note is outdated for 1.10). The trigger must end its
+  batch and compact at `agent_settled` — pi's documented tool-to-settle pattern.
 - C3. pi-vcc sentinel `__pi_vcc__` (`PI_VCC_COMPACT_INSTRUCTION`) is an established
   convention between pi-vcc and pi-fabric (pi-fabric docs/compaction.md#pi-vcc-precedence).
   pi-vcc also has an `overrideDefaultCompaction` setting that makes it take all
@@ -71,6 +76,12 @@ pi-fabric.
 - C4. This repo is public: no machine names, paths, addresses, proxies, or working
   identities in files or commit messages.
 - C5. Peer dependency `@earendil-works/pi-coding-agent: *`; Node ≥ 22.19.
+- C6. pi-fabric hides model tools by default (`fullCodeMode: true`: `fabric_exec` is the
+  only declared tool unless `foreground.tools` names others), ships its own compaction
+  primitive (`fabric_exec compact.request`) at the same `agent_settled` boundary, and has
+  an owner-claim protocol (`pi-fabric:compaction-owner:v1`). Under Fabric the meter still
+  runs (the `context` hook is engine-agnostic); the tool's relationship to Fabric is an
+  open operator decision.
 
 ## Approaches
 
