@@ -15,15 +15,17 @@
  *      process, one per lint. Catches word splitting, unquoted variables,
  *      rm -rf on empty variables.
  *   3. The gate's own rules, on ESLint with the @eslint/shell language, in
- *      process (eslint-lint.ts). Today one rule: a tmux command names its
- *      socket. These rules answer for themselves: minSeverity and the SC
- *      suppression lists do not reach them.
+ *      process (eslint-lint.ts). Today two rules: a tmux command names its
+ *      socket, and find does not root at `/` or the home. These rules answer
+ *      for themselves: minSeverity and the SC suppression lists do not reach
+ *      them.
  *
  * Blocked calls return { block: true, reason }. Escape hatch for ShellCheck
  * notes: prepend a "# shellcheck disable=SCxxxx" directive line (a plain bash
  * comment, respected by ShellCheck) to confirm an intentional pattern. The
  * gate's own rules take no directive; their switches are the "eslint" config
- * key and, for tmux, a TMUX_TMPDIR already set in the environment. User
+ * key, for tmux a TMUX_TMPDIR already set in the environment, and for find
+ * the "findWholeRoot" key. User
  * "!"-bash is a different event (user_bash) and is never gated.
  *
  * Config: ~/.pi/agent/shell-gate.json (or PI_SHELL_GATE_CONFIG env):
@@ -32,6 +34,7 @@
  *     "syntaxCheck": true,       // bash -n layer
  *     "shellcheck": true,        // ShellCheck layer, skipped if unavailable
  *     "eslint": true,            // own-rules layer
+ *     "findWholeRoot": true,     // the find rule; false turns it off alone
  *     "minSeverity": "info",     // info+ keeps the quote/word-split class
  *     "maxIssues": 6,
  *     "skipTrivial": true,       // no shellcheck on metachar-free commands
@@ -60,6 +63,7 @@ interface ShellGateConfig {
   syntaxCheck?: boolean;
   shellcheck?: boolean;
   eslint?: boolean;
+  findWholeRoot?: boolean;
   minSeverity?: string;
   maxIssues?: number;
   skipTrivial?: boolean;
@@ -247,7 +251,7 @@ async function semanticIssues(
   const skipShellcheck =
     cfg.shellcheck === false || (opts?.command === true && (cfg.skipTrivial ?? true) && isTrivial(script));
   if (!skipShellcheck) issues.push(...((await shellCheckIssues(script, cfg, opts)) ?? []));
-  if (cfg.eslint !== false) issues.push(...((await eslintIssues(script, detectDialect(script))) ?? []));
+  if (cfg.eslint !== false) issues.push(...((await eslintIssues(script, detectDialect(script), { findWholeRoot: cfg.findWholeRoot })) ?? []));
   return issues;
 }
 
@@ -304,7 +308,8 @@ export default function shellGate(pi: ExtensionAPI): void {
       if (typeof cmd !== "string" || cmd.trim().length === 0) return;
       if (shouldPassRepeat(cmd)) {
         // An identical retry has had ShellCheck's lesson; the gate's own rules hold every time.
-        const own = cfg.eslint === false ? [] : ((await eslintIssues(cmd, detectDialect(cmd))) ?? []);
+        const own =
+          cfg.eslint === false ? [] : ((await eslintIssues(cmd, detectDialect(cmd), { findWholeRoot: cfg.findWholeRoot })) ?? []);
         if (own.length > 0) return { block: true, reason: formatReason("command", own, cfg.maxIssues ?? 6) };
         return;
       }

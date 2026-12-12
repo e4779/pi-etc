@@ -192,6 +192,56 @@ describe("own rules: a tmux command names its socket", () => {
   });
 });
 
+describe("own rules: find does not walk the whole root", () => {
+  test("a walk from / or the home is blocked; bounded and subtree walks pass", async () => {
+    const call = await toolCall();
+    for (const command of [
+      `find / -name x-${++n}`,
+      "find ~ -name '*.log'",
+      `find $HOME -name x-${++n}`,
+      'find ${HOME} -name x',
+    ]) {
+      const result = await call(bash(command), {});
+      expect(result?.block).toBe(true);
+      expect(result?.reason).toMatch(/find-whole-root/);
+    }
+    for (const command of [
+      `find . -name x-${++n}`,
+      `find ~/projects/x-${++n}`,
+      "find /data/files -maxdepth 1",
+      "find / -maxdepth 2 -name x",
+      'echo "find / -name x"',
+      "fd -e ts .",
+    ]) {
+      expect((await call(bash(command), {}))?.block).toBeUndefined();
+    }
+  });
+
+  test("the rule holds on a .sh write and on an identical retry", async () => {
+    const call = await toolCall();
+    const result = await call(write(`/tmp/sg-${++n}.sh`, `#!/bin/bash\ncd /tmp\nfind ~ -name '*.log'\n`), {});
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toMatch(/find-whole-root/);
+    const command = `find / -name x-${++n}`;
+    expect((await call(bash(command), {}))?.block).toBe(true);
+    expect((await call(bash(command), {}))?.reason).toMatch(/find-whole-root/);
+  });
+
+  test("the findWholeRoot key turns the rule off alone", async () => {
+    const config = join(tmpdir(), `sg-config-${++n}.json`);
+    writeFileSync(config, JSON.stringify({ findWholeRoot: false }));
+    process.env.PI_SHELL_GATE_CONFIG = config;
+    try {
+      const call = await toolCall();
+      expect((await call(bash(`find / -name x-${++n}`), {}))?.block).toBeUndefined();
+      expect((await call(bash("tmux ls"), {}))?.block).toBe(true);
+    } finally {
+      process.env.PI_SHELL_GATE_CONFIG = "/nonexistent";
+      rmSync(config, { force: true });
+    }
+  });
+});
+
 describe("the wasm engine (no host binary on PATH)", () => {
   // The engine runs one lint per child process: its runtime crashed inside
   // the agent process and could take that process down. These tests spawn

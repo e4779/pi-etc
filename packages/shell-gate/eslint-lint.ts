@@ -24,6 +24,21 @@ function plain(word: WordNode): string | undefined {
   return text;
 }
 
+/** The leading literal of a word, when it starts with one; undefined otherwise. */
+function literalStart(word: WordNode): string | undefined {
+  const part = word.parts[0];
+  return part?.type === "Literal" ? part.value : undefined;
+}
+
+/** The root word names the whole filesystem or the whole home, not a subtree. */
+function wholeRoot(word: WordNode): boolean {
+  if (word.parts.length !== 1) return false;
+  const part = word.parts[0];
+  if (!part) return false;
+  if (part.type === "Literal") return part.value === "/" || part.value === "~";
+  return part.type === "ParameterExpansion" && part.name === "HOME";
+}
+
 /** What the tmux options before the verb say about the socket. */
 function socketOf(args: (string | undefined)[]): "named" | "default" | "none" {
   for (let n = 0; n < args.length; n++) {
@@ -70,6 +85,45 @@ const tmuxSocket: ShellRuleDefinition<{ MessageIds: "unnamedSocket" | "defaultSo
   },
 };
 
+// A walk from `/` or the home root crosses media and app folders: slow and
+// noisy, and a live `find /` once hung a subagent for minutes. The root is
+// the first word that is not an option; -maxdepth anywhere bounds the walk.
+// Blind spots, the tmux rule's class: a quoted root (`find "/"`), a wrapper
+// function, `eval`.
+const findWholeRoot: ShellRuleDefinition<{
+  MessageIds: "wholeRoot";
+  RuleOptions: [{ disabled?: boolean }?];
+}> = {
+  meta: {
+    type: "problem",
+    docs: { description: "Require find to name a specific root or bound the walk with -maxdepth" },
+    schema: [
+      {
+        type: "object",
+        properties: { disabled: { type: "boolean" } },
+        additionalProperties: false,
+      },
+    ],
+    messages: {
+      wholeRoot:
+        "find / and find ~ walk the whole filesystem or the whole home; media and app folders make it slow and noisy. Name a specific root or add -maxdepth N; to search by name use fd or rg --files.",
+    },
+  },
+  create(context) {
+    if (context.options[0]?.disabled === true) return {};
+    return {
+      Command(node) {
+        if (node.name === null || plain(node.name) !== "find") return;
+        const args = node.arguments;
+        const root = args.find((w) => w.parts.length > 0 && !literalStart(w)?.startsWith("-"));
+        if (root === undefined || !wholeRoot(root)) return;
+        if (args.some((w) => literalStart(w)?.startsWith("-maxdepth"))) return;
+        context.report({ node, messageId: "wholeRoot" });
+      },
+    };
+  },
+};
+
 const LANGUAGE: Record<string, string> = { bash: "shell/bash", sh: "shell/posix", dash: "shell/posix", ksh: "shell/mksh" };
 
 async function load() {
@@ -79,18 +133,32 @@ async function load() {
   // Only what the linter reads: the plugin's own type for `configs`
   // (0.1.2) does not agree with ESLint 10's.
   const { meta, languages, rules } = shell;
-  const plugins = { shell: { meta, languages, rules }, "shell-gate": { rules: { "tmux-socket": tmuxSocket } } };
-  return (script: string, language: string) =>
-    linter.verify(script, { plugins, language, rules: { "shell-gate/tmux-socket": "error" } });
+  const plugins = {
+    shell: { meta, languages, rules },
+    "shell-gate": { rules: { "tmux-socket": tmuxSocket, "find-whole-root": findWholeRoot } },
+  };
+  return (script: string, language: string, findOpts?: { findWholeRoot?: boolean }) =>
+    linter.verify(script, {
+      plugins,
+      language,
+      rules: {
+        "shell-gate/tmux-socket": "error",
+        "shell-gate/find-whole-root": ["error", { disabled: findOpts?.findWholeRoot === false }],
+      },
+    });
 }
 // Kept even when it rejects: a broken install is skipped fast every time.
 let loader: ReturnType<typeof load> | undefined;
 
 /** One lint. undefined = no answer (the caller fails open), [] = clean. */
-export async function eslintIssues(script: string, dialect: string): Promise<Issue[] | undefined> {
+export async function eslintIssues(
+  script: string,
+  dialect: string,
+  opts?: { findWholeRoot?: boolean },
+): Promise<Issue[] | undefined> {
   try {
     const verify = await (loader ??= load());
-    return verify(script, LANGUAGE[dialect] ?? LANGUAGE.bash).flatMap((m) =>
+    return verify(script, LANGUAGE[dialect] ?? LANGUAGE.bash, opts).flatMap((m) =>
       // A message without a rule is the parser's own complaint; syntax is the parse layer's job.
       m.ruleId
         ? [{

@@ -23,12 +23,16 @@ is one turn, with SC codes in hand.
 3. The gate's own rules — ESLint with the `@eslint/shell` language, in
    process (`eslint-lint.ts`). ShellCheck takes no rule from us; a real shell
    parser does, and a rule on the syntax tree never trips over a quoted
-   mention. One rule today: **a tmux command names its socket** (`-L <name>`,
+   mention. Two rules today: **a tmux command names its socket** (`-L <name>`,
    `-S <path>` or a `TMUX_TMPDIR=` prefix), on commands and `.sh` writes
    alike. A bare `tmux` lands on whichever server the environment picks, and
    `-L default` is that same socket. Blind spots: a wrapper (`command tmux`,
    a function defined elsewhere, `eval`) and a script-wide
-   `export TMUX_TMPDIR=` — name the socket per command instead.
+   `export TMUX_TMPDIR=` — name the socket per command instead. Second,
+   **find does not root at `/` or the home**: `find /`, `find ~`, `find $HOME`
+   walk media and app folders; name a subtree or bound the walk with
+   `-maxdepth N`, and search by name with `fd` or `rg --files`. Same blind
+   spots: a quoted root, a wrapper, `eval`.
 
 Every layer fails open: any internal error passes the command through.
 
@@ -52,8 +56,9 @@ safety — that is a different gate.
   confirm an intentional pattern (plain bash comments; ShellCheck respects
   them). The block reason lists the exact codes to use, and a byte-identical
   retry passes. The gate's own rules have neither way round: their switches
-  are `"eslint": false` in the config and, for tmux, a `TMUX_TMPDIR` already
-  set in the agent's environment.
+  are `"eslint": false` in the config, for tmux a `TMUX_TMPDIR` already
+  set in the agent's environment, and for find the `"findWholeRoot": false`
+  key.
 - `PI_SHELL_GATE=off` disables the gate for a session.
 - `~/.pi/agent/shell-gate.json` tunes thresholds — see the header of
   `index.ts` for every key.
