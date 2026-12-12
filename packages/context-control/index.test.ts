@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import defaultExport from "./index.ts";
@@ -113,7 +116,7 @@ test("the resume cap refuses after five completed resumes", async () => {
 	expect(f.compactCalls.length).toBe(MAX_AUTO_RESUMES);
 });
 
-test("session_start resets pending and the resume counter", async () => {
+test("session_start resets pending and a saturated resume counter", async () => {
 	const f = makeFake();
 	await f.execute({});
 	f.fire("session_start", { type: "session_start" });
@@ -124,8 +127,13 @@ test("session_start resets pending and the resume counter", async () => {
 		f.settle();
 		f.compactCalls[i].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
 	}
+	expect((await f.execute({})).content[0].text).toContain("resume cap reached");
+	f.fire("session_start", { type: "session_start" });
 	const result = await f.execute({});
-	expect(result.content[0].text).toContain("resume cap reached");
+	expect(result.content[0].text).toContain("[prune_context] queued");
+	expect(result.terminate).toBe(true);
+	f.settle();
+	expect(f.compactCalls.length).toBe(MAX_AUTO_RESUMES + 1);
 });
 
 test("without pi-vcc the settle path routes native instructions or none", async () => {
@@ -137,4 +145,45 @@ test("without pi-vcc the settle path routes native instructions or none", async 
 	await g.execute({});
 	g.settle();
 	expect(g.compactCalls[0].customInstructions).toBeUndefined();
+});
+
+test("the native settle path carries next_step into the instructions", async () => {
+	const f = makeFake([]);
+	await f.execute({ next_step: "finish migration" });
+	f.settle();
+	expect(f.compactCalls[0].customInstructions).toContain(
+		"Next step after compaction: finish migration.",
+	);
+});
+
+test("the kill switch disables the whole extension at load", () => {
+	const prev = process.env.PI_CONTEXT_CONTROL;
+	process.env.PI_CONTEXT_CONTROL = "off";
+	try {
+		const f = makeFake();
+		expect(f.tools.length).toBe(0);
+		expect(f.handlers.get("agent_settled") ?? []).toHaveLength(0);
+		f.settle();
+		expect(f.compactCalls.length).toBe(0);
+	} finally {
+		if (prev === undefined) delete process.env.PI_CONTEXT_CONTROL;
+		else process.env.PI_CONTEXT_CONTROL = prev;
+	}
+});
+
+test("the recall hint follows the routed engine, not mere presence", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "cc-test-"));
+	const cfg = join(dir, "settings.json");
+	writeFileSync(cfg, '{"engine":"pi-native"}');
+	const prev = process.env.PI_CONTEXT_CONTROL_CONFIG;
+	process.env.PI_CONTEXT_CONTROL_CONFIG = cfg;
+	try {
+		const f = makeFake();
+		const result = await f.execute({});
+		expect(result.content[0].text).not.toContain("vcc_recall");
+	} finally {
+		if (prev === undefined) delete process.env.PI_CONTEXT_CONTROL_CONFIG;
+		else process.env.PI_CONTEXT_CONTROL_CONFIG = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

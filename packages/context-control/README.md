@@ -18,6 +18,16 @@ session file, and the cached prompt prefix survives. Signal-only: the note
 says where the model stands, never what to do about it. When usage is unknown
 (right after a compaction, before the next reply) the note says so.
 
+### Caching note
+
+Providers with implicit prefix caching (OpenAI, Gemini) keep their cache hits
+with the tail-appended note. Providers with explicit `cache_control`
+breakpoints (Anthropic, Bedrock) place their sole conversation breakpoint on
+the last message — the note — so the conversation prefix cache misses every
+turn: a full cache write per turn, no reads. If that trade-off is not worth
+it on Anthropic-family providers, silence the meter with
+`PI_CONTEXT_CONTROL=off`.
+
 **`prune_context`.** A tool the model calls at task boundaries. It queues a
 prune, ends the batch with `terminate: true`, and compaction runs at
 `agent_settled` — the one moment where `ctx.compact()` is safe, because

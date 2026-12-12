@@ -6,6 +6,7 @@ import {
 	buildResumeMessage,
 	buildToolResultText,
 	routeInstructions,
+	usesVcc,
 	type PendingPrune,
 	type PruneParams,
 } from "./prune.ts";
@@ -26,10 +27,14 @@ import { loadSettings } from "./settings.ts";
  * followUp message carrying its next step.
  */
 export default function (pi: ExtensionAPI) {
+	if (!loadSettings(process.env).enabled) return;
+
 	let pending: PendingPrune | null = null;
 	let resumes = 0;
 
 	const vccPresent = () => pi.getCommands().some((c) => c.name === "pi-vcc");
+	/** The recall hint follows the routed engine, not mere presence of pi-vcc. */
+	const routedVcc = () => usesVcc(loadSettings(process.env).engine, vccPresent());
 
 	pi.on("session_start", () => {
 		pending = null;
@@ -93,7 +98,7 @@ export default function (pi: ExtensionAPI) {
 				content: [
 					{
 						type: "text" as const,
-						text: buildToolResultText(ctx.getContextUsage(), vccPresent()),
+						text: buildToolResultText(ctx.getContextUsage(), routedVcc()),
 					},
 				],
 				details: undefined,
@@ -111,12 +116,15 @@ export default function (pi: ExtensionAPI) {
 		pending = null;
 		const settings = loadSettings(process.env);
 		ctx.compact({
-			customInstructions: routeInstructions(settings.engine, vccPresent(), request),
+			customInstructions: routeInstructions(settings.engine, vccPresent(), {
+				instructions: request.instructions,
+				next_step: request.nextStep,
+			}),
 			onComplete: (result) => {
 				resumes++;
 				pi.sendUserMessage(
 					buildResumeMessage(request.nextStep, result.tokensBefore, result.estimatedTokensAfter, {
-						vccPresent: vccPresent(),
+						vccPresent: routedVcc(),
 					}),
 					{ deliverAs: "followUp" },
 				);
@@ -125,7 +133,7 @@ export default function (pi: ExtensionAPI) {
 				resumes++;
 				pi.sendUserMessage(
 					buildResumeMessage(request.nextStep, undefined, undefined, {
-						vccPresent: vccPresent(),
+						vccPresent: routedVcc(),
 						failure: err.message,
 					}),
 					{ deliverAs: "followUp" },

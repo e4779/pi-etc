@@ -19,12 +19,20 @@ export interface PendingPrune {
 const NATIVE_BASE =
 	"Preserve: the current task state, decisions and their reasons, paths of files read, changed or created, and test status. Drop: exploration output, full file contents, and superseded attempts.";
 
+/** Whether the routed engine is pi-vcc: the recall hint and the sentinel agree. */
+export function usesVcc(
+	engine: ContextControlSettings["engine"],
+	vccPresent: boolean,
+): boolean {
+	return (engine === "auto" || engine === "pi-vcc") && vccPresent;
+}
+
 export function routeInstructions(
 	engine: ContextControlSettings["engine"],
 	vccPresent: boolean,
 	params: PruneParams,
 ): string | undefined {
-	if ((engine === "auto" || engine === "pi-vcc") && vccPresent) {
+	if (usesVcc(engine, vccPresent)) {
 		return PI_VCC_SENTINEL;
 	}
 	return buildNativeInstructions(params.instructions, params.next_step);
