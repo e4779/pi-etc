@@ -130,7 +130,9 @@ package has no pi-fabric integration — see C6.
   (stats + recall hint), resume cap per session (pi-fuel-gauge uses five). Settled
   2026-12-12: `next_step` only; the result text stays model-facing (stats only); the
   recall hint lives in the resume message and a post-compaction toast. Settled later
-  the same day: `handoff` (maxLength 600) — a model-authored note to its post-compaction
+  the same day: `handoff` (maxLength 600 — raised to 2000 on 2026-12-13 after a real
+  session exceeded the cap on its first attempt; the cap still enforces note-not-transcript
+  discipline, but 600 was below the natural size of a real handoff) — a model-authored note to its post-compaction
   self (Decided/Open/Avoid, no next steps), delivered in the resume as "Your note from
   before compaction"; one hop on the pi-vcc route (custom-role messages drop at the next
   cut), contract stated in the tool description; never fed to native customInstructions;
