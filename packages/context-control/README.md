@@ -116,11 +116,11 @@ hook is engine-agnostic). Fabric users' native compaction path remains
 
 ## Install
 
-From this repository:
+An entry in the `packages` list of the agent's `settings.json`:
 
-```
-pi install ./packages/context-control
+```json
+"npm:@e4779/pi-context-control@0.10.0"
 ```
 
-Or as a git dependency: `@e4779/pi-context-control` from
-`github.com/e4779/pi-etc`.
+From this repository: `pi install ./packages/context-control`, or as a git
+dependency: `@e4779/pi-context-control` from `github.com/e4779/pi-etc`.

@@ -1,22 +1,26 @@
 # pi-etc
 
-Приватный корень npm-workspaces с пятью публичными пакетами для [pi coding agent](https://buildwithpi.ai). Сам корень не публикуется.
+The private root of an npm workspace with six public packages for the
+[pi coding agent](https://buildwithpi.ai). The root itself is not published.
 
-## Пакеты
+## Packages
 
-| Пакет | Версия | Что это |
-|---|---|---|
-| [`@e4779/skills`](packages/skills/README.md) | 0.2.1 | Набор скиллов: обычный markdown с манифестом pi |
-| [`@e4779/shell-gate`](packages/shell-gate/README.md) | 0.2.0 | Расширение: проверяет команды bash (parse + ShellCheck) до их запуска |
-| [`@e4779/whoami`](packages/whoami/README.md) | 0.2.0 | Расширение: имя модели и её сильные стороны — в системный промпт |
-| [`@e4779/co-author`](packages/co-author/README.md) | 0.2.0 | Расширение: трейлер `Co-authored-by:` в `git commit` |
-| [`@e4779/pi-recall`](packages/pi-recall/README.md) | 0.5.1 | Память между сессиями: поиск по транскриптам, CLI `pi-recall` |
+| Package | What it is |
+|---|---|
+| [`@e4779/skills`](packages/skills/README.md) | A skill pack: plain markdown with a pi manifest |
+| [`@e4779/shell-gate`](packages/shell-gate/README.md) | Extension: checks bash commands (parse + ShellCheck) before they run |
+| [`@e4779/whoami`](packages/whoami/README.md) | Extension: the model's name and its strengths into the system prompt |
+| [`@e4779/co-author`](packages/co-author/README.md) | Extension: a `Co-authored-by:` trailer for `git commit` |
+| [`@e4779/pi-recall`](packages/pi-recall/README.md) | Cross-session memory: search over transcripts, the `pi-recall` CLI |
+| [`@e4779/pi-context-control`](packages/context-control/README.md) | Extension: the model sees its own context usage and prunes on demand |
 
-Актуальная версия — в `packages/<name>/package.json` или в выводе `npm view @e4779/<name> version`.
+Current versions live in `packages/<name>/package.json` or in the output of
+`npm view @e4779/<name> version`.
 
-## Установка на машину
+## Installing on a machine
 
-Записи в `packages` файла `settings.json` агента pi, с точными версиями:
+Entries in the `packages` list of the pi agent's `settings.json`, with exact
+versions:
 
 ```json
 {
@@ -24,37 +28,42 @@
 }
 ```
 
-Ставится только то, что нужно машине.
+Each machine installs only what it needs.
 
-## Разработка
+## Development
 
 ```bash
-npm install          # зависимости + pre-commit хук (postinstall)
-npm run lint:skills  # frontmatter всех SKILL.md + данные скиллов
-npm run typecheck    # tsc: пакеты расширений, проект pi-recall и riff
-npm test             # bun test: все *.test.ts из корня
-npm run gate         # гейт по staged-файлам — тот же, что в pre-commit
+npm install          # dependencies + pre-commit hook (postinstall)
+npm run lint:skills  # frontmatter of every SKILL.md + skill data
+npm run typecheck    # tsc: extension packages, the pi-recall project and riff
+npm test             # bun test: all *.test.ts from the root
+npm run gate         # gate over staged files — the same one as in pre-commit
 ```
 
-Нужны node, npm и bun. Хук перед коммитом гоняет `lint:skills`, `gate` и `tsk check .`; правила работы — в `AGENTS.md`.
+Needs node, npm and bun. The pre-commit hook runs `lint:skills`, `gate` and
+`tsk check .`; the working rules live in `AGENTS.md`.
 
-## Структура
+## Structure
 
 ```
-packages/                  пять пакетов, по директории на пакет
-  skills/<name>/           скилл: SKILL.md (+ references/, scripts/)
-apps/riff/                 консольный агент на pi-durable для локального llama.cpp;
-                           приватный, не публикуется: apps/riff/README.md
-tasks/                     карточки задач (tsk)
+packages/                  six packages, one directory per package
+  skills/<name>/           a skill: SKILL.md (+ references/, scripts/)
+apps/riff/                 console agent on pi-durable for a local llama.cpp;
+                           private, not published: apps/riff/README.md
+tasks/                     task cards (tsk)
 tools/                     gate.sh, install-hooks.mjs
 scripts/                   lint-skills-data.sh
 .github/workflows/         publish.yml
 ```
 
-## Публикация
+## Publishing
 
-Push в `main` запускает `publish.yml`: typecheck, тесты, затем публикация через OIDC trusted publishing — без токенов в репозитории. Пакет уходит в npm, только если его версии там ещё нет: релиз — это поднятая `version` в `package.json` пакета.
+A push to `main` runs `publish.yml`: typecheck, tests, then publishing
+through OIDC trusted publishing — no tokens in the repository. A package
+reaches npm only if its version is not there yet: a release is a raised
+`version` in the package's `package.json`.
 
-## Граница
+## Boundary
 
-Машинная обвязка — имена машин, пути профилей, адреса, прокси — живёт в приватном профиле dot-pi, а не здесь.
+Machine wiring — machine names, profile paths, addresses, proxies — lives in
+the private dot-pi profile, not here.

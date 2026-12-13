@@ -1,61 +1,90 @@
-# pi-etc — гид для агента
+# pi-etc — agent guide
 
-Приватный корень npm-workspaces с пятью публичными пакетами. Каталог и установка — в `README.md`; здесь — где что лежит и как проверять.
+A private npm-workspaces root with six public packages. The catalog and the
+installation live in `README.md`; this file says where what lives and how to
+check it.
 
-## Расширения
+## Extensions
 
-Четыре пакета, у каждого своя инструкция рядом с кодом — читать до правок:
+Five packages, each with its own instructions next to the code — read them
+before editing:
 
-- `packages/whoami/` — идентичность модели в системном промпте. Профили моделей — сильные стороны поведения, а не характеристики: `packages/whoami/README.md`.
-- `packages/co-author/` — трейлер `Co-authored-by:`; формат карты идентичностей: `packages/co-author/README.md`.
-- `packages/shell-gate/` — клапан для команд bash; слои, коды, выключатели: `packages/shell-gate/README.md`.
-- `packages/pi-recall/` — память между сессиями: CLI, расширение и скилл; как пользоваться: `packages/pi-recall/README.md`.
+- `packages/whoami/` — model identity in the system prompt. Model profiles
+  are behavioral strengths, not characteristics: `packages/whoami/README.md`.
+- `packages/co-author/` — the `Co-authored-by:` trailer; the format of the
+  identity map: `packages/co-author/README.md`.
+- `packages/shell-gate/` — the valve for bash commands; layers, codes,
+  switches: `packages/shell-gate/README.md`.
+- `packages/pi-recall/` — memory between sessions: CLI, extension and skill;
+  how to use it: `packages/pi-recall/README.md`.
+- `packages/context-control/` — the model sees its own context usage and
+  prunes on demand: `packages/context-control/README.md`.
 
-## Приложения
+## Apps
 
-- `apps/riff/` — консольный агент на pi-durable для локального llama.cpp. Приватный, не публикуется; инструкция рядом с кодом: `apps/riff/README.md`.
+- `apps/riff/` — a console agent on pi-durable for a local llama.cpp.
+  Private, not published; instructions next to the code:
+  `apps/riff/README.md`.
 
-## Скиллы
+## Skills
 
-Скилл — директория `packages/skills/<name>/` с `SKILL.md`. Новый скилл — это две вещи: директория и строка `"./<name>"` в `pi.skills` файла `packages/skills/package.json`. Без записи в манифесте pi скилл не загрузит.
+A skill is a `packages/skills/<name>/` directory with a `SKILL.md`. A new
+skill is two things: the directory and a `"./<name>"` line in `pi.skills` of
+`packages/skills/package.json`. Without the manifest entry pi does not load
+the skill.
 
-## Разработка
+## Development
 
 ```bash
-npm install          # зависимости + pre-commit хук
-npm run lint:skills  # frontmatter всех SKILL.md + данные скиллов
+npm install          # dependencies + pre-commit hook
+npm run lint:skills  # frontmatter of every SKILL.md + skill data
 npm run typecheck
 npm test
-npm run gate         # гейт по staged-файлам, как в pre-commit
+npm run gate         # gate over staged files, as in pre-commit
 ```
 
-Нужны node, npm и bun; для третьего шага хука — tsk (без него шаг пропускается с предупреждением).
+Needs node, npm and bun; the third hook step needs tsk (without it the step
+is skipped with a warning).
 
-## Гейт pre-commit
+## Pre-commit gate
 
-Хук ставит `tools/install-hooks.mjs` (запускается из `postinstall`). Три шага подряд, любой провал блокирует коммит:
+The hook is installed by `tools/install-hooks.mjs` (run from `postinstall`).
+Three steps in a row, any failure blocks the commit:
 
 1. `npm run lint:skills`.
-2. `npm run gate` — `tools/gate.sh` по staged-файлам: `bash -n` для `.sh`; typecheck, если среди staged есть `.ts` или `.mjs` под `packages/` или `apps/`; тесты, если затронут `packages/pi-recall`, `packages/co-author`, `apps/riff` или любой `*.test.ts`.
+2. `npm run gate` — `tools/gate.sh` over the staged files: `bash -n` for
+   `.sh`; `node --check` for the JS files tsc never reads; typecheck if any
+   staged `.ts` or `.mjs` lives under `packages/` or `apps/`; tests if
+   `packages/pi-recall`, `packages/co-author`, `apps/riff` or any
+   `*.test.ts` is touched.
 3. `tsk check .`.
 
-Хук проверяет рабочее дерево, а не индекс.
+The hook checks the working tree, not the index.
 
-## Задачи — `tasks/`
+## Tasks — `tasks/`
 
-Карточки ведутся инструментом tsk; путь файла — идентификатор карточки.
+Cards are kept with the tsk tool; the file path is the card's identifier.
 
-- Статусы: `pending` | `in-progress` | `done` | `cancelled`. Статус — единственный жизненный цикл.
-- Карточки не удаляют, не переименовывают и не архивируют. Решение — свободным текстом в теле.
-- Взял задачу — поставь `in-progress`; закрыл — `done` с текстом решения.
-- Перед отчётом о готовности — `tsk check .` из корня репозитория.
+- Statuses: `pending` | `in-progress` | `done` | `cancelled`. The status is
+  the only lifecycle.
+- Cards are never deleted, renamed or archived. A decision is free text in
+  the body.
+- Took a task — set `in-progress`; closed it — `done` with the decision
+  text.
+- Before reporting ready — `tsk check .` from the repository root.
 
-## Публичный репозиторий
+## Public repository
 
-Репозиторий публичный: в файлах и сообщениях коммитов не бывает имён машин, путей профилей, адресов, прокси и рабочей идентичности. Всё это живёт в приватном профиле dot-pi.
+The repository is public: files and commit messages never carry machine
+names, profile paths, addresses, proxies or the working identity. All of
+that lives in the private dot-pi profile.
 
-Коммиты: Conventional Commits, тема по-английски до 72 символов, «почему» — в теле.
+Commits: Conventional Commits, English subject up to 72 characters, the
+"why" in the body.
 
-## Публикация
+## Publishing
 
-Push в `main` запускает `.github/workflows/publish.yml`: typecheck, тесты, затем публикация через OIDC trusted publishing. Пакет уходит в npm, только если его версии там ещё нет: релиз — это поднятая `version` в `package.json` пакета.
+A push to `main` runs `.github/workflows/publish.yml`: typecheck, tests,
+then publishing through OIDC trusted publishing. A package reaches npm only
+if its version is not there yet: a release is a raised `version` in the
+package's `package.json`.
