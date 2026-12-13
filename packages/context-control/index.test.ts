@@ -9,9 +9,13 @@ import { MAX_AUTO_RESUMES } from "./prune.ts";
 type Handler = (event: any, ctx: any) => any;
 
 const USAGE = { tokens: 41200, contextWindow: 200000, percent: 20.6 };
+const RED_USAGE = { tokens: 130000, contextWindow: 200000, percent: null };
 const SETTLED = { type: "agent_settled" };
 
-function makeFake(commands: Array<{ name: string }> = [{ name: "pi-vcc" }]) {
+function makeFake(
+	commands: Array<{ name: string }> = [{ name: "pi-vcc" }],
+	opts: { settings?: any; usage?: any } = {},
+) {
 	const handlers = new Map<string, Handler[]>();
 	const tools: any[] = [];
 	const sent: Array<{ message: any; options?: any }> = [];
@@ -27,12 +31,14 @@ function makeFake(commands: Array<{ name: string }> = [{ name: "pi-vcc" }]) {
 		},
 		registerTool: (tool: any) => tools.push(tool),
 		getCommands: () => commands,
+		getSettings: () => opts.settings ?? { compaction: { enabled: true, reserveTokens: 16384 } },
 		sendMessage: async (message: any, options?: any) => void sent.push({ message, options }),
 		appendEntry: (customType: string) => void appendCalls.push(customType),
 	};
 	defaultExport(pi as unknown as ExtensionAPI);
 	const ctx = () => ({
-		getContextUsage: () => USAGE,
+		getContextUsage: () => ("usage" in opts ? opts.usage : USAGE),
+		model: { provider: "prov", id: "big" },
 		compact: (options?: any) => void compactCalls.push(options),
 		ui: {
 			notify: (message: string, type?: string) => void toasts.push({ message, type }),
@@ -57,6 +63,44 @@ test("the context handler tail-appends the meter note without mutating the input
 	expect(input.length).toBe(1);
 	expect(f.sent.length).toBe(0);
 	expect(f.appendCalls.length).toBe(0);
+});
+
+test("the context handler appends the red-zone warning to the meter note", () => {
+	const f = makeFake([{ name: "pi-vcc" }], { usage: RED_USAGE });
+	const result = f.fire("context", { type: "context", messages: [] })[0];
+	const content: string = result.messages[0].content;
+	expect(content).toContain("[context]");
+	expect(content).toContain("prune_context");
+	expect(content).toContain("⚠");
+});
+
+test("disabled compaction suppresses the warning line", () => {
+	const f = makeFake([{ name: "pi-vcc" }], {
+		usage: RED_USAGE,
+		settings: { compaction: { enabled: false } },
+	});
+	const result = f.fire("context", { type: "context", messages: [] })[0];
+	expect(result.messages[0].content).not.toContain("⚠");
+});
+
+test("unknown usage means no warning line", () => {
+	const f = makeFake([{ name: "pi-vcc" }], { usage: undefined });
+	const result = f.fire("context", { type: "context", messages: [] })[0];
+	expect(result.messages[0].content).toContain("usage unknown");
+	expect(result.messages[0].content).not.toContain("⚠");
+});
+
+test("at the resume cap the warning drops the tool instruction", async () => {
+	const f = makeFake([{ name: "pi-vcc" }], { usage: RED_USAGE });
+	for (let i = 0; i < MAX_AUTO_RESUMES; i++) {
+		await f.execute({});
+		f.settle();
+		f.compactCalls[i].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
+	}
+	const result = f.fire("context", { type: "context", messages: [] })[0];
+	const content: string = result.messages[0].content;
+	expect(content).toContain("⚠");
+	expect(content).not.toContain("prune_context");
 });
 
 test("the tool queues the prune and terminates without compacting mid-run", async () => {

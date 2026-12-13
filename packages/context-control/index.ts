@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { buildMeterNote } from "./meter.ts";
+import { buildWarningNote, resolveCompaction } from "./warning.ts";
 import {
 	MAX_AUTO_RESUMES,
 	buildCompactionNote,
@@ -69,15 +70,21 @@ export default function (pi: ExtensionAPI) {
 	pi.on("context", (event, ctx) => {
 		const settings = loadSettings(process.env);
 		if (!settings.enabled) return;
-		const note = buildMeterNote(ctx.getContextUsage());
+		const usage = ctx.getContextUsage();
+		const note = buildMeterNote(usage);
 		if (!note) return;
+		const warning = buildWarningNote(
+			usage,
+			resolveCompaction(pi.getSettings(), ctx.model),
+			resumes >= MAX_AUTO_RESUMES,
+		);
 		return {
 			messages: [
 				...event.messages,
 				{
 					role: "custom",
 					customType: "context-control-meter",
-					content: note,
+					content: warning ? `${note}\n${warning}` : note,
 					display: false,
 					timestamp: Date.now(),
 				},
