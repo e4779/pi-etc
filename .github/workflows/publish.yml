@@ -40,7 +40,7 @@ jobs:
       - name: Pack
         run: |
           mkdir -p "$RUNNER_TEMP/pack"
-          for w in skills shell-gate whoami co-author pi-recall; do
+          for w in skills shell-gate whoami co-author pi-recall context-control; do
             npm pack --workspace "packages/$w" --pack-destination "$RUNNER_TEMP/pack"
           done
       - name: Publish
