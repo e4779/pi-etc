@@ -14,9 +14,32 @@ results may not be counted.
 ```
 
 It rides pi's `context` hook, so it is request-only — never written to the
-session file, and the cached prompt prefix survives. Signal-only: the note
-says where the model stands, never what to do about it. When usage is unknown
-(right after a compaction, before the next reply) the note says so.
+session file, and the cached prompt prefix survives. The note says where the
+model stands. When usage is unknown (right after a compaction, before the
+next reply) the note says so.
+
+**The red-zone warning.** When usage enters the warning zone — within 64k
+tokens of the forced-compaction threshold (`contextWindow - reserveTokens`,
+resolved from pi's runtime settings for the active model) — the same note
+grows a second line:
+
+```
+⚠ [context-control] ~61.3k tokens left before forced compaction (threshold
+311.3k). On a natural boundary call prune_context with a handoff.
+```
+
+Past the threshold the wording gets louder. When the resume cap is spent the
+tool instruction is dropped and the note points at `/compact` instead. The
+warning is suppressed when compaction is disabled or usage is unknown.
+
+Two stated limits:
+
+- The warning assumes pi-vcc's own threshold is unset or ≥ pi's. If pi-vcc
+  cuts earlier, the warning may not fire first; pi-vcc's compaction is also
+  a clean boundary, so this is accepted rather than handled.
+- On small windows (≤128k) the red zone is a larger fraction of the cycle,
+  so the warning shows up more often. Accepted: small windows are honestly
+  near the cliff, and pruning more often is the point.
 
 ### Caching note
 

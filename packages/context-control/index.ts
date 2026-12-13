@@ -19,8 +19,10 @@ import { loadSettings } from "./settings.ts";
  * compaction at task boundaries.
  *
  * The meter rides pi's `context` hook as a request-only, tail-appended custom
- * message: never written to the session, cached prefix untouched. Signal-only
- * (spec A1): it says where the model stands, never what to do.
+ * message: never written to the session, cached prefix untouched. The note is
+ * signal-only (spec A1) — one amendment: inside the red zone it grows a
+ * prescriptive warning line with the real numbers, so the model can hand off
+ * before pi force-compacts.
  *
  * `prune_context` queues a prune and ends the batch with `terminate: true`;
  * compaction runs at `agent_settled`, where `ctx.compact()` is safe (mid-run
