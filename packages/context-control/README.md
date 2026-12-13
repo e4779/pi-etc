@@ -20,8 +20,8 @@ next reply) the note says so.
 
 **The red-zone warning.** When usage enters the warning zone — within 64k
 tokens of the forced-compaction threshold (`contextWindow - reserveTokens`,
-resolved from pi's runtime settings for the active model) — the same note
-grows a second line:
+resolved from pi's runtime settings for the active model; the margin clamps
+to half the free space on small windows) — the same note grows a second line:
 
 ```
 ⚠ [context-control] ~61.3k tokens left before forced compaction (threshold
@@ -66,7 +66,8 @@ After compaction the model resumes via a followUp carrying its next step, and
 the user sees a short toast with the before/after token counts. The resume
 rides an invisible custom message (`display: false`): the model sees it in
 context, the terminal stays free of a highlighted block. The resume fires whatever the
-compaction outcome. Aborted runs drop the pending prune. At most five
+compaction outcome. An aborted run holds the pending prune: if a compaction follows
+(pi-vcc's proactive cut), the handoff is delivered; a new run drops it. At most five
 resumes per session; after that the tool points at `/compact`.
 
 ## Engine routing

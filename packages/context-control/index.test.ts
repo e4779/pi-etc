@@ -166,14 +166,17 @@ test("the native instructions stay without the handoff", async () => {
 	expect(f.compactCalls[0].customInstructions).toContain("Next step after compaction: finish.");
 });
 
-test("an aborted run drops the pending prune", async () => {
+test("an aborted run holds the prune; a new run drops it", async () => {
 	const f = makeFake();
 	await f.execute({});
 	f.fire("agent_settled", { ...SETTLED, aborted: true });
 	expect(f.compactCalls.length).toBe(0);
 	expect(f.sent.length).toBe(0);
+	// a new run without a compaction: the held prune is stale
+	f.fire("agent_start", { type: "agent_start" });
 	f.settle();
 	expect(f.compactCalls.length).toBe(0);
+	expect(f.sent.length).toBe(0);
 });
 
 test("compaction failure still resumes the model", async () => {
@@ -218,6 +221,51 @@ test("pi preemption: session_compact before settle skips compaction, keeps the h
 	expect(text).toContain("Your note from before compaction: Decided: session_compact path");
 	expect(text).not.toContain("failed");
 	expect(f.toasts.length).toBe(0);
+});
+
+test("pi-vcc proactive cut: aborted settle holds, session_compact resumes with the handoff", async () => {
+	const f = makeFake();
+	await f.execute({ next_step: "continue", handoff: "Decided: proactive" });
+	f.fire("agent_settled", { ...SETTLED, aborted: true });
+	expect(f.sent.length).toBe(0);
+	f.fire("session_compact", { type: "session_compact" });
+	expect(f.sent.length).toBe(1);
+	const proactive: string = f.sent[0].message.content;
+	expect(proactive).toContain("Your note from before compaction: Decided: proactive");
+	expect(proactive).not.toContain("failed");
+	expect(f.toasts.length).toBe(0);
+	expect(f.compactCalls.length).toBe(0);
+});
+
+test("the session_compact preemption path burns no cap slot", async () => {
+	const f = makeFake();
+	await f.execute({ handoff: "Decided: cap check" });
+	f.fire("session_compact", { type: "session_compact" });
+	expect(f.sent.length).toBe(1);
+	for (let i = 0; i < MAX_AUTO_RESUMES; i++) {
+		const result = await f.execute({});
+		expect(result.content[0].text).toContain("queued");
+		f.settle();
+		f.compactCalls[i].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
+	}
+	expect((await f.execute({})).content[0].text).toContain("resume cap reached");
+});
+
+test("session_compact without a queued prune is a no-op", () => {
+	const f = makeFake();
+	f.fire("session_compact", { type: "session_compact" });
+	expect(f.sent.length).toBe(0);
+	expect(f.toasts.length).toBe(0);
+});
+
+test("the warning resolves the model override from ctx.model", () => {
+	const f = makeFake([{ name: "pi-vcc" }], {
+		settings: { compaction: { modelOverrides: { "prov/big": { reserveTokens: 190000 } } } },
+	});
+	const result = f.fire("context", { type: "context", messages: [] })[0];
+	const content: string = result.messages[0].content;
+	expect(content).toContain("⚠");
+	expect(content).toContain("10.0k");
 });
 
 test("the resume cap refuses after five completed resumes", async () => {

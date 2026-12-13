@@ -136,10 +136,11 @@ cannot recover (decisions, open questions, rejected approaches).
   - past-threshold: `⚠ [context-control] past the forced-compaction threshold
     (~{fmt(threshold)}) — compaction may fire on the next request. Call prune_context now to
     carry a handoff.`
-  - **cap reached** (`resumes >= MAX_AUTO_RESUMES`, skeptic WARNING): drop the tool
-    instruction — the model cannot run `/compact` and `prune_context` is spent — and state
-    position only: `⚠ [context-control] ~{fmt(threshold - tokens)} left until forced
-    compaction (threshold ~{fmt(threshold)}); auto-prune resumes are spent for this session.`
+  - **cap reached** (`resumes >= MAX_AUTO_RESUMES`): drop the `prune_context` instruction —
+    the tool is spent — and point at `/compact` instead, mirroring the existing tool-result
+    convention (the model cannot type slash commands, but it relays them to the user):
+    `⚠ [context-control] ~{fmt(threshold - tokens)} tokens left before forced compaction
+    at ~{fmt(threshold)} tokens; automatic resumes are spent — compact manually with /compact.`
 - Cap-awareness needs the resume count: the `context` handler reads the `resumes` closure
   variable and passes `atCap: resumes >= MAX_AUTO_RESUMES` into the builder.
 - **Layout**: new pure module `warning.ts` (`resolveCompaction`, `warnAt`,

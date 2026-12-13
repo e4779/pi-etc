@@ -59,9 +59,6 @@ export default function (pi: ExtensionAPI) {
 
 	let pending: PendingPrune | null = null;
 	let resumes = 0;
-	// pi crossed its own threshold and compacted during the turn, before settle:
-	// honor the cut instead of fighting it with a second ctx.compact().
-	let preempted = false;
 
 	const vccPresent = () => pi.getCommands().some((c) => c.name === "pi-vcc");
 	/** The recall hint follows the routed engine, not mere presence of pi-vcc. */
@@ -70,15 +67,27 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", () => {
 		pending = null;
 		resumes = 0;
-		preempted = false;
 	});
 
 	/**
-	 * Only a cut made while a prune is queued counts as preemption: our own
-	 * compaction runs after settle, when pending is already cleared.
+	 * A new run means the user moved on: a prune held from an aborted settle
+	 * that no compaction followed is stale.
+	 */
+	pi.on("agent_start", () => {
+		pending = null;
+	});
+
+	/**
+	 * A compaction landed while a prune was queued — pi-core's post-run cut or
+	 * pi-vcc's proactive threshold. Honor it: resume with the handoff, no
+	 * failure, no cap slot. Our own compaction fires this only after pending
+	 * is cleared, so it never reaches here.
 	 */
 	pi.on("session_compact", () => {
-		if (pending) preempted = true;
+		if (!pending) return;
+		const request = pending;
+		pending = null;
+		sendResume(pi, request.nextStep, undefined, undefined, routedVcc(), undefined, request.handoff);
 	});
 
 	pi.on("context", (event, ctx) => {
@@ -154,20 +163,15 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("agent_settled", (event, ctx) => {
-		if (!pending || event.aborted) {
-			pending = null;
-			preempted = false;
+		if (!pending) return;
+		if (event.aborted) {
+			// A user abort, or pi-vcc compacting from agent_end: hold the prune.
+			// If a cut follows, session_compact resumes with the handoff; a new
+			// run (agent_start) drops it.
 			return;
 		}
 		const request = pending;
-		const wasPreempted = preempted;
 		pending = null;
-		preempted = false;
-		if (wasPreempted) {
-			// pi compacted first: resume with the handoff, no failure, no cap slot.
-			sendResume(pi, request.nextStep, undefined, undefined, routedVcc(), undefined, request.handoff);
-			return;
-		}
 		const settings = loadSettings(process.env);
 		ctx.compact({
 			customInstructions: routeInstructions(settings.engine, vccPresent(), request.nextStep),
@@ -191,7 +195,7 @@ export default function (pi: ExtensionAPI) {
 			},
 			onError: (err) => {
 				if (/already compacted/i.test(err.message)) {
-					// the preemption slipped past the session_compact event: same rescue.
+					// Backstop: the cut landed without a session_compact we saw.
 				sendResume(pi, request.nextStep, undefined, undefined, routedVcc(), undefined, request.handoff);
 					return;
 				}
