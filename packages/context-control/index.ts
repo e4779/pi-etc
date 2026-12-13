@@ -57,6 +57,9 @@ export default function (pi: ExtensionAPI) {
 
 	let pending: PendingPrune | null = null;
 	let resumes = 0;
+	// pi crossed its own threshold and compacted during the turn, before settle:
+	// honor the cut instead of fighting it with a second ctx.compact().
+	let preempted = false;
 
 	const vccPresent = () => pi.getCommands().some((c) => c.name === "pi-vcc");
 	/** The recall hint follows the routed engine, not mere presence of pi-vcc. */
@@ -65,6 +68,15 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", () => {
 		pending = null;
 		resumes = 0;
+		preempted = false;
+	});
+
+	/**
+	 * Only a cut made while a prune is queued counts as preemption: our own
+	 * compaction runs after settle, when pending is already cleared.
+	 */
+	pi.on("session_compact", () => {
+		if (pending) preempted = true;
 	});
 
 	pi.on("context", (event, ctx) => {
@@ -142,10 +154,18 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_settled", (event, ctx) => {
 		if (!pending || event.aborted) {
 			pending = null;
+			preempted = false;
 			return;
 		}
 		const request = pending;
+		const wasPreempted = preempted;
 		pending = null;
+		preempted = false;
+		if (wasPreempted) {
+			// pi compacted first: resume with the handoff, no failure, no cap slot.
+			sendResume(pi, request.nextStep, undefined, undefined, routedVcc(), undefined, request.handoff);
+			return;
+		}
 		const settings = loadSettings(process.env);
 		ctx.compact({
 			customInstructions: routeInstructions(settings.engine, vccPresent(), request.nextStep),
@@ -168,6 +188,11 @@ export default function (pi: ExtensionAPI) {
 				);
 			},
 			onError: (err) => {
+				if (/already compacted/i.test(err.message)) {
+					// the preemption slipped past the session_compact event: same rescue.
+				sendResume(pi, request.nextStep, undefined, undefined, routedVcc(), undefined, request.handoff);
+					return;
+				}
 				resumes++;
 				sendResume(pi, request.nextStep, undefined, undefined, routedVcc(), err.message);
 				ctx.ui.notify(

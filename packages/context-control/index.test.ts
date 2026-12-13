@@ -187,6 +187,39 @@ test("compaction failure still resumes the model", async () => {
 	expect(f.toasts[0].message).toContain("compaction failed");
 });
 
+test("pi preemption: Already compacted resumes with the handoff, no failure", async () => {
+	const f = makeFake();
+	await f.execute({ next_step: "continue", handoff: "Decided: keep going" });
+	f.settle();
+	f.compactCalls[0].onError(new Error("Already compacted"));
+	expect(f.sent.length).toBe(1);
+	const text: string = f.sent[0].message.content;
+	expect(text).toContain("Your note from before compaction: Decided: keep going");
+	expect(text).not.toContain("failed");
+	expect(f.toasts.length).toBe(0);
+	// the cap is not burned: five more successful prunes still queue
+	for (let i = 0; i < MAX_AUTO_RESUMES; i++) {
+		const result = await f.execute({});
+		expect(result.content[0].text).toContain("queued");
+		f.settle();
+		f.compactCalls[i + 1].onComplete({ tokensBefore: 41200, estimatedTokensAfter: 9100 });
+	}
+	expect((await f.execute({})).content[0].text).toContain("resume cap reached");
+});
+
+test("pi preemption: session_compact before settle skips compaction, keeps the handoff", async () => {
+	const f = makeFake();
+	await f.execute({ next_step: "continue", handoff: "Decided: session_compact path" });
+	f.fire("session_compact", { type: "session_compact" });
+	f.settle();
+	expect(f.compactCalls.length).toBe(0);
+	expect(f.sent.length).toBe(1);
+	const text: string = f.sent[0].message.content;
+	expect(text).toContain("Your note from before compaction: Decided: session_compact path");
+	expect(text).not.toContain("failed");
+	expect(f.toasts.length).toBe(0);
+});
+
 test("the resume cap refuses after five completed resumes", async () => {
 	const f = makeFake();
 	for (let i = 0; i < MAX_AUTO_RESUMES; i++) {
