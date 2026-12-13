@@ -66,8 +66,9 @@ After compaction the model resumes via a followUp carrying its next step, and
 the user sees a short toast with the before/after token counts. The resume
 rides an invisible custom message (`display: false`): the model sees it in
 context, the terminal stays free of a highlighted block. The resume fires whatever the
-compaction outcome. An aborted run holds the pending prune: if a compaction follows
-(pi-vcc's proactive cut), the handoff is delivered; a new run drops it. At most five
+compaction outcome. An aborted run drops the pending prune. Known gap: a pi-vcc
+proactive threshold (opt-in, per-model) can cut before the settle and lose the
+handoff; pi-core's post-run cut and plain aborts are handled. At most five
 resumes per session; after that the tool points at `/compact`.
 
 ## Engine routing
