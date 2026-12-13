@@ -24,7 +24,7 @@ Failure modes the spec implies that a reasonable user would expect handled; each
 
 - `compaction.enabled: false` must **suppress** the warning, not fire it (spec CRITICAL #1). → Task 2 test.
 - A past-threshold sighting is a last-chance request and must warn **louder**, not be silenced (spec CRITICAL #2). → Task 1 test.
-- An invalid override value (string / negative / null) must fall back to the default, not yield `NaN` and silently disable the warning forever (spec K4). → Task 1 test.
+- An invalid override value (string / negative / null) must return `null` — silence, mirroring pi's throw-on-invalid — never yield `NaN` (spec K4). → Task 1 test.
 - `reserveTokens >= contextWindow` (free <= 0) must not warn and not throw (spec WARNING). → Task 1 test.
 - At the resume cap the note must stop naming `prune_context` — the model cannot act on it (spec WARNING). → Task 2 test.
 - Settle-path preemption ("Already compacted"): resume **with the handoff**, do not count a failure (spec CRITICAL #3 / K5). → Task 3 test.
@@ -63,9 +63,9 @@ export function buildWarningNote(usage: ContextUsage | undefined, resolved: Reso
 const s = (c: any): any => ({ compaction: c });
 // override wins
 expect(resolveCompaction(s({ modelOverrides: { "prov/big": { reserveTokens: 40000 } }, reserveTokens: 50000 }), { provider: "prov", id: "big" }).reserveTokens).toBe(40000);
-// invalid override values fall back (no NaN): string, negative, non-integer, null entry
-expect(resolveCompaction(s({ modelOverrides: { "prov/big": { reserveTokens: "20k" } }, reserveTokens: 50000 }), { provider: "prov", id: "big" }).reserveTokens).toBe(50000);
-expect(resolveCompaction(s({ modelOverrides: { "prov/big": { reserveTokens: -5 } } }), { provider: "prov", id: "big" }).reserveTokens).toBe(16384);
+// invalid override values mean silence (pi throws on them): string, negative, null entry
+expect(resolveCompaction(s({ modelOverrides: { "prov/big": { reserveTokens: "20k" } }, reserveTokens: 50000 }), { provider: "prov", id: "big" })).toBeNull();
+expect(resolveCompaction(s({ modelOverrides: { "prov/big": { reserveTokens: -5 } } }), { provider: "prov", id: "big" })).toBeNull();
 // no override -> global -> default
 expect(resolveCompaction(s({}), undefined).reserveTokens).toBe(16384);
 // enabled resolved separately, default true
@@ -74,7 +74,7 @@ expect(resolveCompaction({}, undefined).enabled).toBe(true);
 ```
 
 - [ ] **Step 2: Run, verify fail.** `bun test packages/context-control/warning.test.ts` → FAIL (module missing).
-- [ ] **Step 3: Implement `resolveCompaction`.** Pick first candidate of `[override?.reserveTokens, settings.compaction?.reserveTokens]` passing `Number.isSafeInteger(x) && x >= 0`, else `DEFAULT_COMPACTION_SETTINGS.reserveTokens`; `enabled = settings.compaction?.enabled ?? true`; guard `model === undefined` (skip the override lookup).
+- [ ] **Step 3: Implement `resolveCompaction`.** Pick first candidate of `[override?.reserveTokens, settings.compaction?.reserveTokens]` passing `Number.isSafeInteger(x) && x >= 0`; any invalid candidate returns `null` (silence — pi throws, so there is no working cliff); else `DEFAULT_COMPACTION_SETTINGS.reserveTokens`; `enabled = settings.compaction?.enabled ?? true`; guard `model === undefined` (skip the override lookup).
 - [ ] **Step 4: Write failing tests for `computeWarnAt`** (guard + margin + clamp):
 
 ```ts

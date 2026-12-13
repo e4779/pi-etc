@@ -69,9 +69,10 @@ cannot recover (decisions, open questions, rejected approaches).
 - K4. The per-model resolver `settingsManager.getCompactionSettings(model)` is internal
   (not on ExtensionAPI). The package replicates its precedence
   (`modelOverrides[key] → reserveTokens → default`) **with value validation**: pi throws on
-  non-numeric / negative / non-safe-integer values; a naive `??` chain would yield `NaN`
-  and silently disable the warning forever. Each candidate must pass
-  `Number.isSafeInteger(x) && x >= 0`, else fall through to the default. `enabled` is
+  non-numeric / negative / non-safe-integer values, so an invalid config means there is no
+  working cliff to warn about. Each candidate must pass
+  `Number.isSafeInteger(x) && x >= 0`; any failure returns `null` and the caller stays
+  silent — never a `NaN` fallback. `enabled` is
   resolved separately and globally: `settings.compaction?.enabled ?? true`. Deep imports
   into `dist/core` are not an option: the exports map allows only `.` and `./rpc-entry`.
 - K5. **Settle-path preemption** (skeptic CRITICAL #3): pi's post-run check
@@ -191,7 +192,7 @@ margin configurable. **Recommendation: (a) for v1** — the noise is honest and 
   text stays as history).
 - B4. Tests: below/at/above `warnAt`; `enabled:false` → no warning; past threshold →
   warning (louder variant); `reserve >= window` → no warning, no throw; string / negative /
-  null override values → default (no `NaN`); cap reached → text changes; `usage ===
+  null / string / negative override values → silence (`null`, no `NaN`); cap reached → text changes; `usage ===
   undefined` → no warning; margin clamp on small windows; override key match vs fallback.
 - B5. Settle-path preemption (K5): handle "Already compacted" / `session_compact` — resume
   with the handoff, no failure count. Needs a test (fake `ctx.compact` that throws
