@@ -59,6 +59,14 @@ test("resume message appends the handoff after the next step", () => {
 	);
 });
 
+test("resume message drops an empty handoff instead of dangling", () => {
+	expect(
+		buildResumeMessage("fix the test", 41200, 9100, { vccPresent: true, handoff: "" }),
+	).toBe(
+		"[context-control] compaction done: 41.2k → 9.1k tokens. Pruned content stays searchable via vcc_recall. Continue with: fix the test.",
+	);
+});
+
 test("resume message drops the handoff on failure", () => {
 	expect(
 		buildResumeMessage("fix the test", undefined, undefined, {

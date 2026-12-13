@@ -76,9 +76,10 @@ export function buildResumeMessage(
 	// shortcut: one hop on the pi-vcc route — the next cut drops custom-role messages,
 	// so the handoff survives a single compaction; the durable alternative is pi-vcc
 	// preserving a designated note type (out of scope).
+	const note = opts.handoff?.trim();
 	const handoff =
-		opts.failure === undefined && opts.handoff !== undefined
-			? ` Your note from before compaction: ${opts.handoff}.`
+		opts.failure === undefined && note
+			? ` Your note from before compaction: ${note}.`
 			: "";
 	return `${buildCompactionNote(before, after, opts)}${next}${handoff}`;
 }

@@ -109,6 +109,12 @@ test("buildWarningNote: at the threshold itself the cap line never says past", (
 	expect(atThreshold).not.toContain("past");
 });
 
+test("buildWarningNote: past the threshold at the cap says past, never a negative remainder", () => {
+	const cap = buildWarningNote({ tokens: 315000, contextWindow: 327680, percent: null }, r, true)!;
+	expect(cap).toContain("past");
+	expect(cap).not.toContain("tokens left");
+});
+
 test("buildWarningNote: reserve >= window never throws", () => {
 	expect(
 		buildWarningNote(
