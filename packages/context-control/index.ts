@@ -109,7 +109,7 @@ export default function (pi: ExtensionAPI) {
 		name: "prune_context",
 		label: "Prune context",
 		description:
-			"Queue a context compaction for the end of this turn. Use at task boundaries when the context meter shows the window filling. The prune runs after the turn settles and you are resumed automatically with your next step. Pass handoff: a short note to yourself for after compaction — only what an auto-summary cannot recover. One line each: Decided: <choice> because <reason> · Open: <blockers> · Avoid: <rejected approaches, constraints>. Carry forward anything from your previous handoff that still matters — it does not survive this compaction. Do not repeat next_step.",
+			"Queue a context compaction for the end of this turn. Use at task boundaries when the context meter shows the window filling. The prune runs after the turn settles and you are resumed automatically with your next step. Pass handoff: a state pointer for your post-compaction self — a short note, not a transcript: Decided: <choice> because <reason> · Open: <blockers> · Avoid: <rejected approaches, constraints>. Details the next step needs are recovered after compaction, not crammed into the note. Carry forward anything from your previous handoff that still matters — it does not survive this compaction. Do not repeat next_step.",
 		parameters: Type.Object({
 			next_step: Type.Optional(Type.String()),
 			handoff: Type.Optional(Type.String({ maxLength: loadSettings(process.env).handoffMaxChars })),

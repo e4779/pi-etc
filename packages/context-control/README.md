@@ -64,7 +64,12 @@ mid-run it would abort the task. Parameters:
   the tool description tells the model to carry forward what still matters.
 
 After compaction the model resumes via a followUp carrying its next step, and
-the user sees a short toast with the before/after token counts. The resume
+the user sees a short toast with the before/after token counts. The resume also
+carries a three-question self-interview — Q1 big picture, Q2 right now, Q3
+exhaustive — answered from `vcc_recall` with citations on the pi-vcc route, from
+the preserved summary on the native route; Q3 is judged from the recall output
+(thin, empty or uncited → No → reconstruct from the note or ask the operator).
+The resume
 rides an invisible custom message (`display: false`): the model sees it in
 context, the terminal stays free of a highlighted block. The resume fires whatever the
 compaction outcome. An aborted run drops the pending prune. Known gap: a pi-vcc
@@ -105,9 +110,10 @@ so restart the session after changing it. Missing or malformed file → defaults
 
 With pi-vcc, pruned content stays searchable via `vcc_recall` — compaction is
 not deletion. The post-compaction toast tells the operator the content is
-recoverable; the resume message turns that into a recovery instruction for the
-model: restore lost context via `vcc_recall` when the handoff leaves a gap.
-The tool result stays terse and model-facing.
+recoverable; the resume message turns that into an active self-interview: the
+model answers three questions (big picture, right now, exhaustive?) from
+`vcc_recall` with citations, and a thin or empty recall is a visible signal to
+reconstruct or ask, not to assume. The tool result stays terse and model-facing.
 
 ## pi-fabric
 
