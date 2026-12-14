@@ -65,10 +65,12 @@ test("resume message carries the handoff before the next step", () => {
 	expect(text.indexOf("Your note")).toBeLessThan(text.indexOf("Continue with:"));
 });
 
-test("resume message drops an empty handoff instead of dangling", () => {
+test("resume message drops an empty or whitespace handoff instead of dangling", () => {
 	const text = buildResumeMessage("fix the test", 41200, 9100, { vccPresent: true, handoff: "" });
 	expect(text).toContain("Before continuing");
 	expect(text).not.toContain("Your note");
+	const ws = buildResumeMessage("fix the test", 41200, 9100, { vccPresent: true, handoff: "   " });
+	expect(ws).not.toContain("Your note");
 });
 
 test("resume message drops the handoff on failure", () => {
