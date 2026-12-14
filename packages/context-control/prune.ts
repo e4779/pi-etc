@@ -50,25 +50,32 @@ export function buildToolResultText(usage: ContextUsage | undefined): string {
 	return `[prune_context] queued (${stats}): compaction runs when this turn settles; you will be resumed automatically.`;
 }
 
+function compactionStats(
+	before: number | undefined,
+	after: number | undefined,
+): string {
+	return before !== undefined && after !== undefined
+		? `: ${fmt(before)} → ${fmt(after)} tokens`
+		: "";
+}
+
+function buildSelfInterview(vccPresent: boolean): string {
+	return vccPresent
+		? "Before continuing, run a self-interview. Q1 (big picture): what were we doing and what is the long-term goal? Answer from vcc_recall and cite the hits. Q2 (right now): what specifically am I working on? Answer from vcc_recall and cite. Q3 (exhaustive?): is your context exhaustive enough to continue? Judge from the recall output: did Q1/Q2 return solid, citable content? If thin, empty or uncited, answer No — do not assume; reconstruct from your note or ask the operator."
+		: "Before continuing, run a self-interview. Q1 (big picture): what were we doing and what is the long-term goal? Q2 (right now): what specifically am I working on? Answer both from the preserved summary and your note. Q3 (exhaustive?): assume your context may be incomplete; if unsure, ask the operator.";
+}
+
 /** Operator-facing line: compaction outcome plus the recall hint when pi-vcc is routed. */
 export function buildCompactionNote(
 	before: number | undefined,
 	after: number | undefined,
-	opts: { vccPresent: boolean; failure?: string; recallDirective?: boolean },
+	opts: { vccPresent: boolean; failure?: string },
 ): string {
 	if (opts.failure)
 		return `[context-control] compaction failed (${opts.failure}); context unchanged.`;
-	const stats =
-		before !== undefined && after !== undefined
-			? `: ${fmt(before)} → ${fmt(after)} tokens`
-			: "";
-	// The toast (operator) states the fact; the resume (model) carries the recovery instruction.
-	const recall = !opts.vccPresent
-		? ""
-		: opts.recallDirective
-			? " If you need context lost in compaction, restore it via vcc_recall."
-			: " Pruned content stays searchable via vcc_recall.";
-	return `[context-control] compaction done${stats}.${recall}`;
+	// The toast (operator) states the fact; the resume (model) carries the recovery interview.
+	const recall = opts.vccPresent ? " Pruned content stays searchable via vcc_recall." : "";
+	return `[context-control] compaction done${compactionStats(before, after)}.${recall}`;
 }
 
 export function buildResumeMessage(
@@ -78,13 +85,13 @@ export function buildResumeMessage(
 	opts: { vccPresent: boolean; failure?: string; handoff?: string },
 ): string {
 	const next = nextStep ? ` Continue with: ${nextStep}.` : "";
+	if (opts.failure !== undefined) {
+		return `${buildCompactionNote(before, after, opts)}${next}`;
+	}
 	// shortcut: one hop on the pi-vcc route — the next cut drops custom-role messages,
 	// so the handoff survives a single compaction; the durable alternative is pi-vcc
 	// preserving a designated note type (out of scope).
 	const note = opts.handoff?.trim();
-	const handoff =
-		opts.failure === undefined && note
-			? ` Your note from before compaction: ${note}.`
-			: "";
-	return `${buildCompactionNote(before, after, { ...opts, recallDirective: true })}${next}${handoff}`;
+	const handoff = note ? ` Your note from before compaction: ${note}.` : "";
+	return `[context-control] compaction done${compactionStats(before, after)}. ${buildSelfInterview(opts.vccPresent)}${handoff}${next}`;
 }

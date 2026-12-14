@@ -136,10 +136,10 @@ test("agent_settled routes the sentinel and resumes on completion", async () => 
 	expect(f.toasts.length).toBe(1);
 	expect(f.toasts[0].message).toContain("compaction done: 41.2k → 9.1k tokens");
 	expect(f.toasts[0].message).toContain("stays searchable");
-	expect(f.sent[0].message.content).toContain("restore it via vcc_recall");
+	expect(f.sent[0].message.content).toContain("run a self-interview");
 });
 
-test("the resume carries the handoff after the next step", async () => {
+test("the resume carries the handoff before the next step", async () => {
 	const f = makeFake();
 	await f.execute({ next_step: "write tests", handoff: "Decided: X because Y" });
 	f.settle();
@@ -147,7 +147,7 @@ test("the resume carries the handoff after the next step", async () => {
 	const text: string = f.sent[0].message.content;
 	expect(text).toContain("Continue with: write tests.");
 	expect(text).toContain("Your note from before compaction: Decided: X because Y");
-	expect(text.indexOf("Your note")).toBeGreaterThan(text.indexOf("Continue with:"));
+	expect(text.indexOf("Your note")).toBeLessThan(text.indexOf("Continue with:"));
 });
 
 test("the failure resume drops the handoff", async () => {
