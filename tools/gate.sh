@@ -41,7 +41,7 @@ if printf '%s\n' "$staged" | grep -Eq '^(packages|apps)/.*\.(ts|mjs)$'; then
 fi
 
 # tests: packages that carry a suite, and every test file wherever it lives
-if printf '%s\n' "$staged" | grep -Eq '^packages/(pi-recall|co-author)/|^apps/riff/|\.test\.ts$'; then
+if printf '%s\n' "$staged" | grep -Eq '^packages/(pi-recall|co-author|continuity)/|^apps/riff/|\.test\.ts$'; then
 	npm test --silent || {
 		echo "gate: FAIL test" >&2
 		fail=1
