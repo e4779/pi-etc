@@ -24,13 +24,21 @@ for f in $(printf '%s\n' "$staged" | grep '\.sh$' || true); do
 done
 
 # scripts: a syntax check for the JS files tsc never reads — .mjs, .js and
-# the extensionless launchers (a basename without a dot)
-for f in $(printf '%s\n' "$staged" | grep -E -e '^(packages|apps)/(.*/)?[^/.][^/.]*$' -e '^(packages|apps)/(.*/)?[^/.][^/]*\.(mjs|js)$' || true); do
-	node --check "$f" >/dev/null 2>&1 || {
-		echo "gate: FAIL node --check: $f" >&2
-		fail=1
-	}
-done
+# the extensionless launchers under bin/ (LICENSE and the like are not
+# launchers and must not be parsed as JS)
+# A bun-backed `node` has no check mode: `node --check` EXECUTES the file,
+# which trips hermetic guards and parses non-JS files. Skip the step there;
+# the suites execute those files anyway.
+if [ "$(node -p 'typeof Bun' 2>/dev/null)" != object ]; then
+	for f in $(printf '%s\n' "$staged" | grep -E -e '^(packages|apps)/(.*/)?bin/[^/.][^/.]*$' -e '^(packages|apps)/(.*/)?[^/.][^/]*\.(mjs|js)$' || true); do
+		node --check "$f" >/dev/null 2>&1 || {
+			echo "gate: FAIL node --check: $f" >&2
+			fail=1
+		}
+	done
+else
+	echo "gate: SKIP node --check (node is bun: it executes files instead of checking)" >&2
+fi
 
 # types: one source file can break any package, so the workspace is checked whole
 if printf '%s\n' "$staged" | grep -Eq '^(packages|apps)/.*\.(ts|mjs)$'; then
