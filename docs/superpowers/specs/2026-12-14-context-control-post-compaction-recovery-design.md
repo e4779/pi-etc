@@ -58,14 +58,14 @@ model feeling a gap.
 **Resume message** (invisible followUp, model-facing), on the pi-vcc route:
 
 - compaction note (before → after tokens);
-- "Before continuing, self-interview:"
+- "Before continuing, run a self-interview."
   - **Q1 Big picture** — what were we doing, what is the long-term goal? Answer from
     `vcc_recall`; cite the hits.
   - **Q2 Right now** — what specifically am I working on? Answer from `vcc_recall`;
     cite.
   - **Q3 Exhaustive?** — is my context exhaustive enough to continue? Answer from the
     recall output: did it return solid, citable content for Q1/Q2? If thin, empty, or
-    uncited, answer No — do not assume; reconstruct from the handoff or ask the
+    uncited, answer No — do not assume; reconstruct from your note or ask the
     operator.
 - the handoff (state pointer);
 - `next_step`.

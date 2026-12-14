@@ -65,13 +65,13 @@ function buildSelfInterview(vccPresent: boolean): string {
 		: "Before continuing, run a self-interview. Q1 (big picture): what were we doing and what is the long-term goal? Q2 (right now): what specifically am I working on? Answer both from the preserved summary and your note. Q3 (exhaustive?): assume your context may be incomplete; if unsure, ask the operator.";
 }
 
-/** Operator-facing line: compaction outcome plus the recall hint when pi-vcc is routed. */
+/** Compaction outcome: the operator toast, plus the failure resume (model-facing); the recall hint rides the pi-vcc route. */
 export function buildCompactionNote(
 	before: number | undefined,
 	after: number | undefined,
 	opts: { vccPresent: boolean; failure?: string },
 ): string {
-	if (opts.failure)
+	if (opts.failure !== undefined)
 		return `[context-control] compaction failed (${opts.failure}); context unchanged.`;
 	// The toast (operator) states the fact; the resume (model) carries the recovery interview.
 	const recall = opts.vccPresent ? " Pruned content stays searchable via vcc_recall." : "";

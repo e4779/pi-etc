@@ -83,6 +83,12 @@ test("resume message drops the handoff on failure", () => {
 	).not.toContain("Your note");
 });
 
+test("an empty failure message still reports failure, never success", () => {
+	const text = buildResumeMessage("go on", undefined, undefined, { vccPresent: true, failure: "" });
+	expect(text).toContain("compaction failed");
+	expect(text).not.toContain("compaction done");
+});
+
 test("resume message reports failure and unchanged context", () => {
 	expect(
 		buildResumeMessage("fix the test", undefined, undefined, {

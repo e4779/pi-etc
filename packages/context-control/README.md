@@ -69,8 +69,7 @@ carries a three-question self-interview — Q1 big picture, Q2 right now, Q3
 exhaustive — answered from `vcc_recall` with citations on the pi-vcc route, from
 the preserved summary on the native route; Q3 is judged from the recall output
 (thin, empty or uncited → No → reconstruct from the note or ask the operator).
-The resume
-rides an invisible custom message (`display: false`): the model sees it in
+The resume rides an invisible custom message (`display: false`): the model sees it in
 context, the terminal stays free of a highlighted block. The resume fires whatever the
 compaction outcome. An aborted run drops the pending prune. Known gap: a pi-vcc
 proactive threshold (opt-in, per-model) can cut before the settle and lose the
