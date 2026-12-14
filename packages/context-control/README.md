@@ -58,9 +58,10 @@ mid-run it would abort the task. Parameters:
 
 - `next_step` — what the model should do after the compaction.
 - `handoff` — a short note the model writes for its post-compaction self: decisions
-  with reasons, open blockers, rejected approaches (max 2000 chars). One hop: on the
-  pi-vcc route it drops out of context at the next cut, so the tool description tells
-  the model to carry forward what still matters.
+  with reasons, open blockers, rejected approaches (default cap 4000 chars, set via
+  `handoffMaxChars`). A pointer, not a
+  transcript. One hop: on the pi-vcc route it drops out of context at the next cut, so
+  the tool description tells the model to carry forward what still matters.
 
 After compaction the model resumes via a followUp carrying its next step, and
 the user sees a short toast with the before/after token counts. The resume
@@ -90,10 +91,12 @@ sentinel).
 `~/.pi/agent/context-control.json`:
 
 ```json
-{ "enabled": true, "engine": "auto" }
+{ "enabled": true, "engine": "auto", "handoffMaxChars": 4000 }
 ```
 
-Missing or malformed file → defaults (on, auto). Environment:
+`handoffMaxChars` caps the `handoff` note. It is read once when the extension loads,
+so restart the session after changing it. Missing or malformed file → defaults
+(on, auto, 4000 chars). Environment:
 
 - `PI_CONTEXT_CONTROL_CONFIG` — alternate config path.
 - `PI_CONTEXT_CONTROL=off` — kill switch; silences the meter.
@@ -101,8 +104,10 @@ Missing or malformed file → defaults (on, auto). Environment:
 ## Recall
 
 With pi-vcc, pruned content stays searchable via `vcc_recall` — compaction is
-not deletion. The resume message and the post-compaction toast both say so;
-the tool result stays terse and model-facing.
+not deletion. The post-compaction toast tells the operator the content is
+recoverable; the resume message turns that into a recovery instruction for the
+model: restore lost context via `vcc_recall` when the handoff leaves a gap.
+The tool result stays terse and model-facing.
 
 ## pi-fabric
 

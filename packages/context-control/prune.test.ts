@@ -45,9 +45,9 @@ test("tool result text stays model-facing: stats, no recall hint", () => {
 	expect(text).not.toContain("vcc_recall");
 });
 
-test("resume message carries the next step and the recall hint", () => {
+test("resume message carries the next step and the recovery directive", () => {
 	expect(buildResumeMessage("fix the test", 41200, 9100, { vccPresent: true })).toBe(
-		"[context-control] compaction done: 41.2k → 9.1k tokens. Pruned content stays searchable via vcc_recall. Continue with: fix the test.",
+		"[context-control] compaction done: 41.2k → 9.1k tokens. If you need context lost in compaction, restore it via vcc_recall. Continue with: fix the test.",
 	);
 });
 
@@ -55,7 +55,7 @@ test("resume message appends the handoff after the next step", () => {
 	expect(
 		buildResumeMessage("fix the test", 41200, 9100, { vccPresent: true, handoff: "Decided: X" }),
 	).toBe(
-		"[context-control] compaction done: 41.2k → 9.1k tokens. Pruned content stays searchable via vcc_recall. Continue with: fix the test. Your note from before compaction: Decided: X.",
+		"[context-control] compaction done: 41.2k → 9.1k tokens. If you need context lost in compaction, restore it via vcc_recall. Continue with: fix the test. Your note from before compaction: Decided: X.",
 	);
 });
 
@@ -63,7 +63,7 @@ test("resume message drops an empty handoff instead of dangling", () => {
 	expect(
 		buildResumeMessage("fix the test", 41200, 9100, { vccPresent: true, handoff: "" }),
 	).toBe(
-		"[context-control] compaction done: 41.2k → 9.1k tokens. Pruned content stays searchable via vcc_recall. Continue with: fix the test.",
+		"[context-control] compaction done: 41.2k → 9.1k tokens. If you need context lost in compaction, restore it via vcc_recall. Continue with: fix the test.",
 	);
 });
 

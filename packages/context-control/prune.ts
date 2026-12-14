@@ -54,7 +54,7 @@ export function buildToolResultText(usage: ContextUsage | undefined): string {
 export function buildCompactionNote(
 	before: number | undefined,
 	after: number | undefined,
-	opts: { vccPresent: boolean; failure?: string },
+	opts: { vccPresent: boolean; failure?: string; recallDirective?: boolean },
 ): string {
 	if (opts.failure)
 		return `[context-control] compaction failed (${opts.failure}); context unchanged.`;
@@ -62,7 +62,12 @@ export function buildCompactionNote(
 		before !== undefined && after !== undefined
 			? `: ${fmt(before)} → ${fmt(after)} tokens`
 			: "";
-	const recall = opts.vccPresent ? " Pruned content stays searchable via vcc_recall." : "";
+	// The toast (operator) states the fact; the resume (model) carries the recovery instruction.
+	const recall = !opts.vccPresent
+		? ""
+		: opts.recallDirective
+			? " If you need context lost in compaction, restore it via vcc_recall."
+			: " Pruned content stays searchable via vcc_recall.";
 	return `[context-control] compaction done${stats}.${recall}`;
 }
 
@@ -81,5 +86,5 @@ export function buildResumeMessage(
 		opts.failure === undefined && note
 			? ` Your note from before compaction: ${note}.`
 			: "";
-	return `${buildCompactionNote(before, after, opts)}${next}${handoff}`;
+	return `${buildCompactionNote(before, after, { ...opts, recallDirective: true })}${next}${handoff}`;
 }

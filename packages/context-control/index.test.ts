@@ -135,7 +135,8 @@ test("agent_settled routes the sentinel and resumes on completion", async () => 
 	expect(f.sent[0].options).toEqual({ triggerTurn: true, deliverAs: "followUp" });
 	expect(f.toasts.length).toBe(1);
 	expect(f.toasts[0].message).toContain("compaction done: 41.2k → 9.1k tokens");
-	expect(f.toasts[0].message).toContain("vcc_recall");
+	expect(f.toasts[0].message).toContain("stays searchable");
+	expect(f.sent[0].message.content).toContain("restore it via vcc_recall");
 });
 
 test("the resume carries the handoff after the next step", async () => {
