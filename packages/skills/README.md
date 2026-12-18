@@ -6,7 +6,16 @@ the skills listed under `pi.skills` in `package.json`.
 
 ## Install
 
-An entry in the `packages` list of the agent's `settings.json`:
+With the [skills](https://github.com/vercel-labs/skills) CLI, from this
+repository — it discovers the skills through `skills.sh.json` at the repo
+root (`paths: ["./packages/skills"]`):
+
+```bash
+npx skills add e4779/pi-etc        # per project
+npx skills add e4779/pi-etc -g    # user-wide, across projects
+```
+
+With pi, an entry in the `packages` list of the agent's `settings.json`:
 
 ```json
 "npm:@e4779/skills@0.2.1"
