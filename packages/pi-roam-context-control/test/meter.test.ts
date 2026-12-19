@@ -140,6 +140,20 @@ it("says usage is unknown when the model window is unknown", async () => {
 	assert.equal(lastText(result.messages), "[context] usage unknown (just compacted or no reply yet).");
 });
 
+it("says usage is unknown when the newest reply carries zero usage", async () => {
+	// A degenerate all-zero usage — as the faux provider stamps by default — must not render the forbidden
+	// "0 / N (0.0%)": the reading is unknown, never a confident zero.
+	const { api } = fakeApi([assistantEntry(1, { input: 0, cacheRead: 0, cacheWrite: 0 })], 128000);
+	const result = await meterBeforeRequest({ messages: baseMessages }, api, ctx);
+	assert.equal(lastText(result.messages), "[context] usage unknown (just compacted or no reply yet).");
+});
+
+it("says usage is unknown when the model window is not positive", async () => {
+	const { api } = fakeApi([assistantEntry(1, { input: 41200, cacheRead: 0, cacheWrite: 0 })], 0);
+	const result = await meterBeforeRequest({ messages: baseMessages }, api, ctx);
+	assert.equal(lastText(result.messages), "[context] usage unknown (just compacted or no reply yet).");
+});
+
 it("says usage is unknown when a handoff reset is newer than the last reply", async () => {
 	// `pi.reset` starts a context afresh, as a compaction does: the reply's usage is the replaced context's.
 	const { api } = fakeApi(

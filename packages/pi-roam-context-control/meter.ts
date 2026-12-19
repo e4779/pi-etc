@@ -67,10 +67,13 @@ export async function latestReading(api: HookApi, context: Context): Promise<Met
 	if (!ref) return undefined;
 	const model = api.models.getModel(ref.provider, ref.modelId);
 	if (!model) return undefined;
-	return {
-		tokens: usageMessage.usage.input + usageMessage.usage.cacheRead + usageMessage.usage.cacheWrite,
-		contextWindow: model.contextWindow,
-	};
+	const tokens = usageMessage.usage.input + usageMessage.usage.cacheRead + usageMessage.usage.cacheWrite;
+	const contextWindow = model.contextWindow;
+	// A zero-token reading or a non-positive window is not a usable reading: report unknown rather than print the
+	// forbidden "0 / N (0.0%)" or divide by a non-positive window. Any real reply carries a system prompt, so this
+	// only catches degenerate usage (the faux provider stamps an all-zero default).
+	if (tokens <= 0 || contextWindow <= 0) return undefined;
+	return { tokens, contextWindow };
 }
 
 /**
