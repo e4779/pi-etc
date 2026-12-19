@@ -16,6 +16,18 @@ unknown:
 [context] usage unknown (just compacted or no reply yet).
 ```
 
+## Usage
+
+The line reads `used / window (percent)`: the token usage of the newest committed
+reply against the model's context window. Tokens are `input + cache read +
+cache write`.
+
+The reading is the newest committed assistant message, hence "from the last
+reply": the very newest tool results may not be counted yet, so treat the number
+as a slight lower bound rather than an exact total. Right after a compaction, or
+before the first reply, there is no reading to report and the line says usage is
+unknown.
+
 ## Install
 
 ```
