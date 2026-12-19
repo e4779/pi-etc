@@ -1,18 +1,9 @@
+// Unit tests only: the hook is exercised through a fake api, so nothing here needs `@earendil-works/p4`
+// at runtime and the suite runs on a clean checkout. The plugin-on-a-harness suite, which does need p4,
+// lives in `meter.harness.test.ts` and skips itself when p4 is not linked.
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/p4/v1";
-import {
-	TEST_MODEL_PROVIDER,
-	type TestHarness,
-	type TestServer,
-	testHarness,
-	testServer,
-} from "@earendil-works/p4/v1/testing";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/p4/v1/worker";
+import { it } from "node:test";
 import { formatMeter, meterBeforeRequest } from "../meter.ts";
-
-const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 it("formats a reading as the context line", () => {
 	assert.equal(
@@ -221,43 +212,4 @@ it("says usage is unknown when the restart is on an earlier page than the reply"
 	);
 	const result = await meterBeforeRequest({ messages: baseMessages }, api, ctx);
 	assert.equal(lastText(result.messages), "[context] usage unknown (just compacted or no reply yet).");
-});
-
-describe("the plugin on a test harness", () => {
-	let t: TestServer;
-	let h: TestHarness;
-	beforeEach(async () => {
-		t = await testServer({ plugins: [PLUGIN_ROOT, TEST_MODEL_PROVIDER] }, context);
-		h = await testHarness(t, { plugins: [PLUGIN_ROOT] }, context);
-	});
-	afterEach(async () => {
-		try {
-			await h?.close(context);
-		} finally {
-			await t?.close(context);
-		}
-	});
-
-	it("loads the facet without errors and settles a request", async () => {
-		h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
-		const result = await h.ask("hi", context);
-		assert.equal(result.status, "done");
-		assert.deepEqual([...h.errors], []);
-	});
-
-	it("never writes the meter line to the transcript", async () => {
-		h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
-		const result = await h.ask("hi", context);
-		assert.equal(result.status, "done");
-		assert.deepEqual([...h.errors], []);
-		// The root conversation is the one `ask` submits to (the session's main, as `results()` reads it); its entries
-		// are the committed transcript, so a meter line here would mean the hook wrote instead of tail-appending.
-		const conversation = await (await h.harness(context)).durable.root(context);
-		const { items } = await conversation.entries({ order: "descending" }, 50, undefined, context);
-		assert.ok(items.length > 0, "the exchange is committed");
-		assert.ok(
-			!JSON.stringify(items).includes("[context]"),
-			"the request-only meter line reached the transcript",
-		);
-	});
 });
