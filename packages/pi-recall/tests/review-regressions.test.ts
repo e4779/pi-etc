@@ -66,7 +66,8 @@ const runBin = (...argv: string[]): { code: number; stderr: string } => {
     },
   });
   return {
-    code: proc.exitCode,
+    // exitCode is null only when signal-killed; -1 is not a real exit code, so it can never satisfy an equality assertion.
+    code: proc.exitCode ?? -1,
     stderr: new TextDecoder().decode(proc.stderr),
   };
 };

@@ -108,7 +108,8 @@ const runBin = (store: Store, ...argv: string[]): { code: number; stdout: string
     env: { ...process.env, PI_CODING_AGENT_DIR: store.agentDir, PI_RECALL_INDEX_DIR: store.indexDir },
   });
   const decode = (stream: Uint8Array): string => new TextDecoder().decode(stream);
-  return { code: proc.exitCode, stdout: decode(proc.stdout), stderr: decode(proc.stderr) };
+  // exitCode is null only when signal-killed; -1 is not a real exit code, so it can never satisfy an equality assertion.
+  return { code: proc.exitCode ?? -1, stdout: decode(proc.stdout), stderr: decode(proc.stderr) };
 };
 
 const firstLine = (stdout: string): string => stdout.split("\n")[0] ?? "";
