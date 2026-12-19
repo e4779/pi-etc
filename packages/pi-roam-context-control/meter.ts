@@ -1,4 +1,9 @@
-import type { AssistantMessage, HookApi, Message } from "@earendil-works/p4/v1/worker";
+import type {
+	AssistantMessage,
+	Cursor,
+	HookApi,
+	Message,
+} from "@earendil-works/p4/v1/worker";
 import type { Context } from "@earendil-works/chord/context";
 
 export type MeterReading = { tokens: number; contextWindow: number } | undefined;
@@ -14,33 +19,50 @@ export function formatMeter(reading: MeterReading): string {
 	return `[context] ${fmt(reading.tokens)} / ${fmt(reading.contextWindow)} tokens (${percent.toFixed(1)}%) · from the last reply; newest tool results may not be counted.`;
 }
 
-/** Newest entries scanned per request; enough to span a compaction boundary. */
-const ENTRY_LIMIT = 8;
+/**
+ * Entry kinds that start a context afresh: a reply older than one of them carries the usage of the context it replaced,
+ * not of the one the model is looking at now. `pi.compaction` is the summary that replaces the history; `pi.reset` is the
+ * handoff reset (`Conversation.reset()`), which does the same by hand.
+ */
+const CONTEXT_RESTARTS: readonly string[] = ["pi.compaction", "pi.reset"];
+
+/** Entries read per page of the newest-entries scan. */
+const ENTRY_PAGE = 32;
+
+/** Pages read at most, so a huge history cannot slow every request down: the scan stops at 256 entries. */
+const ENTRY_PAGES = 8;
 
 /**
- * The newest committed assistant `usage` and the model's window, or undefined when the reading is
- * unknown: no usage-bearing reply yet, a compaction newer than it, or an unknown model window.
+ * The newest committed assistant message carrying `usage`, newest first, or undefined: none in the scanned history, or a
+ * context restart before it — everything older than a restart belongs to the context that restart replaced, so the scan
+ * stops there and says nothing rather than reporting the replaced context's usage.
+ *
+ * The scan pages back through the history instead of reading one short page: a tool-heavy session puts many entries
+ * between the newest reply and the head, and a page of 8 used to miss the reply and degrade a fresh reading to unknown.
  */
-export async function latestReading(api: HookApi, context: Context): Promise<MeterReading> {
-	const { items } = await api.entries({ order: "descending" }, ENTRY_LIMIT, undefined, context);
-	let usageMessage: AssistantMessage | undefined;
-	let usageIndex = -1;
-	let compactionIndex = -1;
-	for (let i = 0; i < items.length; i++) {
-		const entry = items[i];
-		if (entry.kind === "pi.compaction" && compactionIndex === -1) compactionIndex = i;
-		if (usageMessage === undefined && entry.model) {
-			for (const message of entry.model) {
-				if (message.role === "assistant" && message.usage) {
-					usageMessage = message;
-					usageIndex = i;
-					break;
-				}
+async function newestUsage(api: HookApi, context: Context): Promise<AssistantMessage | undefined> {
+	let cursor: Cursor | undefined;
+	for (let page = 0; page < ENTRY_PAGES; page++) {
+		const { items, next } = await api.entries({ order: "descending" }, ENTRY_PAGE, cursor, context);
+		for (const entry of items) {
+			if (CONTEXT_RESTARTS.includes(entry.kind)) return undefined;
+			for (const message of entry.model ?? []) {
+				if (message.role === "assistant" && message.usage) return message;
 			}
 		}
+		if (next === undefined || items.length === 0) break;
+		cursor = next;
 	}
+	return undefined;
+}
+
+/**
+ * The newest committed assistant `usage` and the model's window, or undefined when the reading is unknown: no
+ * usage-bearing reply in the current context, or an unknown model window.
+ */
+export async function latestReading(api: HookApi, context: Context): Promise<MeterReading> {
+	const usageMessage = await newestUsage(api, context);
 	if (usageMessage === undefined) return undefined;
-	if (compactionIndex !== -1 && compactionIndex < usageIndex) return undefined;
 	const ref = (await api.agent(context)).model;
 	if (!ref) return undefined;
 	const model = api.models.getModel(ref.provider, ref.modelId);
