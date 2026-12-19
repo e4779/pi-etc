@@ -1,0 +1,21 @@
+{
+	"name": "@e4779/pi-roam-context-control",
+	"version": "0.1.0",
+	"description": "pi-roam plugin: model-visible context meter, one request-only line per request",
+	"type": "module",
+	"engines": {
+		"node": ">=26.3.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/p4": "^1.10.0"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/p4": {
+			"optional": true
+		}
+	},
+	"scripts": {
+		"check": "tsc -p . --noEmit",
+		"test": "bun test"
+	}
+}

@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "e4779.context-control",
+	"version": "0.1.0",
+	"title": "Context control",
+	"description": "Shows the model its own context usage: one request-only line per request."
+}
