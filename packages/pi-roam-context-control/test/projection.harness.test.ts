@@ -472,9 +472,8 @@ if (p4 && testing && worker && serverApi && contract) {
 			const result = await h.ask("again", context);
 			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
 			const answers = h.results().filter((result) => result.tool === MARK_TOOL);
-			if (answers.length > 0) {
-				assert.ok(answers[0]!.isError, `the switched-off tool's call is refused: ${answers[0]!.text}`);
-			}
+			assert.ok(answers.length >= 1, `the call answered; results: ${JSON.stringify(h.results())}`);
+			assert.ok(answers[0]!.isError, `the switched-off tool's call is refused: ${answers[0]!.text}`);
 		});
 
 		it("refuses a call from a thing no longer in effect", async () => {
@@ -509,9 +508,8 @@ if (p4 && testing && worker && serverApi && contract) {
 			const result = await asking;
 			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
 			const answers = h.results().filter((result) => result.tool === MARK_TOOL);
-			if (answers.length > 0) {
-				assert.ok(answers[0]!.isError, `the stale thing's call is refused: ${answers[0]!.text}`);
-			}
+			assert.ok(answers.length >= 1, `the call answered; results: ${JSON.stringify(h.results())}`);
+			assert.ok(answers[0]!.isError, `the stale thing's call is refused: ${answers[0]!.text}`);
 		});
 	});
 
