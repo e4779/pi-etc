@@ -1,12 +1,20 @@
-import type {
-	AssistantMessage,
-	Cursor,
-	HookApi,
-	Message,
-} from "@earendil-works/p4/v1/worker";
 import type { Context } from "@earendil-works/chord/context";
+import type { AssistantMessage, Cursor, HookApi, Message } from "@earendil-works/p4/v1/worker";
+import { PRUNE_TOOL } from "./prune.ts";
 
 export type MeterReading = { tokens: number; contextWindow: number } | undefined;
+
+/** The compaction settings the meter resolves a warning against: whether compaction runs, and the room it keeps free. */
+export type ResolvedCompaction = { enabled: boolean; reserveTokens: number };
+
+/** Durable's built-in reserve (`DEFAULT_COMPACTION_POLICY.reserveTokens`): the fallback when the conversation carries
+ *  no compaction settings of its own and the harness-wide ones are not reachable from a hook. A harness override of
+ *  `enabled` or `reserveTokens` is therefore not seen — accepted, as the pi-side warning accepts an earlier engine
+ *  threshold; the warning is a nudge, never a guarantee. */
+const DEFAULT_RESERVE_TOKENS = 16_384;
+
+/** Warning zone before the forced-compaction threshold; clamped to half the free space on small windows. */
+export const WARN_MARGIN_TOKENS = 65_536;
 
 /** 41200 → "41.2k"; below 1000 stays exact. Shared shape with the pi-agent extension. */
 export function fmt(n: number): string {
@@ -77,19 +85,66 @@ export async function latestReading(api: HookApi, context: Context): Promise<Met
 }
 
 /**
+ * Token count where the warning starts: the forced-compaction threshold (`contextWindow - reserveTokens`) minus a
+ * margin that leaves a few turns of headroom. On small windows the margin clamps to half the free space, so the
+ * warning never sits below token zero. Null when the threshold itself is unreachable (free <= 0).
+ */
+export function computeWarnAt(contextWindow: number, reserveTokens: number): number | null {
+	const free = contextWindow - reserveTokens;
+	if (free <= 0) return null;
+	return free - Math.min(WARN_MARGIN_TOKENS, Math.floor(free / 2));
+}
+
+/**
+ * The red-zone warning line, or null when there is nothing to warn about: no reading, compaction off, or usage below
+ * the warning zone. Engine-neutral — Durable cuts at `contextWindow - reserveTokens` — and it names the prune tool,
+ * so the nudge points at the lever it exists for. Past the threshold the wording gets louder; there is no resume cap
+ * on this side (the pi-side's spent-cap wording has no here analogue), so both wordings name the tool.
+ */
+export function buildWarningNote(reading: MeterReading, resolved: ResolvedCompaction | null): string | null {
+	if (!resolved || !resolved.enabled || !reading) return null;
+	const warnAt = computeWarnAt(reading.contextWindow, resolved.reserveTokens);
+	if (warnAt === null || reading.tokens < warnAt) return null;
+	const threshold = reading.contextWindow - resolved.reserveTokens;
+	if (reading.tokens > threshold) {
+		return `⚠ [context-control] past the forced-compaction threshold (${fmt(threshold)} tokens): compaction may run imminently. Call ${PRUNE_TOOL} now if you have anything worth keeping.`;
+	}
+	return `⚠ [context-control] ~${fmt(threshold - reading.tokens)} tokens left before forced compaction (threshold ${fmt(threshold)}). On a natural boundary call ${PRUNE_TOOL} with a handoff.`;
+}
+
+/**
+ * The compaction settings to warn against: the conversation's own when it carries them, else the built-in default —
+ * the harness-wide settings are not reachable from a hook (see `DEFAULT_RESERVE_TOKENS`).
+ */
+async function resolvedCompaction(api: HookApi, context: Context): Promise<ResolvedCompaction> {
+	const compaction = (await api.agent(context)).compaction;
+	return {
+		enabled: compaction?.enabled ?? true,
+		reserveTokens: compaction?.reserveTokens ?? DEFAULT_RESERVE_TOKENS,
+	};
+}
+
+/**
  * Tail-append the meter line to this request's messages — request-only, never a prompt section (a
- * changing section would drop the prompt cache), and nothing here is written to the transcript.
+ * changing section would drop the prompt cache), and nothing here is written to the transcript. In the red zone the
+ * line grows the warning under it, one message either way.
  */
 export async function meterBeforeRequest(
 	request: { readonly messages: readonly Message[] },
 	api: HookApi,
 	context: Context,
 ): Promise<{ readonly messages: readonly Message[] }> {
-	const line = formatMeter(await latestReading(api, context));
+	const reading = await latestReading(api, context);
+	const line = formatMeter(reading);
+	const warning = buildWarningNote(reading, await resolvedCompaction(api, context));
 	return {
 		messages: [
 			...request.messages,
-			{ role: "user", content: [{ type: "text", text: line }], timestamp: Date.now() },
+			{
+				role: "user",
+				content: [{ type: "text", text: warning === null ? line : `${line}\n${warning}` }],
+				timestamp: Date.now(),
+			},
 		],
 	};
 }

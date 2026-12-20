@@ -59,10 +59,7 @@ if (p4 && testing && worker) {
 			const conversation = await (await h.harness(context)).durable.root(context);
 			const { items } = await conversation.entries({ order: "descending" }, 50, undefined, context);
 			assert.ok(items.length > 0, "the exchange is committed");
-			assert.ok(
-				!JSON.stringify(items).includes("[context]"),
-				"the request-only meter line reached the transcript",
-			);
+			assert.ok(!JSON.stringify(items).includes("[context]"), "the request-only meter line reached the transcript");
 		});
 	});
 } else {

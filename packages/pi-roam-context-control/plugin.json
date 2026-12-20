@@ -3,5 +3,5 @@
 	"name": "e4779.context-control",
 	"version": "0.1.0",
 	"title": "Context control",
-	"description": "Shows the model its own context usage: one request-only line per request."
+	"description": "Shows the model its own context usage and lets it prune its own context at task boundaries: one request-only line per request, and a switchable prune tool."
 }

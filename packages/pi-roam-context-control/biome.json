@@ -1,0 +1,4 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.3.5/schema.json",
+	"extends": ["@earendil-works/p4/biome.plugin.json"]
+}

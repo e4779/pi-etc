@@ -3,7 +3,7 @@
 // lives in `meter.harness.test.ts` and skips itself when p4 is not linked.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { formatMeter, meterBeforeRequest } from "../meter.ts";
+import { buildWarningNote, computeWarnAt, formatMeter, meterBeforeRequest } from "../meter.ts";
 
 it("formats a reading as the context line", () => {
 	assert.equal(
@@ -13,10 +13,7 @@ it("formats a reading as the context line", () => {
 });
 
 it("says usage is unknown when there is no reading", () => {
-	assert.equal(
-		formatMeter(undefined),
-		"[context] usage unknown (just compacted or no reply yet).",
-	);
+	assert.equal(formatMeter(undefined), "[context] usage unknown (just compacted or no reply yet).");
 });
 
 it("keeps tokens below 1000 exact", () => {
@@ -30,10 +27,7 @@ it("keeps tokens below 1000 exact", () => {
 
 type MeterHook = Parameters<typeof meterBeforeRequest>;
 
-function assistantEntry(
-	id: number,
-	usage: { input: number; cacheRead: number; cacheWrite: number },
-) {
+function assistantEntry(id: number, usage: { input: number; cacheRead: number; cacheWrite: number }) {
 	return {
 		id,
 		conversationId: "c",
@@ -71,7 +65,11 @@ type EntriesCall = { query: unknown; limit: number; cursor: unknown };
  * A `HookApi` stand-in over `items`, newest first, as a descending durable scan returns them. It honours `limit` and
  * `cursor` (the cursor is the index the next page starts at) so a paging regression shows up, and records every call.
  */
-function fakeApi(items: readonly unknown[], window: number | undefined) {
+function fakeApi(
+	items: readonly unknown[],
+	window: number | undefined,
+	compaction?: { enabled?: boolean; reserveTokens?: number },
+) {
 	const calls: EntriesCall[] = [];
 	const api = {
 		entries: async (query: unknown, limit: number, cursor: number | undefined) => {
@@ -82,7 +80,10 @@ function fakeApi(items: readonly unknown[], window: number | undefined) {
 			return { items: page, ...(end < items.length ? { next: end } : {}) };
 		},
 		models: { getModel: () => (window === undefined ? undefined : { contextWindow: window }) },
-		agent: async () => ({ model: { provider: "p", modelId: "m" } }),
+		agent: async () => ({
+			model: { provider: "p", modelId: "m" },
+			...(compaction === undefined ? {} : { compaction }),
+		}),
 	} as unknown as MeterHook[1];
 	return { api, calls };
 }
@@ -212,4 +213,74 @@ it("says usage is unknown when the restart is on an earlier page than the reply"
 	);
 	const result = await meterBeforeRequest({ messages: baseMessages }, api, ctx);
 	assert.equal(lastText(result.messages), "[context] usage unknown (just compacted or no reply yet).");
+});
+
+// --- the red zone: computeWarnAt, buildWarningNote, and the warning under the meter line ---
+
+it("computes the warning start, clamping the margin to half the free space on small windows", () => {
+	// 128k window, 16k reserve: free 111616, the margin clamps to half of it (55808 < 65536).
+	assert.equal(computeWarnAt(128000, 16384), 55808);
+	// A big window keeps the full 64k margin.
+	assert.equal(computeWarnAt(327680, 16384), 327680 - 16384 - 65536);
+	// An unreachable threshold (free <= 0) warns nowhere.
+	assert.equal(computeWarnAt(16384, 16384), null);
+	assert.equal(computeWarnAt(8192, 16384), null);
+});
+
+it("warns nothing below the zone, when compaction is off, or without a reading", () => {
+	const resolved = { enabled: true, reserveTokens: 16384 };
+	assert.equal(buildWarningNote({ tokens: 41200, contextWindow: 128000 }, resolved), null);
+	assert.equal(
+		buildWarningNote({ tokens: 60000, contextWindow: 128000 }, { enabled: false, reserveTokens: 16384 }),
+		null,
+	);
+	assert.equal(buildWarningNote(undefined, resolved), null);
+	assert.equal(buildWarningNote({ tokens: 60000, contextWindow: 128000 }, null), null);
+});
+
+it("warns in the zone, naming the prune tool and the threshold", () => {
+	// 128k window, 16k reserve: threshold 111616, warning from 55808.
+	const note = buildWarningNote({ tokens: 60000, contextWindow: 128000 }, { enabled: true, reserveTokens: 16384 });
+	assert.equal(
+		note,
+		"⚠ [context-control] ~51.6k tokens left before forced compaction (threshold 111.6k). " +
+			"On a natural boundary call e4779__context_control__tools__prune with a handoff.",
+	);
+});
+
+it("gets louder past the threshold", () => {
+	const note = buildWarningNote({ tokens: 120000, contextWindow: 128000 }, { enabled: true, reserveTokens: 16384 });
+	assert.equal(
+		note,
+		"⚠ [context-control] past the forced-compaction threshold (111.6k tokens): compaction may run imminently. " +
+			"Call e4779__context_control__tools__prune now if you have anything worth keeping.",
+	);
+});
+
+it("appends the warning under the meter line in the red zone", async () => {
+	const { api } = fakeApi([assistantEntry(1, { input: 60000, cacheRead: 0, cacheWrite: 0 })], 128000, {
+		reserveTokens: 16384,
+	});
+	const result = await meterBeforeRequest({ messages: baseMessages }, api, ctx);
+	const text = lastText(result.messages);
+	assert.ok(text.startsWith("[context] 60.0k / 128.0k tokens (46.9%)"), `the meter line leads: ${text}`);
+	assert.ok(text.includes("\n⚠ [context-control] ~51.6k tokens left"), `the warning follows: ${text}`);
+	assert.ok(text.includes("e4779__context_control__tools__prune"), `the warning names the tool: ${text}`);
+});
+
+it("keeps the line alone outside the red zone", async () => {
+	const { api } = fakeApi([assistantEntry(1, { input: 41200, cacheRead: 0, cacheWrite: 0 })], 128000);
+	const result = await meterBeforeRequest({ messages: baseMessages }, api, ctx);
+	assert.equal(
+		lastText(result.messages),
+		"[context] 41.2k / 128.0k tokens (32.2%) · from the last reply; newest tool results may not be counted.",
+	);
+});
+
+it("suppresses the warning when the conversation disables compaction", async () => {
+	const { api } = fakeApi([assistantEntry(1, { input: 60000, cacheRead: 0, cacheWrite: 0 })], 128000, {
+		enabled: false,
+	});
+	const result = await meterBeforeRequest({ messages: baseMessages }, api, ctx);
+	assert.ok(!lastText(result.messages).includes("⚠"), `no warning without compaction: ${lastText(result.messages)}`);
 });
