@@ -1,6 +1,19 @@
-import { type Context, defineFacet, forbidden, type NativeWatchable, until, withTicks } from "@earendil-works/p4/v1";
+import {
+	arr,
+	bool,
+	type Context,
+	checkValue,
+	defineFacet,
+	forbidden,
+	int,
+	type NativeWatchable,
+	obj,
+	type Static,
+	until,
+	withTicks,
+} from "@earendil-works/p4/v1";
 import { MANAGE, switchOf } from "@earendil-works/p4/v1/harness";
-import { arr, bool, checkValue, int, obj, type Static } from "@earendil-works/p4/v1";
+import type { ConversationId, Cursor, EntryId, HookApi, Message } from "@earendil-works/p4/v1/worker";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/p4/v1/worker";
 import {
 	againWhen,
@@ -16,7 +29,9 @@ import { CONTEXT_TOOLS_SWITCHES, ContextToolsKind } from "./contract.ts";
 import { createMarksStore, formatMarked, MARK_DESCRIPTION, MARK_TOOL, type MarksStore } from "./marks.ts";
 import { meterBeforeRequest } from "./meter.ts";
 import { contextControlPlugin } from "./plugin.ts";
+import { buildKeyMap, projectMessages } from "./projection.ts";
 import { pruneTool } from "./prune-tool.ts";
+import { buildVisibilityLine } from "./visibility.ts";
 
 /** The switches of a held thing's reference read with Use: `disabled`, as the kind gives it (TypeScript can't follow
  *  it through the generic kind, as the harness's own `switchedTools` reads it). */
@@ -36,10 +51,18 @@ export default defineFacet((_host, self) => {
 	// projection that reads it lives in this same facet's closure — worker-facet memory by design, no persistence
 	// (a restart loses the marks and everything is visible again).
 	const marks = createMarksStore();
+	// The entries scans the projection hook works from, one per conversation: tail-cached, and reset when the
+	// conversation's view head changes (a reset or handoff — see `projectionBeforeRequest`).
+	const scans = new Map<ConversationId, Scan>();
 	self.contribute(HarnessPlugins, [
 		defineExtension({
 			name: contextControlPlugin.id("meter"),
 			hooks: [
+				// The projection handler runs before the meter handler: the meter reads the projected list, and both
+				// lines coexist in one request.
+				hook(GenerationTask, {
+					beforeRequest: projectionBeforeRequest(marks, scans),
+				}),
 				hook(GenerationTask, {
 					beforeRequest: meterBeforeRequest,
 				}),
@@ -154,4 +177,125 @@ async function settled(state: HeldThing<typeof ContextToolsKind>["ref"]["state"]
 	} catch {
 		context.abortSignal?.throwIfAborted();
 	}
+}
+
+/** Entries read per page of a scan. */
+const SCAN_PAGE = 64;
+
+/** Pages a scan reads at most, so a huge history cannot slow every request down: the scan stops at 1024 entries. */
+const SCAN_PAGES = 16;
+
+/**
+ * One conversation's cached entries scan: the structural key map and the entry kinds the projection reads, the
+ * current head marker's id (a change of it means a reset or handoff — the conversation's marks go with it), and the
+ * newest entry id scanned so far (the tail scan's floor: only newer entries are read next time).
+ */
+interface Scan {
+	readonly keyMap: Map<string, number>;
+	readonly entryKinds: Map<number, string>;
+	headId: number | undefined;
+	newestId: number | undefined;
+}
+
+/** Folds one entry into a scan: its messages' structural keys, its kind, and (in a tail scan) the head and the tail. */
+function absorb(
+	scan: Scan,
+	entry: { readonly id: number; readonly kind: string; readonly model?: readonly Message[] },
+): void {
+	for (const [key, id] of buildKeyMap([entry])) scan.keyMap.set(key, id);
+	scan.entryKinds.set(entry.id, entry.kind);
+}
+
+/**
+ * The whole log, newest first: the first page's newest entry is the tail, and the newest entry carrying a head is the
+ * current head marker (heads only move forward; older markers are stale). Pages back until the log ends or the page
+ * bound hits; a bound that stops short only ages marks to stale (fail open — the projection ignores them).
+ */
+async function scanAll(api: HookApi, context: Context, scan: Scan): Promise<void> {
+	let cursor: Cursor | undefined;
+	for (let page = 0; page < SCAN_PAGES; page++) {
+		const { items, next } = await api.entries({ order: "descending" }, SCAN_PAGE, cursor, context);
+		for (const entry of items) {
+			absorb(scan, entry);
+			if (scan.headId === undefined && entry.head !== undefined) scan.headId = entry.id;
+			if (scan.newestId === undefined) scan.newestId = entry.id;
+		}
+		if (next === undefined || items.length === 0) break;
+		cursor = next;
+	}
+}
+
+/**
+ * Only the entries newer than the scan's tail, oldest first: the log is append-only, so the tail scan reads from
+ * `newestId + 1` up. A newer head marker moves `headId` (the newest one wins); the tail moves with the last entry.
+ */
+async function scanTail(api: HookApi, context: Context, scan: Scan): Promise<void> {
+	if (scan.newestId === undefined) return scanAll(api, context, scan);
+	let cursor: Cursor | undefined;
+	const query = { order: "ascending" as const, minEntryId: (scan.newestId + 1) as EntryId };
+	for (let page = 0; page < SCAN_PAGES; page++) {
+		const { items, next } = await api.entries(query, SCAN_PAGE, cursor, context);
+		for (const entry of items) {
+			absorb(scan, entry);
+			if (entry.head !== undefined) scan.headId = entry.id;
+			scan.newestId = entry.id;
+		}
+		if (next === undefined || items.length === 0) break;
+		cursor = next;
+	}
+}
+
+/** A request-only user message carrying `text` — the shape the meter line rides on: tail-appended, never committed. */
+function note(text: string): Message {
+	return { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
+}
+
+/**
+ * The projection `beforeRequest` handler: resolves the conversation's marks out of the request's messages and hands
+ * on the projected list with the visibility line tail-appended — or the unchanged list with a refusal diagnostic
+ * when the marks cut a group (whole refusal, never partial). The key map and the entry kinds come from one cached
+ * scan of `api.entries()` (the tail cache reads only what is newer than the last request); the same scan watches the
+ * head marker, and when it changed since the last request — a reset or a handoff started a new context — the
+ * conversation's marks are cleared, so the new context starts clean. Stale marks (entries whose messages edits
+ * replaced, entries that fell out of the log) resolve to nothing: fail open, everything stays visible.
+ *
+ * The refusal diagnostic rides the message list: `beforeRequest`'s api carries no `diagnostic()` (that is the tool
+ * api's), and the list is the only channel the model sees from a hook — the refusal text goes out as a tail-appended
+ * user message, and nothing is projected.
+ */
+function projectionBeforeRequest(
+	marks: MarksStore,
+	scans: Map<ConversationId, Scan>,
+): (
+	request: { readonly messages: readonly Message[] },
+	api: HookApi,
+	context: Context,
+) => Promise<{ readonly messages: readonly Message[] } | undefined> {
+	return async (request, api, context) => {
+		const conversationId = api.conversationId;
+		const seen = scans.get(conversationId);
+		// The previous head marker's id, captured before the scan runs: the scan mutates the cached object in
+		// place (the same reference `seen` holds), so the comparison has to read the old value out first.
+		const seenHead = seen?.headId;
+		const scan = seen ?? {
+			keyMap: new Map<string, number>(),
+			entryKinds: new Map<number, string>(),
+			headId: undefined,
+			newestId: undefined,
+		};
+		if (seen === undefined) await scanAll(api, context, scan);
+		else await scanTail(api, context, scan);
+		scans.set(conversationId, scan);
+		// The view head changed since the last request: a reset or a handoff wrote a new head marker, and the new
+		// context starts clean — the old conversation's marks go with the context they curated.
+		if (seen !== undefined && seenHead !== scan.headId) marks.clear(conversationId);
+		const result = projectMessages(request, scan.keyMap, marks.snapshot(conversationId), scan.entryKinds);
+		if (result.refused !== undefined) {
+			// The list stays unprojected; the model sees why, through the only channel a hook has.
+			return { messages: [...request.messages, note(result.refused)] };
+		}
+		const line = buildVisibilityLine(result.projected);
+		if (line === undefined) return undefined;
+		return { messages: [...result.messages, note(line)] };
+	};
 }
