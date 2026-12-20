@@ -4,11 +4,18 @@
 // only: every facet imports it. Version 2 added the switch `mark`: things made at version 1 keep their switches (the
 // value migrates as it is), and version 1's holders read and are answered the switches they know alone (`server.ts`
 // maps them). Version 3 added the meter threshold: the state `meterThreshold` (validated 0..1, default 0.65) and the
-// method `setMeterThreshold`; version 1/2 holders keep their switches and are answered the members they know.
+// method `setMeterThreshold`; version 1/2 holders keep their switches and are answered the members they know. Version
+// 4 added the compaction fields: the states `compactionKeepFraction` (validated 0..0.5, default 0.05) and
+// `compactionReserveOverrides` (a string-keyed record of absolute token counts), and the method `setCompaction`;
+// things made before it read the defaults (`server.ts` serves them).
 
-import type { IdOf } from "@earendil-works/p4/v1";
-import { bool, num, obj, opt } from "@earendil-works/p4/v1";
+import type { IdOf, InputOf } from "@earendil-works/p4/v1";
+import { bool, int, map, num, obj, opt } from "@earendil-works/p4/v1";
 import { switchSchemas, toolSwitches } from "@earendil-works/p4/v1/harness";
+// The defaults and bounds live in the p4-free modules and are imported here for the schemas below; the threshold's
+// is re-exported (comment there), the compaction's importers take from `compaction.ts` itself.
+import { DEFAULT_KEEP_FRACTION, KEEP_FRACTION_MAX } from "./compaction.ts";
+import { DEFAULT_METER_THRESHOLD } from "./meter.ts";
 import { contextControlPlugin } from "./plugin.ts";
 
 /** The context-control tools' switches of version 1: the history's base (`ContextToolsKind`). */
@@ -44,8 +51,6 @@ export const MeterThreshold = num({ min: 0, max: 1 });
 
 // The threshold's default lives in the p4-free `meter.ts` (the meter's own state starts from it); re-exported here
 // so importers of the contract keep finding it beside the schema.
-import { DEFAULT_METER_THRESHOLD } from "./meter.ts";
-
 export { DEFAULT_METER_THRESHOLD };
 
 // The on-demand usage tool's name lives in the shared p4-free `tool-names.ts`; re-exported here so importers of the
@@ -57,7 +62,7 @@ export { CONTEXT_USAGE_TOOL } from "./tool-names.ts";
  * `setMeterThreshold`. A thing made before this version never started the threshold's value and reads the default;
  * version 1/2 holders read and are answered the members they know alone (`server.ts` maps them).
  */
-export const ContextToolsKind = ContextToolsKindV2.evolve(
+export const ContextToolsKindV3 = ContextToolsKindV2.evolve(
 	(e) =>
 		e
 			.addState("meterThreshold", MeterThreshold)
@@ -69,6 +74,64 @@ export const ContextToolsKind = ContextToolsKindV2.evolve(
 		seed: { name: "Context control", input: { disabled: [], meterThreshold: DEFAULT_METER_THRESHOLD } },
 	},
 );
+
+/** The compaction keep fraction: the fraction of the context window the reserve takes, 0..0.5. */
+export const COMPACTION_KEEP_FRACTION = num({ min: 0, max: KEEP_FRACTION_MAX, default: DEFAULT_KEEP_FRACTION });
+
+/**
+ * The compaction reserve overrides: a string-keyed record of absolute token counts, keyed by the exact
+ * `"provider/modelId"` pair Durable reads its `modelOverrides` by; an override wins over the scaled reserve verbatim.
+ */
+export const CompactionReserveOverrides = map(int({ min: 0 }));
+
+/** The overrides as an optional object field (`opt` marks it): absent means "leave what is stored". */
+export const COMPACTION_RESERVE_OVERRIDES = opt(CompactionReserveOverrides);
+
+/** The overrides a thing reads until one is written: no overrides at all. */
+export const DEFAULT_COMPACTION_OVERRIDES: Readonly<Record<string, number>> = {};
+
+/** The compaction fields' object, the `setCompaction` method's result: both fields as they landed. */
+const CompactionState = obj({ fraction: COMPACTION_KEEP_FRACTION, overrides: CompactionReserveOverrides });
+
+/**
+ * The context-control tools, version 4: the compaction fields — the states `compactionKeepFraction` and
+ * `compactionReserveOverrides` and the method `setCompaction` (either field alone, or both in one call). A thing made
+ * before this version never started the fields' values and reads the default fraction and no overrides;
+ * version 1/2/3 holders read and are answered the members they know alone (`server.ts` maps them).
+ */
+export const ContextToolsKind = ContextToolsKindV3.evolve(
+	(e) =>
+		e
+			.addState("compactionKeepFraction", COMPACTION_KEEP_FRACTION)
+			.addState("compactionReserveOverrides", CompactionReserveOverrides)
+			.addMethod(
+				"setCompaction",
+				obj({ fraction: opt(COMPACTION_KEEP_FRACTION), overrides: COMPACTION_RESERVE_OVERRIDES }),
+				CompactionState,
+			)
+			.changeTick("read", { gives: ["disabled", "meterThreshold", "compactionKeepFraction", "compactionReserveOverrides"] })
+			.changeTick("edit", { gives: ["read", "switchTool", "setMeterThreshold", "setCompaction"] }),
+	{
+		input: obj({
+			disabled: ContextToolsOff,
+			meterThreshold: opt(MeterThreshold),
+			compactionKeepFraction: opt(COMPACTION_KEEP_FRACTION),
+			compactionReserveOverrides: COMPACTION_RESERVE_OVERRIDES,
+		}),
+		seed: {
+			name: "Context control",
+			input: {
+				disabled: [],
+				meterThreshold: DEFAULT_METER_THRESHOLD,
+				compactionKeepFraction: DEFAULT_KEEP_FRACTION,
+				compactionReserveOverrides: {},
+			},
+		},
+	},
+);
+
+/** A context-control tools thing's make input, of the kind's current version. */
+export type ContextToolsInput = InputOf<typeof ContextToolsKind>;
 
 /** A context-control tools thing's id. */
 export type ContextToolsId = IdOf<typeof ContextToolsKind>;

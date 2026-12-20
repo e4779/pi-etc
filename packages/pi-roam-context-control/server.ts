@@ -1,22 +1,29 @@
-// The plugin on the server: the context-control tools kind's switches and meter threshold, a value per thing each
-// (`switchesValue`, the harness's building blocks; a plain value for the threshold), served with one hand-written
-// `thingServer`: a flip one switch in its value's transaction (two flips at once both hold), the threshold derived
-// from its own value, and a made thing's fields its input's, retired with its thing by the base. The kind's version 2
-// added the switch `mark`: the value is stored at version 2, a value of version 1 read as it is (its switches are
-// version 2's too), and a holder of version 1 reads and is answered the switches it knows alone. Version 3 added the
-// threshold: a thing made before it never started the threshold's value and reads its empty (the default); version
-// 1/2 holders read and are answered the members they know alone.
+// The plugin on the server: the context-control tools kind's switches, meter threshold and compaction fields, a value
+// per thing each (`switchesValue`, the harness's building blocks; a plain value for the threshold and the fields),
+// served with one hand-written `thingServer`: a flip one switch in its value's transaction (two flips at once both
+// hold), the threshold and the fields derived from their own values, and a made thing's fields its input's, retired
+// with its thing by the base. The kind's version 2 added the switch `mark`: the value is stored at version 2, a value
+// of version 1 read as it is (its switches are version 2's too), and a holder of version 1 reads and is answered the
+// switches it knows alone. Version 3 added the threshold: a thing made before it never started the threshold's value
+// and reads its empty (the default); version 1/2 holders read and are answered the members they know alone. Version 4
+// added the compaction fields: a thing made before them never started their values and reads the default fraction and
+// no overrides.
 
 import { type Ctx, defineFacet, type P4Principal, type ThingId } from "@earendil-works/p4/v1";
 import { MANAGE, switchesValue } from "@earendil-works/p4/v1/harness";
 import { type ThingImplementArgs, type ThingImplementation, thingServer } from "@earendil-works/p4/v1/server";
 import {
+	CompactionReserveOverrides,
+	COMPACTION_KEEP_FRACTION,
 	CONTEXT_TOOLS_SWITCHES,
 	CONTEXT_TOOLS_SWITCHES_V1,
 	ContextToolsKind,
+	type ContextToolsInput,
+	DEFAULT_COMPACTION_OVERRIDES,
 	DEFAULT_METER_THRESHOLD,
 	MeterThreshold,
 } from "./contract.ts";
+import { DEFAULT_KEEP_FRACTION } from "./compaction.ts";
 import { contextControlPlugin } from "./plugin.ts";
 
 /** The kind's switches, a value per thing (`switchesValue`: every switch on until written), version 2 knowing `mark`. */
@@ -38,6 +45,20 @@ const Thresholds = contextControlPlugin.thingValue(ContextToolsKind, "thresholds
 	empty: DEFAULT_METER_THRESHOLD,
 });
 
+/** The kind's compaction keep fractions, a value per thing: the default fraction until written. */
+const KeepFractions = contextControlPlugin.thingValue(ContextToolsKind, "keep-fractions", {
+	version: 1,
+	schema: COMPACTION_KEEP_FRACTION,
+	empty: DEFAULT_KEEP_FRACTION,
+});
+
+/** The kind's compaction reserve overrides, a value per thing: no overrides until written. */
+const ReserveOverrides = contextControlPlugin.thingValue(ContextToolsKind, "reserve-overrides", {
+	version: 1,
+	schema: CompactionReserveOverrides,
+	empty: DEFAULT_COMPACTION_OVERRIDES,
+});
+
 /** The switches this version knows, in the order they are read and answered, `manage` last. */
 const known = [...CONTEXT_TOOLS_SWITCHES, MANAGE];
 
@@ -46,7 +67,7 @@ const inOrder = (names: readonly string[]): string[] => known.filter((name) => n
 
 export default defineFacet((host) => {
 	const implementation = {
-		values: [ContextSwitches, Thresholds],
+		values: [ContextSwitches, Thresholds, KeepFractions, ReserveOverrides],
 		accepts: {
 			1: {
 				state: {
@@ -63,6 +84,8 @@ export default defineFacet((host) => {
 		implement: ({ thing, self }: ThingImplementArgs<typeof ContextToolsKind["contract"]>) => {
 			const switches = ContextSwitches.at(self, thing as never);
 			const thresholds = Thresholds.at(self, thing as never);
+			const keepFractions = KeepFractions.at(self, thing as never);
+			const reserveOverrides = ReserveOverrides.at(self, thing as never);
 			return {
 				disabled: () => self.derive([switches.value], ([off]) => inOrder(off)),
 				switchTool: async ({ tool, on }: { tool: string; on: boolean }, ctx: Ctx<P4Principal>) => {
@@ -83,13 +106,35 @@ export default defineFacet((host) => {
 					}, ctx);
 					return written;
 				},
+				compactionKeepFraction: () => keepFractions.value,
+				compactionReserveOverrides: () => reserveOverrides.value,
+				setCompaction: async (
+					{ fraction, overrides }: { fraction?: number; overrides?: Record<string, number> },
+					ctx: Ctx<P4Principal>,
+				) => {
+					// Either field alone, or both in one call: each written field lands in its own value's transaction;
+					// a field the call leaves out keeps what is stored, and the result answers both as they stand.
+					if (fraction !== undefined) {
+						await keepFractions.update(() => fraction, ctx);
+					}
+					if (overrides !== undefined) {
+						await reserveOverrides.update(() => ({ ...overrides }), ctx);
+					}
+					return { fraction: keepFractions.value, overrides: reserveOverrides.value };
+				},
 			};
 		},
-		making: async ({ thing, input }: { thing: ThingId; input: { disabled: readonly string[]; meterThreshold?: number } }, ctx: Ctx<P4Principal>) => {
+		making: async ({ thing, input }: { thing: ThingId; input: ContextToolsInput }, ctx: Ctx<P4Principal>) => {
 			await ContextSwitches.start(thing as never, inOrder(input.disabled), ctx);
 			await Thresholds.start(thing as never, input.meterThreshold ?? DEFAULT_METER_THRESHOLD, ctx);
+			await KeepFractions.start(thing as never, input.compactionKeepFraction ?? DEFAULT_KEEP_FRACTION, ctx);
+			await ReserveOverrides.start(
+				thing as never,
+				input.compactionReserveOverrides === undefined ? { ...DEFAULT_COMPACTION_OVERRIDES } : { ...input.compactionReserveOverrides },
+				ctx,
+			);
 		},
 	};
 	// `ContextToolsKind`'s members are the kind's own; its things' ids are the values' (the values are the kind's own).
-	thingServer(host, ContextToolsKind, implementation as unknown as ThingImplementation<typeof ContextToolsKind["contract"], { disabled: readonly string[]; meterThreshold?: number }, undefined>);
+	thingServer(host, ContextToolsKind, implementation as unknown as ThingImplementation<typeof ContextToolsKind["contract"], ContextToolsInput, undefined>);
 });
