@@ -86,11 +86,13 @@ at/above a configured fill threshold (default 65%), and a `context_usage` tool a
 >   full, projected-out count). A usage line also appears in your prompt once the window crosses the
 >   configured threshold (default 65%); below it, silence is intentional — you are not missing
 >   anything.
-> - `mark`: projects marked entries out of your requests. Reversible; the transcript stays intact
->   and recallable via search. Use it on dead zones as they form, whole groups (both ids of a pair);
->   protected entries are never dropped.
+> - `mark`: projects marked entries out of your requests. Reversible: the transcript stays intact,
+>   and marked entries remain searchable — when you need something you no longer see, search the
+>   transcript (`pi__context__tools` search/read) before re-deriving it; searching is cheap and
+>   models underuse it by default. Use mark on dead zones as they form, whole groups (both ids of a
+>   pair); protected entries are never dropped.
 > - `prune`: hands the run to a fresh context at a boundary you name, with a recovery note of your
 >   own (decisions, blockers, next step, rejected approaches). Use it at task boundaries or when the
 >   window is full of needed material.
 > - When the usage line appears, act: mark dead zones now, prune at the next boundary. When in
->   doubt, don't cut.
+>   doubt, don't cut; when you need lost ground, search the transcript for it — it is intact.
