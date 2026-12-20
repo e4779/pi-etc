@@ -3,10 +3,8 @@
 // most), so the unit tests over these run on a clean checkout, as `marks.ts`'s and `meter.ts`'s do. The base text
 // is the spec appendix draft (2026-12-20-context-control-meter-guidance-design.md), paragraph by paragraph: a
 // tool's paragraph is present only while its tool is offered, so an off switch is never mentioned.
-import { CONTEXT_USAGE_TOOL } from "./contract.ts";
-import { MARK_TOOL } from "./marks.ts";
 import { fmt, type MeterReading } from "./meter.ts";
-import { PRUNE_TOOL } from "./prune.ts";
+import { CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL } from "./tool-names.ts";
 
 /**
  * The gated usage line, or `undefined` below the threshold: silence by design while the window is free. At or above

@@ -45,8 +45,9 @@ export const MeterThreshold = num({ min: 0, max: 1 });
 /** The threshold a thing reads until it writes one: the usage line appears at/above it. */
 export const DEFAULT_METER_THRESHOLD = 0.65;
 
-/** The on-demand usage tool, spelled as `marks.ts` spells `MARK_TOOL`: the kind's agent name plus the verb. */
-export const CONTEXT_USAGE_TOOL = "e4779__context_control__tools__context_usage";
+// The on-demand usage tool's name lives in the shared p4-free `tool-names.ts`; re-exported here so importers of the
+// contract keep finding it beside it (this module imports p4 at runtime; the name must not force that on them).
+export { CONTEXT_USAGE_TOOL } from "./tool-names.ts";
 
 /**
  * The context-control tools, version 3: the meter threshold — the state `meterThreshold` and the method

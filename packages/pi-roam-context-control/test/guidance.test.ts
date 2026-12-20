@@ -2,10 +2,8 @@
 // at runtime and the suite runs on a clean checkout, as `meter.test.ts`'s does.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { CONTEXT_USAGE_TOOL } from "../contract.ts";
 import { formatUsageAnswer, pedagogyText, usageLine } from "../guidance.ts";
-import { MARK_TOOL } from "../marks.ts";
-import { PRUNE_TOOL } from "../prune.ts";
+import { CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL } from "../tool-names.ts";
 
 // --- usageLine: the gated advisory ---
 

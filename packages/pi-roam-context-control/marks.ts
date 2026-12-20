@@ -13,12 +13,9 @@ import type { ConversationId } from "@earendil-works/p4/v1/worker";
  */
 export type ConversationKey = ConversationId | string;
 
-/**
- * The mark tool's installed name: the kind's agent form (`e4779.context-control.tools` with `.` written `__` and `-`
- * written `_`) with the verb `mark` — `agentTool(ContextToolsKind.name, "mark")`, spelled here so this module stays
- * free of p4 at runtime. The harness test calls the tool under this name, so a drift from the kind's name fails it.
- */
-export const MARK_TOOL = "e4779__context_control__tools__mark";
+// The mark tool's name lives in the shared p4-free `tool-names.ts`; re-exported here so importers of the marks store
+// keep finding it beside it.
+export { MARK_TOOL } from "./tool-names.ts";
 
 /**
  * The tool's description: the protocol the model reads before calling — how entries are addressed (by id, from the

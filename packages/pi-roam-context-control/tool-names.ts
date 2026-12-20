@@ -1,0 +1,23 @@
+// The kind's three tool names as pure string data, in one p4-free module: `guidance.ts` and its unit tests need the
+// names, but the modules that define the tools themselves import p4 at runtime (the contract's schema builders, the
+// tool definitions), so a shared home for the literals keeps the guidance builders and their tests p4-free.
+// `marks.ts`, `prune.ts` and `contract.ts` re-export their name from here; the tools' own code imports it from there.
+
+/**
+ * The mark tool's installed name — `agentTool(ContextToolsKind.name, "mark")`, the kind's agent form with `.` written
+ * `__` and `-` written `_`, plus the verb. Registered by `markTool` (`defineTool`) in `worker.ts`; the harness test
+ * calls the tool under this name, so a drift from the kind's name fails it.
+ */
+export const MARK_TOOL = "e4779__context_control__tools__mark";
+
+/**
+ * The prune tool's installed name, spelled the same way. Registered by `pruneTool` (`defineTool`) in
+ * `prune-tool.ts`; the harness test calls the tool under this name.
+ */
+export const PRUNE_TOOL = "e4779__context_control__tools__prune";
+
+/**
+ * The on-demand usage tool's name: the kind's agent name plus the verb `context_usage`. Registered by `usageTool`
+ * (`defineTool`) in `worker.ts` (Task 4 of the meter-guidance plan); no switch gates it.
+ */
+export const CONTEXT_USAGE_TOOL = "e4779__context_control__tools__context_usage";

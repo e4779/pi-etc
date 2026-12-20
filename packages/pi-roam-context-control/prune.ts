@@ -2,12 +2,9 @@
 // tool builds, and the tool's description. No runtime imports of p4 (type-only at most), so the unit tests over these
 // functions run on a clean checkout, as `meter.ts`'s do.
 
-/**
- * The prune tool's installed name: the kind's agent form (`e4779.context-control.tools` with `.` written `__` and `-`
- * written `_`) with the verb `prune` — `agentTool(ContextToolsKind.name, "prune")`, spelled here so this module stays
- * free of p4 at runtime. The harness test calls the tool under this name, so a drift from the kind's name fails it.
- */
-export const PRUNE_TOOL = "e4779__context_control__tools__prune";
+// The prune tool's name lives in the shared p4-free `tool-names.ts`; re-exported here so importers of the prune
+// protocol keep finding it beside it.
+export { PRUNE_TOOL } from "./tool-names.ts";
 
 /**
  * The resume protocol every note carries after the cut: the three control questions, answered from search and read of
