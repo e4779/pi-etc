@@ -126,10 +126,15 @@ second adapter is short-lived; revisit only if another harness consumer appears.
   invariants updated to match (no bundles → tags; `_sources` stays outside
   `topics/`).
 - **Continuity journal:** placed at `~/kn/continuity/` (operator delegated the
-  location). It stays JSONL, not OKF (operator decision) — its append-only
-  fold-derived store is a feature. Trade-off noted: continuity has project/global
-  scopes; a single journal in `~/kn` is global. If per-project journals prove
-  important, move back to `~/.pi/agent/continuity`.
+  location; operator decision: stays non-OKF). *Correction after builder-check:*
+  the live store (continuity v0.7) is **not** JSONL — it is an atomic-note store
+  (~910 content-addressed `.json` note files under `global/`, plus per-project
+  scopes), read via continuity's fold engine (`notes.ts`/`journal.ts` →
+  `currentSnapshot`: delta application, `supersedesFile` chains, active filter,
+  importance sort). The door imports that fold engine from
+  `packages/continuity` (same repo) rather than writing a line reader; the
+  migration copies the note-file directories verbatim. Open: the fate of the
+  ~2,000 project-scoped notes (see Open questions).
 - **Language:** content migrated as-is (Chinese topics stay); the distill
   language fix is a separate task and does not block.
 
@@ -208,10 +213,40 @@ extension, keep the store.
   evidence-based).
 - Test harness details per pi-etc conventions.
 
-## Open questions (for the operator, not blocking the build)
+## Open questions (for the operator)
 
-- Gardening cadence: operator-triggered only, or scheduled?
-- Translation of the 1467 Chinese topics: never / opportunistically / batch job?
+From the builder-check (2026-12-20) — the two that change what gets built:
+
+- **Project-scoped continuity notes.** The live store carries ~32 project scopes
+  / ~1,989 notes (homelab, b, acme-next, bcachefs-freebsd, pi-fabric, …). Merge
+  them into global (noise risk the 800-token budget only partly blunts), drop
+  them (lose project discipline history), or keep them per-project (the door then
+  needs a place→scope mapping, which the v1 non-goals exclude)? **Operator
+  decision.**
+- **Is continuity frozen in pi-roam v1?** The door's tools are topics-only and
+  gardening is topics-only, so continuity would be read-only by construction —
+  yet `autoRefine` is enabled (every 20 turns) with injection-counted decay. Should
+  the self-improvement loop survive (→ add a continuity write surface or a
+  subagent refine job), or is continuity deliberately frozen in v1? **Operator
+  decision.**
+
+Still open from before: gardening cadence (operator-triggered vs scheduled);
+translation of the 1467 Chinese topics (never / opportunistically / batch).
+
+## Builder-check resolutions (my calls, 2026-12-20)
+
+- **Continuity store format** (builder Q1): corrected above — atomic-note store;
+  the door imports the fold engine from `packages/continuity`. Not a question: the
+  operator's "оставляем как есть" settles it.
+- **pi-continuity write path during transition** (builder Q2): re-point
+  pi-continuity's `store.dir` → `~/kn/continuity` (same pattern as
+  `$PI_TOPICS_HOME` for pi-topic), carrying `counters.json`/`config.json` and the
+  `.migrated-*` markers, so both harnesses write the same store and the push never
+  goes stale. Avoids the split-brain the builder flagged.
+- **Subagent gating** (builder Q5): the door respects the operator's existing
+  `includeSubagents: false` — it gates subagent conversations out of push/pull/
+  tools. Technical feasibility of conversation-kind gating in `beforeRequest` is a
+  builder item (smoke-test early).
 
 ## Risks
 
