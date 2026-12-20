@@ -289,12 +289,12 @@ function windowEffect(
 		const source = model();
 		const models = hold(SessionModels, { workspace: objects.here.info.value.workspace, agents: "own" }, context);
 		const republish = async (): Promise<void> => {
-			const now = source?.value ?? null;
-			if (now === null) {
-				publish(undefined);
-				return;
-			}
 			try {
+				const now = source?.value ?? null;
+				if (now === null) {
+					publish(undefined);
+					return;
+				}
 				// The worker tick gives `definition`; the optional call is the type's view of a remote member's tick,
 				// and an absent one is the fallback, not an error. The ids are the session's branded ones.
 				const definition = await chord(
@@ -305,7 +305,9 @@ function windowEffect(
 				const contextWindow = (definition as { readonly contextWindow?: number } | undefined)?.contextWindow;
 				publish(contextWindow !== undefined && contextWindow > 0 ? contextWindow : undefined);
 			} catch {
-				// Not listed, not offered, or the hold failed: the fallback, never a guess.
+				// Not listed, not offered, or the hold failed: the fallback, never a guess. `republish` itself never
+				// rejects, so neither the fire-and-forget call below nor the watch callbacks can leave an unhandled
+				// rejection (which on Node would crash the worker).
 				publish(undefined);
 			}
 		};
