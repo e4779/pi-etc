@@ -3,6 +3,7 @@ import {
 	bool,
 	type Context,
 	checkValue,
+	contribute,
 	defineFacet,
 	forbidden,
 	int,
@@ -23,13 +24,22 @@ import {
 	againWhen,
 	defineTool,
 	HarnessPlugins,
+	HarnessSettings,
 	type HarnessTool,
 	type HeldThing,
+	HeldThings,
 	managedPart,
+	SessionSettings,
 	switchesTools,
 	thingHarness,
 } from "@earendil-works/p4/v1/worker/harness";
-import { CONTEXT_TOOLS_SWITCHES, CONTEXT_USAGE_TOOL, ContextToolsKind } from "./contract.ts";
+import { compactionSettings, DEFAULT_KEEP_FRACTION } from "./compaction.ts";
+import {
+	CONTEXT_TOOLS_SWITCHES,
+	CONTEXT_USAGE_TOOL,
+	ContextToolsKind,
+	DEFAULT_COMPACTION_OVERRIDES,
+} from "./contract.ts";
 import { formatUsageAnswer, pedagogyText, usageLine } from "./guidance.ts";
 import { createMarksStore, formatMarked, MARK_DESCRIPTION, MARK_TOOL, type MarksStore } from "./marks.ts";
 import { createUsageState, DEFAULT_METER_THRESHOLD, meterBeforeRequest, type UsageState } from "./meter.ts";
@@ -47,6 +57,13 @@ type Use = {
 	readonly meterThreshold?: NativeWatchable<number>;
 };
 
+/** The compaction fields of a held thing's Use tick: version 4 gives them, and a version-1/2/3 holder's tick may
+ *  not — the worker falls back to the default fraction and no overrides, as the kind's defaults say. */
+type CompactionUse = {
+	readonly compactionKeepFraction?: NativeWatchable<number>;
+	readonly compactionReserveOverrides?: NativeWatchable<Readonly<Record<string, number>>>;
+};
+
 /** The mark tool's parameters: the entry ids to mark or unmark, and which way. */
 const MarkArgs = obj({
 	entries: arr(int()),
@@ -56,7 +73,68 @@ const MarkArgs = obj({
 /** The mark tool's structured output: the conversation's discard set after the call, ids sorted. */
 const Marked = obj({ marked: arr(int()) });
 
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
+	// The compaction door: the session's FULL `CompactionSettings` contributed to `HarnessSettings.compaction` —
+	// the object fields are one field each, never merged, so the whole object or nothing. A registry is read from an
+	// object's `self`, so the contribution comes from a host-lifetime object of its own (the docs plugin's pattern):
+	// one `contribute(HarnessSettings, …)` in the package, its value a watchable the registry follows, so a change
+	// recomposes instead of a second contribution.
+	contribute(host, contextControlPlugin.id("compaction"), (part) => {
+		const held = part.registry(HeldThings);
+		const session = part.registry(SessionSettings);
+		// The nearest thing's compaction fields, followed through the thing's own state: `setCompaction` writes the
+		// thing's state alone — the holding republishes on list and grant changes, not on a state write — so the
+		// fields' watchables are watched here and each change pushed into the followed source below. The two fields
+		// arrive as two transactions; each one recomposes on its own, and no moment assumes both together.
+		const fields = part.follow(held, async (holding, observer, context) => {
+			const nearest = holding?.things.get(ContextToolsKind.name)?.at(-1);
+			const use = nearest === undefined ? undefined : (withTicks(nearest.ref, "use") as (Use & CompactionUse) | undefined);
+			const fraction = use?.compactionKeepFraction;
+			const overrides = use?.compactionReserveOverrides;
+			if (fraction === undefined && overrides === undefined) {
+				// Nothing held, or a thing predating version 4: the defaults, and nothing of the thing to follow.
+				return {
+					value: { fraction: DEFAULT_KEEP_FRACTION, overrides: DEFAULT_COMPACTION_OVERRIDES },
+					detach: () => {},
+				};
+			}
+			const read = () => ({
+				fraction: fraction?.value ?? DEFAULT_KEEP_FRACTION,
+				overrides: overrides?.value ?? DEFAULT_COMPACTION_OVERRIDES,
+			});
+			const watches: { stop(): Promise<unknown> }[] = [];
+			for (const field of [fraction, overrides]) {
+				if (field === undefined) continue;
+				const watch = await field.watch(context);
+				watch.start(async (call, ctx) => {
+					if (call.kind === "failed") return observer.advance({ kind: "failed", error: call.error }, ctx);
+					const value = read();
+					return observer.advance({ kind: "value", value, ops: [["r", value]], retired: false }, ctx);
+				});
+				watches.push(watch);
+			}
+			return { value: read(), detach: () => void watches.forEach((watch) => watch.stop()) };
+		});
+		// The contributed value: the model the session chose and the nearest thing's fields, recomposed into the
+		// full settings whenever either changes. `contextWindow` stays undefined: `SessionModels` is not reachable
+		// from a host-lifetime object — its hold needs a harness context (a part's effect), its `get` a workspace
+		// at declaration — so the reserve is Durable's 16384 fallback until the window is reachable, never a guess;
+		// the per-model overrides apply either way.
+		const settings = part.derive([fields, session], ([fields, session]) => {
+			const model = session !== undefined && session !== null && session.known ? session.model : null;
+			return {
+				compaction: compactionSettings({
+					provider: model?.provider,
+					modelId: model?.model,
+					contextWindow: undefined,
+					fraction: fields.fraction,
+					overrides: fields.overrides,
+				}),
+			};
+		});
+		// The sole contributor of `compaction`: a second site would be dropped by the harness's one-owner rule.
+		part.contribute(HarnessSettings, settings);
+	});
 	// The conversation marks, one store for the worker's life: the mark tool writes it here, and the request
 	// projection that reads it lives in this same facet's closure — worker-facet memory by design, no persistence
 	// (a restart loses the marks and everything is visible again).
@@ -199,7 +277,10 @@ const UsageArgs = obj({});
 const UsageNumbers = obj({
 	tokens: union([int(), nul()]),
 	contextWindow: union([int(), nul()]),
-	fraction: union([num({ min: 0, max: 1 }), nul()]),
+	// The fraction is measured tokens over the window: above 1 when the context outgrew the window — the very state
+	// compaction exists for — and the text answer already tells such a percent unclamped, so the schema widens with
+	// it rather than refusing the readout where it matters (min stays: tokens are never negative).
+	fraction: union([num({ min: 0 }), nul()]),
 	projectedOut: int(),
 	threshold: num(),
 	lineShown: bool(),
