@@ -3,10 +3,11 @@
 // seeds one thing in Pi, so every session has the tools unless a place hides it or a nearer one overrides it. Data
 // only: every facet imports it. Version 2 added the switch `mark`: things made at version 1 keep their switches (the
 // value migrates as it is), and version 1's holders read and are answered the switches they know alone (`server.ts`
-// maps them).
+// maps them). Version 3 added the meter threshold: the state `meterThreshold` (validated 0..1, default 0.65) and the
+// method `setMeterThreshold`; version 1/2 holders keep their switches and are answered the members they know.
 
 import type { IdOf } from "@earendil-works/p4/v1";
-import { bool, obj } from "@earendil-works/p4/v1";
+import { bool, num, obj, opt } from "@earendil-works/p4/v1";
 import { switchSchemas, toolSwitches } from "@earendil-works/p4/v1/harness";
 import { contextControlPlugin } from "./plugin.ts";
 
@@ -20,7 +21,7 @@ export const CONTEXT_TOOLS_SWITCHES = ["prune", "mark"] as const;
  * The context-control tools (`e4779.context-control.tools`), version 1: whether the session's agents get the prune
  * tool (`e4779__context_control__tools__prune`), behind one switch.
  */
-const ContextToolsKindV1 = contextControlPlugin.thing("tools", toolSwitches(CONTEXT_TOOLS_SWITCHES_V1, "Context control"));
+export const ContextToolsKindV1 = contextControlPlugin.thing("tools", toolSwitches(CONTEXT_TOOLS_SWITCHES_V1, "Context control"));
 
 /** One context-control tool switch and the switches off, of the current version. */
 const { Tool: ContextToolSwitch, Disabled: ContextToolsOff } = switchSchemas(CONTEXT_TOOLS_SWITCHES);
@@ -30,12 +31,39 @@ const { Tool: ContextToolSwitch, Disabled: ContextToolsOff } = switchSchemas(CON
  * Things made at version 1 keep their switches (the value migrates as it is); version 1's holders read and are
  * answered the switches they know alone.
  */
-export const ContextToolsKind = ContextToolsKindV1.evolve(
+export const ContextToolsKindV2 = ContextToolsKindV1.evolve(
 	(e) =>
 		e
 			.state("disabled", ContextToolsOff)
 			.method("switchTool", obj({ tool: ContextToolSwitch, on: bool() }), ContextToolsOff),
 	{ input: obj({ disabled: ContextToolsOff }) },
+);
+
+/** The meter fill threshold: a fraction of the context window, 0..1. */
+export const MeterThreshold = num({ min: 0, max: 1 });
+
+/** The threshold a thing reads until it writes one: the usage line appears at/above it. */
+export const DEFAULT_METER_THRESHOLD = 0.65;
+
+/** The on-demand usage tool, spelled as `marks.ts` spells `MARK_TOOL`: the kind's agent name plus the verb. */
+export const CONTEXT_USAGE_TOOL = "e4779__context_control__tools__context_usage";
+
+/**
+ * The context-control tools, version 3: the meter threshold — the state `meterThreshold` and the method
+ * `setMeterThreshold`. A thing made before this version never started the threshold's value and reads the default;
+ * version 1/2 holders read and are answered the members they know alone (`server.ts` maps them).
+ */
+export const ContextToolsKind = ContextToolsKindV2.evolve(
+	(e) =>
+		e
+			.addState("meterThreshold", MeterThreshold)
+			.addMethod("setMeterThreshold", obj({ threshold: MeterThreshold }), MeterThreshold)
+			.changeTick("read", { gives: ["disabled", "meterThreshold"] })
+			.changeTick("edit", { gives: ["read", "switchTool", "setMeterThreshold"] }),
+	{
+		input: obj({ disabled: ContextToolsOff, meterThreshold: opt(MeterThreshold) }),
+		seed: { name: "Context control", input: { disabled: [], meterThreshold: DEFAULT_METER_THRESHOLD } },
+	},
 );
 
 /** A context-control tools thing's id. */
