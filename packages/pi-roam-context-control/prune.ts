@@ -4,7 +4,7 @@
 
 /**
  * The prune tool's installed name: the kind's agent form (`e4779.context-control.tools` with `.` written `__` and `-`
- * written `_`) with the verb `prune` — `agentTool(PruneToolsKind.name, "prune")`, spelled here so this module stays
+ * written `_`) with the verb `prune` — `agentTool(ContextToolsKind.name, "prune")`, spelled here so this module stays
  * free of p4 at runtime. The harness test calls the tool under this name, so a drift from the kind's name fails it.
  */
 export const PRUNE_TOOL = "e4779__context_control__tools__prune";

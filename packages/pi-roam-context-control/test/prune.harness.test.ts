@@ -31,7 +31,7 @@ if (p4 && testing && worker && serverApi && contract) {
 	const { TEST_MODEL_PROVIDER, owner, testHarness, testServer } = testing;
 	const { fauxAssistantMessage, fauxText, fauxToolCall } = worker;
 	const { Things, makeThing } = serverApi;
-	const { PruneToolsKind } = contract;
+	const { ContextToolsKind } = contract;
 
 	/** The agent's offered tools, by name, as the model would see them. */
 	async function toolNames(h: TestHarness): Promise<string[]> {
@@ -100,7 +100,7 @@ if (p4 && testing && worker && serverApi && contract) {
 				const things = await ctx.get(Things, {});
 				const made = await makeThing(
 					things,
-					PruneToolsKind,
+					ContextToolsKind,
 					{
 						workspace: h.workspace,
 						name: "Context control (prune off)",
