@@ -1,7 +1,8 @@
 # Context control
 
 `@earendil-works/pi-roam-context-control` — a Pi Roam plugin that shows the model its own context usage and lets it
-prune its own context at a task boundary it names.
+curate what its requests see: prune its own context at a task boundary it names, or mark entries for discard and have
+them projected out of its requests.
 
 ```
 [context] 41.2k / 200.0k tokens (20.6%) · from the last reply; newest tool
@@ -77,12 +78,56 @@ The tool's description carries the protocol:
 The tool is direct and model-only (`callers: ["model"]`), like the built-in
 `handoff`: a script never calls it, because a nested call's control is dropped.
 
-## The switch
+## Marks and projection
 
-The tool lives in its own agent-tools kind (`e4779.context-control.tools`),
-seeded in Pi, so every session has it unless a place hides it or a nearer one
-overrides it. One switch, `prune` (default on), beside the kind's `manage`:
-Settings shows the kind under "Agent tools", one row per switch; a flip applies
+`e4779__context_control__tools__mark` — the model marks entry ids (as the conversation's search and read tools hand
+them out) for discard, or unmarks them again. From the next request on, a `beforeRequest` hook projects the marked
+entries out of what the model sees, tail-appending a visibility line:
+
+```
+[context-control] projected: 6 entries out of the request; the transcript stays intact and recallable — search and
+read still return them.
+```
+
+Nothing is ever deleted or rewritten: the transcript stays intact and recallable — search and read return the
+projected entries whether or not they are marked. The line rides the request only, is absent when nothing is
+projected, and its count comes from the messages actually projected — fact, not the mark set, which may carry stale
+or refused marks.
+
+**Whole-group drops.** A projection drops whole message groups — an assistant message with its tool results, a
+text-only assistant message, or a single user message — so the projected list stays provider-well-formed. A mark
+that cuts a group part-way is a malformed range: it is refused whole, with a model-visible diagnostic, never
+partially applied.
+
+**The guards.** Some entries are never projected, whatever is marked: system messages; any message carrying the
+tool-set signals (`toolsAdded`/`toolsRemoved`); the context's head (`pi.compaction`) and a reset or handoff note
+(`pi.reset`); the last user message; and the current turn's trailing group. A mark that lands on a protected
+entry is ignored, never fatal. The projected list ends in a user or toolResult message — the hook guarantees the
+shape the prepare-phase tail check wants.
+
+**Fail open on restart.** Marks live in the worker facet's memory, with no persistence: a restart loses them, and
+projection fails open — everything is visible again, and the visibility line is gone with them.
+
+**Stale marks.** Marks resolve to messages through structural keys (role + timestamp). An edit that replaces the
+messages, or an entry that fell out of the log, leaves the key unresolvable: the stale mark drops nothing and
+refuses nothing, ignored rather than fatal.
+
+**Reset and handoff clear the marks.** When the conversation's view head changes — a reset or a handoff wrote a new
+head marker — the marks go with it, so the new context starts clean.
+
+**Threshold disagreement (stated, accepted).** Threshold compaction is computed on the unprojected view, before
+hooks, so projection does not defer it: the meter (real usage of the projected request) and the threshold
+(unprojected estimate) will disagree. That is accepted — projection is attention curation, not a compaction
+strategy. A cut takes the whole log: marked entries below a later cut fall out with it anyway; marks above the cut
+stay projected.
+
+## The switches
+
+The tools live in their own agent-tools kind (`e4779.context-control.tools`),
+seeded in Pi, so every session has them unless a place hides it or a nearer one
+overrides it. One switch per tool, `prune` and `mark` (both default on), beside
+the kind's `manage`: Settings shows the kind under "Agent tools", one row per
+switch; a flip applies
 from the next request, and a call the model emitted before the harness dropped a
 switched-off tool is refused.
 
@@ -110,6 +155,5 @@ node --disable-warning=ExperimentalWarning \
   --test "test/*.test.ts"
 ```
 
-The unit suites (`prune.test.ts`, `meter.test.ts`) need no p4 at runtime and run
-on a clean checkout; the harness suites (`*.harness.test.ts`) skip themselves
-when p4 is not linked.
+The unit suites (`prune.test.ts`, `meter.test.ts`, `marks.test.ts`, `projection.test.ts`) need no p4 at runtime
+and run on a clean checkout; the harness suites (`*.harness.test.ts`) skip themselves when p4 is not linked.
