@@ -17,18 +17,21 @@ import {
 	withTicks,
 } from "@earendil-works/p4/v1";
 import { MANAGE, switchOf } from "@earendil-works/p4/v1/harness";
+import { type ModelId, type ProviderId, SessionModels } from "@earendil-works/p4/v1/providers";
 import type { ConversationId, Cursor, EntryId, HookApi, Message } from "@earendil-works/p4/v1/worker";
-import { defineExtension, GenerationTask, hook, section } from "@earendil-works/p4/v1/worker";
+import { chord, defineExtension, GenerationTask, hold, hook, section } from "@earendil-works/p4/v1/worker";
 import {
 	againAll,
 	againWhen,
 	defineTool,
+	type HarnessEffects,
 	HarnessPlugins,
 	HarnessSettings,
 	type HarnessTool,
 	type HeldThing,
 	HeldThings,
 	managedPart,
+	type SessionObjects,
 	SessionSettings,
 	switchesTools,
 	thingHarness,
@@ -64,6 +67,9 @@ type CompactionUse = {
 	readonly compactionReserveOverrides?: NativeWatchable<Readonly<Record<string, number>>>;
 };
 
+/** The model choice the window is fetched for: the provider and model ids `SessionModels.definition` is keyed by. */
+type ModelChoiceLike = { readonly provider: string; readonly model: string };
+
 /** The mark tool's parameters: the entry ids to mark or unmark, and which way. */
 const MarkArgs = obj({
 	entries: arr(int()),
@@ -74,6 +80,14 @@ const MarkArgs = obj({
 const Marked = obj({ marked: arr(int()) });
 
 export default defineFacet((host, self) => {
+	// The window's door: the contribute object below declares the writable the model's context window is published
+	// into, and the writable the session's model choice is published into for the effect to fetch against; the
+	// thingHarness part's effect — the only place a harness context exists, and the only one `hold` accepts — fetches
+	// the window and sets it. Both are set when the contribute object activates (the worker's start, before any part's
+	// effect, which runs once the holding publishes) and read at effect time, so a reload's new object republishes
+	// through the new writables.
+	let publishWindow: ((contextWindow: number | undefined) => void) | undefined;
+	let modelSource: NativeWatchable<ModelChoiceLike | null> | undefined;
 	// The compaction door: the session's FULL `CompactionSettings` contributed to `HarnessSettings.compaction` —
 	// the object fields are one field each, never merged, so the whole object or nothing. A registry is read from an
 	// object's `self`, so the contribution comes from a host-lifetime object of its own (the docs plugin's pattern):
@@ -82,6 +96,22 @@ export default defineFacet((host, self) => {
 	contribute(host, contextControlPlugin.id("compaction"), (part) => {
 		const held = part.registry(HeldThings);
 		const session = part.registry(SessionSettings);
+		// The session model's window, published by the part's effect: `undefined` until it is known — the hold not
+		// there, still loading, or the model not offered — which is Durable's 16384 fallback, never a guess.
+		const window = part.writable<number | undefined>(undefined);
+		publishWindow = (contextWindow) => window.set(contextWindow);
+		// The session's model choice, published for the effect: the effect has no `self` to read the registry with, and
+		// the agent thing's model state is not where the session's choice lives (it stays null until a conversation is
+		// configured). The same choice `compactionSettings` keys the overrides by, so the window is fetched for the
+		// model the settings name.
+		const model = part.writable<ModelChoiceLike | null>(null);
+		modelSource = model;
+		part.follow(session, async (settings) => {
+			const choice = settings !== undefined && settings !== null && settings.known ? settings.model : null;
+			const now = model.value;
+			if (now?.provider !== choice?.provider || now?.model !== choice?.model) model.set(choice);
+			return { value: choice, detach: () => {} };
+		});
 		// The nearest thing's compaction fields, followed through the thing's own state: `setCompaction` writes the
 		// thing's state alone — the holding republishes on list and grant changes, not on a state write — so the
 		// fields' watchables are watched here and each change pushed into the followed source below. The two fields
@@ -115,18 +145,16 @@ export default defineFacet((host, self) => {
 			}
 			return { value: read(), detach: () => void watches.forEach((watch) => watch.stop()) };
 		});
-		// The contributed value: the model the session chose and the nearest thing's fields, recomposed into the
-		// full settings whenever either changes. `contextWindow` stays undefined: `SessionModels` is not reachable
-		// from a host-lifetime object — its hold needs a harness context (a part's effect), its `get` a workspace
-		// at declaration — so the reserve is Durable's 16384 fallback until the window is reachable, never a guess;
-		// the per-model overrides apply either way.
-		const settings = part.derive([fields, session], ([fields, session]) => {
+		// The contributed value: the model the session chose, its window (from the effect, `undefined` until known —
+		// Durable's 16384 fallback, never a guess) and the nearest thing's fields, recomposed into the full settings
+		// whenever any changes.
+		const settings = part.derive([fields, session, window], ([fields, session, window]) => {
 			const model = session !== undefined && session !== null && session.known ? session.model : null;
 			return {
 				compaction: compactionSettings({
 					provider: model?.provider,
 					modelId: model?.model,
-					contextWindow: undefined,
+					contextWindow: window,
 					fraction: fields.fraction,
 					overrides: fields.overrides,
 				}),
@@ -192,7 +220,14 @@ export default defineFacet((host, self) => {
 	// on now), so a call the model emitted before the harness dropped the tool is refused.
 	let nearestNow: string | undefined;
 	const inEffect = (thing: string) => thing === nearestNow;
-	thingHarness(self, ContextToolsKind, (things) => {
+	thingHarness(self, ContextToolsKind, (things, objects) => {
+		// The window's effect rides every give (nothing held or held): the contribution's window is the session's
+		// model's, whatever the kind gives, and it ends when the give ends.
+		const effect = windowEffect(
+			(contextWindow) => publishWindow?.(contextWindow),
+			() => modelSource,
+			objects,
+		);
 		const nearest = things.at(-1);
 		nearestNow = nearest?.thing;
 		const use = nearest === undefined ? undefined : (withTicks(nearest.ref, "use") as Use | undefined);
@@ -201,7 +236,7 @@ export default defineFacet((host, self) => {
 			// advisory gates on this flag too — a stale low threshold must not append while the usage section
 			// suppresses (the section checks the offered tools itself).
 			usage.offered = false;
-			return {};
+			return { effect };
 		}
 		// The sections and the tool read the threshold from the state: mirror the held thing's value here, falling
 		// back to the default for a holder whose tick does not give it (a version-1/2 thing).
@@ -231,9 +266,62 @@ export default defineFacet((host, self) => {
 			tools: tools.map((tool) => guarded(tool, nearest, inEffect)),
 			...managedPart(off),
 			again: againAll(...agains),
+			effect,
 		};
 	});
 });
+
+/**
+ * The window's effect (`thingHarness`' `effect`): holds `SessionModels` for the session's workspace — the effect's
+ * context is a harness context carrying the worker host, the only one `hold` accepts (the contribute object's Chord
+ * contexts are not) — and publishes the session model's `contextWindow` into the contribution's writable. `undefined`
+ * while the hold is not there, still loading, or the model is not offered: Durable's fallback, never a guess. The
+ * model choice and the hold's completeness both move the window; each change re-fetches, and the watches end with
+ * the give. The model choice is the contribute object's bridged writable (the effect has no `self` to read the
+ * session registry with), read when the effect runs, so a reload's new effect fetches against the new one.
+ */
+function windowEffect(
+	publish: (contextWindow: number | undefined) => void,
+	model: () => NativeWatchable<ModelChoiceLike | null> | undefined,
+	objects: SessionObjects,
+): (h: HarnessEffects, context: Context) => Promise<void> {
+	return async (_h, context) => {
+		const source = model();
+		const models = hold(SessionModels, { workspace: objects.here.info.value.workspace, agents: "own" }, context);
+		const republish = async (): Promise<void> => {
+			const now = source?.value ?? null;
+			if (now === null) {
+				publish(undefined);
+				return;
+			}
+			try {
+				// The worker tick gives `definition`; the optional call is the type's view of a remote member's tick,
+				// and an absent one is the fallback, not an error. The ids are the session's branded ones.
+				const definition = await chord(
+					async (ctx) =>
+						models.definition?.({ provider: now.provider as ProviderId, model: now.model as ModelId }, ctx),
+					context,
+				);
+				const contextWindow = (definition as { readonly contextWindow?: number } | undefined)?.contextWindow;
+				publish(contextWindow !== undefined && contextWindow > 0 ? contextWindow : undefined);
+			} catch {
+				// Not listed, not offered, or the hold failed: the fallback, never a guess.
+				publish(undefined);
+			}
+		};
+		void republish();
+		try {
+			for (const watched of source === undefined ? [models.complete] : [source, models.complete]) {
+				const watch = await watched.watch(context);
+				watch.start(async () => {
+					await republish();
+				});
+			}
+		} catch {
+			// The give ended meanwhile (a reload, a withdrawn holding): the watches are over with it.
+		}
+	};
+}
 
 /**
  * `mark`: the model's own curation of what its requests see — entries marked discard leave them from the next request

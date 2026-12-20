@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { TestHarness, TestServer } from "@earendil-works/p4/v1/testing";
-import { DURABLE_RESERVE_TOKENS, KEEP_RECENT_TOKENS, BACKGROUND_TOKENS, modelKey } from "../compaction.ts";
+import { BACKGROUND_TOKENS, KEEP_RECENT_TOKENS, modelKey } from "../compaction.ts";
 import type { ContextToolsInput } from "../contract.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -35,8 +35,10 @@ if (p4 && testing && worker && serverApi && harnessApi && contract) {
 	const { Things, makeThing } = serverApi;
 	const { ContextToolsKind } = contract;
 	const { HarnessSettings, SessionSettings } = harnessApi;
-	/** Durable's run settings the plugins give, as the harness composes them. */
+	/** The composed run settings, as the harness composes them. */
 	type RunSettings = { readonly compaction?: Record<string, unknown> };
+	/** The faux model's window: the reserve is scaled to it, so the tests pin the scaled numbers, never a guess. */
+	const WINDOW = 128_000;
 
 	describe("the compaction contribution on a test harness", () => {
 		let t: TestServer;
@@ -62,18 +64,19 @@ if (p4 && testing && worker && serverApi && harnessApi && contract) {
 			return { provider: model.provider, model: model.model };
 		}
 
-		/** The composed run settings, polled until the plugin's contribution has settled (its object activates once
-		 *  the holding first publishes, and its followed source attaches a frame later). */
-		async function settings(): Promise<RunSettings> {
+		/** The composed run settings once `done` holds: the contribution settles in frames (its object activates once
+		 *  the holding first publishes, its followed source attaches a frame later, and the window arrives through
+		 *  the part's effect), so each test waits for the value it pinned rather than reading once. */
+		async function settingsUntil(done: (settings: RunSettings) => boolean): Promise<RunSettings> {
 			await (await h.harness(context)).ready(context);
 			const registry = await h.host.registry(HarnessSettings, context);
 			let last: RunSettings | undefined;
-			for (let i = 0; i < 100; i++) {
+			for (let i = 0; i < 150; i++) {
 				last = registry.value as RunSettings;
-				if (last.compaction !== undefined) return last;
+				if (done(last)) return last;
 				await new Promise((resolve) => setTimeout(resolve, 20));
 			}
-			assert.fail(`the compaction contribution never settled: ${JSON.stringify(last)}`);
+			assert.fail(`the contribution never reached the pinned value: ${JSON.stringify(last)}`);
 		}
 
 		/** A nearer thing of the kind made in the session's workspace with `input`, held for the session; its id. */
@@ -101,21 +104,20 @@ if (p4 && testing && worker && serverApi && harnessApi && contract) {
 			return thing;
 		}
 
-		it("contributes the full compaction settings by default", async () => {
-			// No nearer thing: the seeded thing's defaults apply. The model's window is not reachable from the
-			// worker's contribution (SessionModels needs a harness context to hold), so the reserve is Durable's
-			// 16384 fallback — never a guess — and the other fields are Durable's defaults verbatim.
-			const { compaction } = await settings();
+		it("contributes the full compaction settings for the session's model", async () => {
+			// No nearer thing: the seeded thing's defaults apply. The faux model's window is 128_000, so the default
+			// fraction gives 6_400, clamped up to 8_192 — the window-scaled reserve, Durable's other fields verbatim.
+			const { compaction } = await settingsUntil((s) => s.compaction?.reserveTokens === 8_192);
 			assert.deepEqual(compaction, {
 				enabled: true,
-				reserveTokens: DURABLE_RESERVE_TOKENS,
+				reserveTokens: 8_192,
 				keepRecentTokens: KEEP_RECENT_TOKENS,
 				backgroundTokens: BACKGROUND_TOKENS,
 			});
 		});
 
 		it("keeps Durable's other fields verbatim, with no overrides key by default", async () => {
-			const { compaction } = await settings();
+			const { compaction } = await settingsUntil((s) => s.compaction?.reserveTokens === 8_192);
 			assert.equal(compaction?.enabled, true);
 			assert.equal(compaction?.keepRecentTokens, KEEP_RECENT_TOKENS);
 			assert.equal(compaction?.backgroundTokens, BACKGROUND_TOKENS);
@@ -125,29 +127,26 @@ if (p4 && testing && worker && serverApi && harnessApi && contract) {
 		it("gives an overridden model its absolute, verbatim", async () => {
 			const choice = await sessionModel();
 			const key = modelKey(choice.provider, choice.model);
-			await holdNearer({ disabled: [], compactionReserveOverrides: { [key]: 65_536 } }, "Context control (override)");
-			const { compaction } = await settings();
-			assert.equal(compaction?.reserveTokens, 65_536, "the override wins over the scaled reserve verbatim");
-			assert.deepEqual(compaction?.modelOverrides, { [key]: { reserveTokens: 65_536 } });
-		});
-
-		it("re-contributes when the holding changes under it", async () => {
-			const choice = await sessionModel();
-			const key = modelKey(choice.provider, choice.model);
-			// The default is what the harness reads while only the seeded thing is held; the holding republishes when
-			// a nearer thing arrives, the contribution follows, and the new nearest thing's override is what it reads.
-			assert.equal((await settings()).compaction?.reserveTokens, DURABLE_RESERVE_TOKENS);
 			await holdNearer(
 				{ disabled: [], compactionReserveOverrides: { [key]: 65_536 } },
 				"Context control (override)",
 			);
-			assert.equal((await settings()).compaction?.reserveTokens, 65_536);
+			const { compaction } = await settingsUntil((s) => s.compaction?.reserveTokens === 65_536);
+			assert.deepEqual(compaction?.modelOverrides, { [key]: { reserveTokens: 65_536 } });
+		});
+
+		it("re-contributes when the fraction changes", async () => {
+			// A nearer thing with fraction 0.25: 128_000 * 0.25 = 32_000, inside the clamp — the holding republishes,
+			// the contribution follows, and the window-scaled reserve is what the harness reads.
+			await holdNearer({ disabled: [], compactionKeepFraction: 0.25 }, "Context control (fraction)");
+			const { compaction } = await settingsUntil((s) => s.compaction?.reserveTokens === 32_000);
+			assert.equal(compaction?.reserveTokens, 32_000);
 		});
 
 		it("survives a worker reload", async () => {
-			const before = await settings();
+			const before = await settingsUntil((s) => s.compaction?.reserveTokens === 8_192);
 			await h.reload(context);
-			const after = await settings();
+			const after = await settingsUntil((s) => s.compaction?.reserveTokens === 8_192);
 			assert.deepEqual(after.compaction, before.compaction, "the contribution is re-made, not lost");
 			assert.deepEqual(
 				[...h.errors].filter((error) => JSON.stringify(error).includes("settings")),
