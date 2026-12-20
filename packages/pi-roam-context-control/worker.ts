@@ -197,12 +197,21 @@ interface Scan {
 	newestId: number | undefined;
 }
 
-/** Folds one entry into a scan: its messages' structural keys, its kind, and (in a tail scan) the head and the tail. */
+/**
+ * Folds one entry into a scan: its messages' structural keys, its kind, and (in a tail scan) the head and the tail.
+ * On a colliding key (two messages sharing a role and timestamp) the newer entry wins, whichever scan path absorbed
+ * it: the whole-log scan walks descending and the tail scan ascending, so a plain overwrite would resolve the same
+ * collision differently by path — the id comparison makes the precedence (newest entry, fail-open spirit of the
+ * projection) order-independent.
+ */
 function absorb(
 	scan: Scan,
 	entry: { readonly id: number; readonly kind: string; readonly model?: readonly Message[] },
 ): void {
-	for (const [key, id] of buildKeyMap([entry])) scan.keyMap.set(key, id);
+	for (const [key, id] of buildKeyMap([entry])) {
+		const seenId = scan.keyMap.get(key);
+		if (seenId === undefined || id > seenId) scan.keyMap.set(key, id);
+	}
 	scan.entryKinds.set(entry.id, entry.kind);
 }
 
