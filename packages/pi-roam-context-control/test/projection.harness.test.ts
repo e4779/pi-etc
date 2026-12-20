@@ -189,8 +189,9 @@ if (p4 && testing && worker && serverApi && contract) {
 			);
 
 			// Nothing usage-related follows: the meter hook runs after the projection handler, but the always-on line
-			// is gone — below the threshold the usage advisory appends nothing (silence by design), and the faux
-			// provider's all-zero usage keeps the reading unknown.
+			// is gone — below the threshold the usage advisory appends nothing (silence by design). The faux provider
+			// does stamp usage, but computed from the request's length (a couple of percent of its 128k window, far
+			// below the 0.65 threshold), so the advisory stays silent here either way.
 			assert.ok(
 				!texts.some((text) => text.includes("[context]") || text.includes("usage at")),
 				`no usage line below the threshold; texts: ${JSON.stringify(texts)}`,

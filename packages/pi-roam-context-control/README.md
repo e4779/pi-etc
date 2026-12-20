@@ -29,6 +29,13 @@ is the tools kind's version-3 field `meterThreshold` (validated 0..1): set it th
 `setMeterThreshold` method, or at make time; things made before version 3 never wrote one and read
 the default. A threshold change takes effect from the next request.
 
+The tail advisory also gates on the tools being offered, not only on the threshold: the state's
+threshold keeps the last mirrored value while no thing of the kind is held, and a stale low one
+must not append an advisory the usage section (which checks the offered tools) suppresses. The
+meter-level gate is pinned by a unit test; the full choreography (hold, set a low threshold,
+release, ask) is not pinned by a harness test — the kind seeds one thing per Pi, so removing the
+session's thing falls back to the seeded default and the stale state is unreachable in the harness.
+
 The plugin renders two system-prompt sections, kept separate so the stable text stays cacheable
 while the numbers move:
 

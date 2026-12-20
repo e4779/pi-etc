@@ -1,5 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, Cursor, HookApi, Message } from "@earendil-works/p4/v1/worker";
+import { fmt } from "./fmt.ts";
 import { usageLine } from "./guidance.ts";
 import type { ConversationKey } from "./marks.ts";
 import { PRUNE_TOOL } from "./prune.ts";
@@ -18,11 +19,6 @@ const DEFAULT_RESERVE_TOKENS = 16_384;
 /** Warning zone before the forced-compaction threshold; clamped to half the free space on small windows. */
 export const WARN_MARGIN_TOKENS = 65_536;
 
-/** 41200 → "41.2k"; below 1000 stays exact. Shared shape with the pi-agent extension. */
-export function fmt(n: number): string {
-	return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-}
-
 /**
  * The threshold a thing reads until it writes one: the usage line appears at/above it. It lives here — the p4-free
  * module the meter's own tests run against — and `contract.ts` re-exports it beside the threshold's schema.
@@ -32,18 +28,20 @@ export const DEFAULT_METER_THRESHOLD = 0.65;
 /**
  * The worker's published usage, one facet-closure object both `beforeRequest` handlers write and the sections (and,
  * on demand, the usage tool) read: `threshold` mirrors the held thing's `meterThreshold` (the Use part writes it on
- * every give), `readings` the newest per-conversation meter reading, `projected` the per-conversation projected-out
- * count. No persistence: a restart empties it and the next request republishes.
+ * every give), `offered` mirrors whether the held thing offers any of the usage tools (the same give writes it; false
+ * while no thing is held), `readings` the newest per-conversation meter reading, `projected` the per-conversation
+ * projected-out count. No persistence: a restart empties it and the next request republishes.
  */
 export type UsageState = {
 	threshold: number;
+	offered: boolean;
 	readings: Map<ConversationKey, MeterReading>;
 	projected: Map<ConversationKey, number>;
 };
 
-/** A fresh usage state: the default threshold, nothing read or projected yet. */
+/** A fresh usage state: the default threshold, nothing offered, read or projected yet. */
 export function createUsageState(): UsageState {
-	return { threshold: DEFAULT_METER_THRESHOLD, readings: new Map(), projected: new Map() };
+	return { threshold: DEFAULT_METER_THRESHOLD, offered: false, readings: new Map(), projected: new Map() };
 }
 
 /**
@@ -145,9 +143,10 @@ async function resolvedCompaction(api: HookApi, context: Context): Promise<Resol
 
 /**
  * The meter's `beforeRequest` handler over one shared `UsageState`: publishes the conversation's reading, then
- * tail-appends the gated usage advisory (only at/above the threshold — silence by design below it) and/or the
- * red-zone warning, the advisory first when both fire. Request-only, never a prompt section, and nothing here is
- * written to the transcript; the unchanged list when nothing appends.
+ * tail-appends the gated usage advisory (only while a thing of the kind is held and offers the usage tools, and only
+ * at/above the threshold — silence by design below it and while nothing is held) and/or the red-zone warning, the
+ * advisory first when both fire. Request-only, never a prompt section, and nothing here is written to the transcript;
+ * the unchanged list when nothing appends.
  */
 export function meterBeforeRequest(
 	usage: UsageState,
@@ -159,11 +158,16 @@ export function meterBeforeRequest(
 	return async (request, api, context) => {
 		const reading = await latestReading(api, context);
 		usage.readings.set(api.conversationId, reading);
-		const line = usageLine(reading, usage.threshold);
-		const warning = buildWarningNote(reading, await resolvedCompaction(api, context));
 		const appended: Message[] = [];
-		if (line !== undefined)
-			appended.push({ role: "user", content: [{ type: "text", text: line }], timestamp: Date.now() });
+		// The advisory gates on `offered` as well as the threshold: `threshold` keeps the last mirrored value while no
+		// thing is held, and a stale low one must not append an advisory the usage section (which checks the offered
+		// tools) suppresses — the two renderings of the same line stay in step.
+		if (usage.offered) {
+			const line = usageLine(reading, usage.threshold);
+			if (line !== undefined)
+				appended.push({ role: "user", content: [{ type: "text", text: line }], timestamp: Date.now() });
+		}
+		const warning = buildWarningNote(reading, await resolvedCompaction(api, context));
 		if (warning !== null)
 			appended.push({ role: "user", content: [{ type: "text", text: warning }], timestamp: Date.now() });
 		if (appended.length === 0) return { messages: request.messages };

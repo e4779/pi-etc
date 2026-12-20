@@ -65,7 +65,8 @@ export default defineFacet((_host, self) => {
 	// conversation's view head changes (a reset or handoff — see `projectionBeforeRequest`).
 	const scans = new Map<ConversationId, Scan>();
 	// The published usage: both `beforeRequest` handlers write it, the sections and the usage tool read it. The
-	// threshold mirrors the held thing's `meterThreshold`, written on every give of the Use part below.
+	// threshold mirrors the held thing's `meterThreshold`, and `offered` whether the held thing offers the usage
+	// tools — both written on every give of the Use part below.
 	const usage = createUsageState();
 	self.contribute(HarnessPlugins, [
 		defineExtension({
@@ -117,10 +118,19 @@ export default defineFacet((_host, self) => {
 		const nearest = things.at(-1);
 		nearestNow = nearest?.thing;
 		const use = nearest === undefined ? undefined : (withTicks(nearest.ref, "use") as Use | undefined);
-		if (nearest === undefined || use === undefined) return {};
+		if (nearest === undefined || use === undefined) {
+			// Nothing held: nothing offered. The state's threshold keeps its last mirrored value, so the meter's tail
+			// advisory gates on this flag too — a stale low threshold must not append while the usage section
+			// suppresses (the section checks the offered tools itself).
+			usage.offered = false;
+			return {};
+		}
 		// The sections and the tool read the threshold from the state: mirror the held thing's value here, falling
 		// back to the default for a holder whose tick does not give it (a version-1/2 thing).
 		usage.threshold = use.meterThreshold?.value ?? DEFAULT_METER_THRESHOLD;
+		// Offered while the thing is held: no switch gates `context_usage`, so some tool of the three is always
+		// offered — the flag rides the same give as the threshold and moves with it.
+		usage.offered = true;
 		const off = use.disabled.value;
 		const tools: readonly HarnessTool[] = [
 			...(off.includes("prune") ? [] : [pruneTool()]),

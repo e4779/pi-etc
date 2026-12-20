@@ -163,7 +163,12 @@ if (p4 && testing && worker && serverApi && contract) {
 			// No reading yet: the first ask's request hook published `undefined` (nothing committed to read), so the
 			// answer says usage is unknown, with the threshold and the line's state beside it.
 			assert.ok(answers[0]!.text.includes("usage unknown"), `no reading yet: ${answers[0]!.text}`);
-			assert.ok(answers[0]!.text.includes("0 projected out"), `nothing projected: ${answers[0]!.text}`);
+			// Word-boundary regex: "0 projected out" is a substring of "10 projected out" (and any bigger count),
+			// so `includes` would pass on a wrong count.
+			assert.ok(
+				/\b0 projected out\b/.test(answers[0]!.text),
+				`nothing projected: ${answers[0]!.text}`,
+			);
 			assert.ok(
 				answers[0]!.text.includes("usage line not shown"),
 				`the line is not shown below the threshold: ${answers[0]!.text}`,
