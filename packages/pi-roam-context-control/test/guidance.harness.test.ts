@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ThingId } from "@earendil-works/p4/v1";
 import type { TestHarness, TestServer } from "@earendil-works/p4/v1/testing";
+// The tool names as pure string data (the same p4-free home `guidance.test.ts` reads): the suite's own names for the
+// three tools, so a drift from the installed names fails these tests.
+import { CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL } from "../tool-names.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -29,7 +32,7 @@ if (p4 && testing && worker && serverApi && contract) {
 	// Bound as consts so the suite body keeps the names the tests were written with.
 	const { BACKGROUND_CONTEXT: context } = p4;
 	const { TEST_MODEL_PROVIDER, owner, testHarness, testServer } = testing;
-	const { fauxAssistantMessage, fauxText } = worker;
+	const { fauxAssistantMessage, fauxText, fauxToolCall } = worker;
 	const { Things, makeThing } = serverApi;
 	const { ContextToolsKind } = contract;
 
@@ -42,6 +45,18 @@ if (p4 && testing && worker && serverApi && contract) {
 	}
 
 	const ok = () => fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" });
+
+	/** The agent's offered tools, by name, as the model would see them (as `mark.harness.test.ts` reads them). */
+	async function toolNames(h: TestHarness): Promise<string[]> {
+		const conversation = await (await h.harness(context)).durable.root(context);
+		const agent = await conversation.agent(context);
+		return agent.tools.map((tool) => tool.name);
+	}
+
+	/** The usage tool's answers in the latest request, in order. */
+	function usageAnswers(h: TestHarness) {
+		return h.results().filter((result) => result.tool === CONTEXT_USAGE_TOOL);
+	}
 
 	/**
 	 * Makes a thing of the kind in the session's workspace with `input` and waits until the worker holds it (as
@@ -113,7 +128,47 @@ if (p4 && testing && worker && serverApi && contract) {
 			assert.ok(text.includes("Context control (this plugin)"), `the pedagogy section is there`);
 			assert.ok(text.includes("mark"), `the mark paragraph is there`);
 			assert.ok(text.includes("prune"), `the prune paragraph is there`);
-			// `context_usage` is Task 4's tool: until it is offered, the switch-adapted pedagogy does not name it.
+			// The usage bullet rides with the tool: `context_usage` is offered by default, so the pedagogy names it.
+			assert.ok(
+				text.includes("call `context_usage`"),
+				`the usage bullet is there while the tool is offered`,
+			);
+		});
+
+		it("offers context_usage, mark and prune below the threshold", async () => {
+			// The seeded thing is held with Use and usage is zero (nothing read yet): all three tools are offered —
+			// the threshold gates the usage line's rendering, never the tools' availability.
+			await (await h.harness(context)).ready(context);
+			const names = await toolNames(h);
+			assert.ok(names.includes(CONTEXT_USAGE_TOOL), `the usage tool is offered; tools: ${names.join(", ")}`);
+			assert.ok(names.includes(MARK_TOOL), `the mark tool is offered; tools: ${names.join(", ")}`);
+			assert.ok(names.includes(PRUNE_TOOL), `the prune tool is offered; tools: ${names.join(", ")}`);
+		});
+
+		it("answers context_usage with the numbers", async () => {
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(CONTEXT_USAGE_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
+			]);
+			const result = await h.ask("go", context);
+			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
+			assert.deepEqual([...h.errors], [], "no host errors");
+			const answers = usageAnswers(h);
+			assert.equal(answers.length, 1, `the usage tool answered once; results: ${JSON.stringify(h.results())}`);
+			assert.ok(!answers[0]!.isError, `the call succeeded: ${answers[0]!.text}`);
+			// The plan's structured-output facts (threshold 0.65, lineShown false, projectedOut 0, tokens null) are
+			// asserted through the text: p4 drops a model-issued call's structuredOutput before the model sees it
+			// ("the model never sees structured output"), so the harness has no other observation channel — and the
+			// text carries the same numbers. Schema conformance of the structured output is the typecheck's job.
+			// No reading yet: the first ask's request hook published `undefined` (nothing committed to read), so the
+			// answer says usage is unknown, with the threshold and the line's state beside it.
+			assert.ok(answers[0]!.text.includes("usage unknown"), `no reading yet: ${answers[0]!.text}`);
+			assert.ok(answers[0]!.text.includes("0 projected out"), `nothing projected: ${answers[0]!.text}`);
+			assert.ok(
+				answers[0]!.text.includes("usage line not shown"),
+				`the line is not shown below the threshold: ${answers[0]!.text}`,
+			);
+			assert.ok(answers[0]!.text.includes("threshold 65%"), `the threshold is named: ${answers[0]!.text}`);
 		});
 
 		it("drops the mark paragraph when the mark switch is off", async () => {

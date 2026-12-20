@@ -8,6 +8,9 @@ import {
 	int,
 	type NativeWatchable,
 	obj,
+	num,
+	union,
+	nul,
 	type Static,
 	until,
 	withTicks,
@@ -27,7 +30,7 @@ import {
 	thingHarness,
 } from "@earendil-works/p4/v1/worker/harness";
 import { CONTEXT_TOOLS_SWITCHES, CONTEXT_USAGE_TOOL, ContextToolsKind } from "./contract.ts";
-import { pedagogyText, usageLine } from "./guidance.ts";
+import { formatUsageAnswer, pedagogyText, usageLine } from "./guidance.ts";
 import { createMarksStore, formatMarked, MARK_DESCRIPTION, MARK_TOOL, type MarksStore } from "./marks.ts";
 import { createUsageState, DEFAULT_METER_THRESHOLD, meterBeforeRequest, type UsageState } from "./meter.ts";
 import { contextControlPlugin } from "./plugin.ts";
@@ -61,7 +64,7 @@ export default defineFacet((_host, self) => {
 	// The entries scans the projection hook works from, one per conversation: tail-cached, and reset when the
 	// conversation's view head changes (a reset or handoff — see `projectionBeforeRequest`).
 	const scans = new Map<ConversationId, Scan>();
-	// The published usage: both `beforeRequest` handlers write it, the sections read it (and Task 4's tool). The
+	// The published usage: both `beforeRequest` handlers write it, the sections and the usage tool read it. The
 	// threshold mirrors the held thing's `meterThreshold`, written on every give of the Use part below.
 	const usage = createUsageState();
 	self.contribute(HarnessPlugins, [
@@ -122,6 +125,9 @@ export default defineFacet((_host, self) => {
 		const tools: readonly HarnessTool[] = [
 			...(off.includes("prune") ? [] : [pruneTool()]),
 			...(off.includes("mark") ? [] : [markTool(marks)]),
+			// No switch gates the usage tool and no threshold gates its offering: it rides the kind while Use is held,
+			// offered below the threshold like mark and prune. The threshold gates the usage line, never the tools.
+			usageTool(usage),
 		];
 		// The switches off as one string in the kind's order, compared with `===`: an exception to the repo's
 		// no-serialized-compare rule (a rare flip; simple), as the context tools' part does. The threshold is
@@ -171,6 +177,75 @@ function markTool(store: MarksStore) {
 			return {
 				output: [{ type: "text", text: formatMarked(marked) }],
 				structuredOutput: { marked },
+			};
+		},
+	});
+}
+
+/** The usage tool's parameters: none — it answers from the published state, there is nothing to ask about. */
+const UsageArgs = obj({});
+
+/** The usage tool's structured output: the numbers behind the usage line, exact rather than `fmt` shorthand. */
+const UsageNumbers = obj({
+	tokens: union([int(), nul()]),
+	contextWindow: union([int(), nul()]),
+	fraction: union([num({ min: 0, max: 1 }), nul()]),
+	projectedOut: int(),
+	threshold: num(),
+	lineShown: bool(),
+});
+
+/**
+ * `context_usage`: the on-demand readout of the same numbers the gated usage line renders, from the usage state both
+ * `beforeRequest` handlers publish — tokens in view (from the last reply, the newest committed reading), the window,
+ * the fraction, the projected-out count, the configured threshold, and whether the usage line is shown for this
+ * reading. No arguments, no switch, never gated on the threshold: like `mark`, direct and `callers: ["model"]`, and
+ * the model's own door to the numbers while the line stays silent.
+ */
+function usageTool(usage: UsageState) {
+	return defineTool({
+		name: CONTEXT_USAGE_TOOL,
+		direct: true,
+		callers: ["model"],
+		description:
+			"Exact context-usage numbers on demand: tokens in view (from the last reply), window size, percent full, " +
+			"projected-out count, the configured threshold, and whether the usage line is shown. Takes no arguments.",
+		parameters: UsageArgs,
+		structuredOutputSchema: UsageNumbers,
+		// Check before Durable's coercion: a scalar such as null must not become the whole argument list.
+		prepareArguments(args) {
+			if (checkValue(UsageArgs, args) !== undefined)
+				throw new Error("The usage tool takes no arguments; call it with an empty object.");
+			return args as Static<typeof UsageArgs>;
+		},
+		// Reading published state, no write: an interrupted call may rerun on recovery and answer the same numbers.
+		replay: "safe",
+		execute: async (_args, api) => {
+			const reading = usage.readings.get(api.conversationId);
+			const projectedOut = usage.projected.get(api.conversationId) ?? 0;
+			const fraction = reading === undefined ? undefined : reading.tokens / reading.contextWindow;
+			const lineShown = fraction !== undefined && fraction >= usage.threshold;
+			return {
+				output: [
+					{
+						type: "text",
+						text: formatUsageAnswer({
+							tokens: reading?.tokens,
+							contextWindow: reading?.contextWindow,
+							threshold: usage.threshold,
+							projectedOut,
+							lineShown,
+						}),
+					},
+				],
+				structuredOutput: {
+					tokens: reading?.tokens ?? null,
+					contextWindow: reading?.contextWindow ?? null,
+					fraction: fraction ?? null,
+					projectedOut,
+					threshold: usage.threshold,
+					lineShown,
+				},
 			};
 		},
 	});
