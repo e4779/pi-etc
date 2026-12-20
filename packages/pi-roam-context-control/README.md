@@ -166,6 +166,25 @@ the kind unconditionally, and the switches gate only `prune` and `mark`. The
 version-3 meter threshold (`meterThreshold`, set through `setMeterThreshold`)
 lives beside the switches and is not switch-gated either.
 
+## The compaction door
+
+The plugin also owns the session's compaction reserve, through two more fields on the tools kind
+(version 4), settable individually or together in one `setCompaction` call, or at make time; things made
+before version 4 read the defaults:
+
+- `compactionKeepFraction` — the fraction of the model's context window the reserve takes:
+validated 0..0.5, default 0.05.
+- `compactionReserveOverrides` — a map keyed by the exact `"provider/modelId"` pair, valued in absolute
+tokens, applied verbatim per model.
+
+The reserve for a request's model is decided in one order and no other: a listed override wins verbatim,
+before any clamping; otherwise the reserve is `clamp(round(window * fraction), 8192, round(window * 0.5))`;
+and when the window is unknown or non-positive the fallback is `16384` — Durable's default, never a guess.
+
+The worker contributes the whole compaction settings object to the harness: this reserve beside Durable's
+other fields copied verbatim — `enabled: true`, `keepRecentTokens: 20000`, `backgroundTokens: 32768`.
+They are never derived, never tuned.
+
 ## Install
 
 ```
