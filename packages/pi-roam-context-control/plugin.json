@@ -3,5 +3,5 @@
 	"name": "e4779.context-control",
 	"version": "0.1.0",
 	"title": "Context control",
-	"description": "Shows the model its own context usage and lets it curate what its requests see: one request-only usage line per request, a switchable prune tool for the hard cut at task boundaries, and a switchable mark tool that projects marked entries out of its requests while the transcript stays intact and recallable."
+	"description": "Shows the model its own context usage and lets it curate what its requests see: a usage advisory gated on a configured threshold (default 65%), a system-prompt section that teaches the plugin, an on-demand context_usage tool, a switchable prune tool for the hard cut at task boundaries, and a switchable mark tool that projects marked entries out of its requests while the transcript stays intact and recallable."
 }

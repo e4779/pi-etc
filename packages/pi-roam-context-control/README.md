@@ -1,41 +1,64 @@
 # Context control
 
 `@earendil-works/pi-roam-context-control` — a Pi Roam plugin that shows the model its own context usage and lets it
-curate what its requests see: prune its own context at a task boundary it names, or mark entries for discard and have
-them projected out of its requests.
+curate what its requests see: prune its own context at a task boundary it names, mark entries for discard and have
+them projected out of its requests, or call `context_usage` for the exact numbers on demand.
+
+Usage stays out of the way while the window is free. The advisory appears only once the window
+crosses a configured threshold (default 65%):
 
 ```
-[context] 41.2k / 200.0k tokens (20.6%) · from the last reply; newest tool
-results may not be counted.
+[context-control] usage at 71.2% of the window (142.4k / 200.0k tokens): consider mark on dead zones now, or prune
+at the next boundary; call context_usage for exact numbers.
 ```
 
-Right after a compaction, or before the first reply, the line says usage is
-unknown:
+Below the threshold the silence is deliberate — the model sees no usage numbers in its request,
+and it is not missing anything. A system-prompt section teaches the plugin itself regardless of
+usage.
 
-```
-[context] usage unknown (just compacted or no reply yet).
-```
+## The threshold meter and the guidance sections
 
-## The meter
+The reading is the token usage of the newest committed reply against the model's context window:
+tokens are `input + cache read + cache write`. The reading is the newest committed assistant
+message, so treat the number as a slight lower bound rather than an exact total — the very newest
+tool results may not be counted yet. Right after a compaction, or before the first reply, there is
+no reading; the meter publishes nothing and the usage line stays away.
 
-The line reads `used / window (percent)`: the token usage of the newest committed
-reply against the model's context window. Tokens are `input + cache read +
-cache write`.
+The usage line is gated on the threshold, default 65% (the boundary is inclusive). The threshold
+is the tools kind's version-3 field `meterThreshold` (validated 0..1): set it through the kind's
+`setMeterThreshold` method, or at make time; things made before version 3 never wrote one and read
+the default. A threshold change takes effect from the next request.
 
-The reading is the newest committed assistant message, hence "from the last
-reply": the very newest tool results may not be counted yet, so treat the number
-as a slight lower bound rather than an exact total. Right after a compaction, or
-before the first reply, there is no reading to report and the line says usage is
-unknown.
+The plugin renders two system-prompt sections, kept separate so the stable text stays cacheable
+while the numbers move:
 
-The line rides a `beforeRequest` hook: request-only — never written to the
-transcript, and the cached prompt prefix is untouched.
+- `context-control` — the pedagogy: a short guide to the plugin's own tools. It adapts to the
+tools actually offered: a switched-off tool's paragraph is gone, and the section itself is absent
+when none of mark, prune and `context_usage` is offered.
+- `context-control-usage` — the gated usage line above: rendered only while one of the context
+tools is offered, and absent below the threshold.
+
+The sections render in the prepare phase, before the request hooks publish the reading, so the
+usage section reflects the reading the previous request published — "from the last reply"
+semantics, accepted.
+
+The meter's `beforeRequest` hook tail-appends the same advisory to the request when it fires —
+request-only, never committed to the transcript — and the red-zone warning rides the same hook.
+
+## The context_usage tool
+
+`e4779__context_control__tools__context_usage` — the on-demand path to the exact numbers, with no
+arguments. It answers with the tokens in view (from the last reply, or "unknown"), the window,
+the percent full, the projected-out count, the configured threshold, and whether the usage line is
+shown; its structured output carries the same numbers (`tokens`, `contextWindow`, `fraction`,
+`projectedOut`, `threshold`, `lineShown`). It is offered beside `prune` and `mark` whenever the
+kind is held with Use — available below the threshold like both of them, and never gated on it.
 
 ## The red-zone warning
 
 When usage enters the warning zone — within 64k tokens of the forced-compaction
 threshold (`contextWindow - reserveTokens`; the margin clamps to half the free
-space on small windows) — the same note grows a second line:
+space on small windows) — the meter's request note carries the warning line:
 
 ```
 ⚠ [context-control] ~61.3k tokens left before forced compaction (threshold
@@ -44,7 +67,9 @@ handoff.
 ```
 
 Past the threshold the wording gets louder. The warning is suppressed when
-compaction is off or usage is unknown.
+compaction is off or usage is unknown. It is independent of the usage gate: below
+the usage threshold the warning rides alone, and when both fire the advisory leads
+and the warning is last.
 
 Two stated limits, the same ones the pi-side extension accepts:
 
@@ -129,7 +154,10 @@ overrides it. One switch per tool, `prune` and `mark` (both default on), beside
 the kind's `manage`: Settings shows the kind under "Agent tools", one row per
 switch; a flip applies
 from the next request, and a call the model emitted before the harness dropped a
-switched-off tool is refused.
+switched-off tool is refused. `context_usage` has no switch of its own — it rides
+the kind unconditionally, and the switches gate only `prune` and `mark`. The
+version-3 meter threshold (`meterThreshold`, set through `setMeterThreshold`)
+lives beside the switches and is not switch-gated either.
 
 ## Install
 
@@ -155,5 +183,7 @@ node --disable-warning=ExperimentalWarning \
   --test "test/*.test.ts"
 ```
 
-The unit suites (`prune.test.ts`, `meter.test.ts`, `marks.test.ts`, `projection.test.ts`) need no p4 at runtime
-and run on a clean checkout; the harness suites (`*.harness.test.ts`) skip themselves when p4 is not linked.
+The unit suites (`prune.test.ts`, `meter.test.ts`, `marks.test.ts`, `projection.test.ts`,
+`guidance.test.ts`) need no p4 at runtime and run on a clean checkout; the harness suites
+(`*.harness.test.ts`) and the kind-server suite (`threshold.test.ts`) skip themselves when p4 is
+not linked.
