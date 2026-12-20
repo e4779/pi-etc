@@ -1,5 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, Cursor, HookApi, Message } from "@earendil-works/p4/v1/worker";
+import { usageLine } from "./guidance.ts";
+import type { ConversationKey } from "./marks.ts";
 import { PRUNE_TOOL } from "./prune.ts";
 
 export type MeterReading = { tokens: number; contextWindow: number } | undefined;
@@ -21,10 +23,27 @@ export function fmt(n: number): string {
 	return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 }
 
-export function formatMeter(reading: MeterReading): string {
-	if (!reading) return "[context] usage unknown (just compacted or no reply yet).";
-	const percent = (reading.tokens / reading.contextWindow) * 100;
-	return `[context] ${fmt(reading.tokens)} / ${fmt(reading.contextWindow)} tokens (${percent.toFixed(1)}%) · from the last reply; newest tool results may not be counted.`;
+/**
+ * The threshold a thing reads until it writes one: the usage line appears at/above it. It lives here — the p4-free
+ * module the meter's own tests run against — and `contract.ts` re-exports it beside the threshold's schema.
+ */
+export const DEFAULT_METER_THRESHOLD = 0.65;
+
+/**
+ * The worker's published usage, one facet-closure object both `beforeRequest` handlers write and the sections (and,
+ * on demand, the usage tool) read: `threshold` mirrors the held thing's `meterThreshold` (the Use part writes it on
+ * every give), `readings` the newest per-conversation meter reading, `projected` the per-conversation projected-out
+ * count. No persistence: a restart empties it and the next request republishes.
+ */
+export type UsageState = {
+	threshold: number;
+	readings: Map<ConversationKey, MeterReading>;
+	projected: Map<ConversationKey, number>;
+};
+
+/** A fresh usage state: the default threshold, nothing read or projected yet. */
+export function createUsageState(): UsageState {
+	return { threshold: DEFAULT_METER_THRESHOLD, readings: new Map(), projected: new Map() };
 }
 
 /**
@@ -125,26 +144,29 @@ async function resolvedCompaction(api: HookApi, context: Context): Promise<Resol
 }
 
 /**
- * Tail-append the meter line to this request's messages — request-only, never a prompt section (a
- * changing section would drop the prompt cache), and nothing here is written to the transcript. In the red zone the
- * line grows the warning under it, one message either way.
+ * The meter's `beforeRequest` handler over one shared `UsageState`: publishes the conversation's reading, then
+ * tail-appends the gated usage advisory (only at/above the threshold — silence by design below it) and/or the
+ * red-zone warning, the advisory first when both fire. Request-only, never a prompt section, and nothing here is
+ * written to the transcript; the unchanged list when nothing appends.
  */
-export async function meterBeforeRequest(
+export function meterBeforeRequest(
+	usage: UsageState,
+): (
 	request: { readonly messages: readonly Message[] },
 	api: HookApi,
 	context: Context,
-): Promise<{ readonly messages: readonly Message[] }> {
-	const reading = await latestReading(api, context);
-	const line = formatMeter(reading);
-	const warning = buildWarningNote(reading, await resolvedCompaction(api, context));
-	return {
-		messages: [
-			...request.messages,
-			{
-				role: "user",
-				content: [{ type: "text", text: warning === null ? line : `${line}\n${warning}` }],
-				timestamp: Date.now(),
-			},
-		],
+) => Promise<{ readonly messages: readonly Message[] }> {
+	return async (request, api, context) => {
+		const reading = await latestReading(api, context);
+		usage.readings.set(api.conversationId, reading);
+		const line = usageLine(reading, usage.threshold);
+		const warning = buildWarningNote(reading, await resolvedCompaction(api, context));
+		const appended: Message[] = [];
+		if (line !== undefined)
+			appended.push({ role: "user", content: [{ type: "text", text: line }], timestamp: Date.now() });
+		if (warning !== null)
+			appended.push({ role: "user", content: [{ type: "text", text: warning }], timestamp: Date.now() });
+		if (appended.length === 0) return { messages: request.messages };
+		return { messages: [...request.messages, ...appended] };
 	};
 }

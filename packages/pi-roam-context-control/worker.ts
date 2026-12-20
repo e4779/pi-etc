@@ -14,8 +14,9 @@ import {
 } from "@earendil-works/p4/v1";
 import { MANAGE, switchOf } from "@earendil-works/p4/v1/harness";
 import type { ConversationId, Cursor, EntryId, HookApi, Message } from "@earendil-works/p4/v1/worker";
-import { defineExtension, GenerationTask, hook } from "@earendil-works/p4/v1/worker";
+import { defineExtension, GenerationTask, hook, section } from "@earendil-works/p4/v1/worker";
 import {
+	againAll,
 	againWhen,
 	defineTool,
 	HarnessPlugins,
@@ -25,17 +26,23 @@ import {
 	switchesTools,
 	thingHarness,
 } from "@earendil-works/p4/v1/worker/harness";
-import { CONTEXT_TOOLS_SWITCHES, ContextToolsKind } from "./contract.ts";
+import { CONTEXT_TOOLS_SWITCHES, CONTEXT_USAGE_TOOL, ContextToolsKind } from "./contract.ts";
+import { pedagogyText, usageLine } from "./guidance.ts";
 import { createMarksStore, formatMarked, MARK_DESCRIPTION, MARK_TOOL, type MarksStore } from "./marks.ts";
-import { meterBeforeRequest } from "./meter.ts";
+import { createUsageState, DEFAULT_METER_THRESHOLD, meterBeforeRequest, type UsageState } from "./meter.ts";
 import { contextControlPlugin } from "./plugin.ts";
 import { buildKeyMap, projectMessages } from "./projection.ts";
+import { PRUNE_TOOL } from "./prune.ts";
 import { pruneTool } from "./prune-tool.ts";
 import { buildVisibilityLine } from "./visibility.ts";
 
 /** The switches of a held thing's reference read with Use: `disabled`, as the kind gives it (TypeScript can't follow
- *  it through the generic kind, as the harness's own `switchedTools` reads it). */
-type Use = { readonly disabled: NativeWatchable<readonly string[]> };
+ *  it through the generic kind, as the harness's own `switchedTools` reads it). `meterThreshold` comes with version
+ *  3: a version-1/2 holder's tick may not give it, and the worker falls back to the default. */
+type Use = {
+	readonly disabled: NativeWatchable<readonly string[]>;
+	readonly meterThreshold?: NativeWatchable<number>;
+};
 
 /** The mark tool's parameters: the entry ids to mark or unmark, and which way. */
 const MarkArgs = obj({
@@ -54,17 +61,35 @@ export default defineFacet((_host, self) => {
 	// The entries scans the projection hook works from, one per conversation: tail-cached, and reset when the
 	// conversation's view head changes (a reset or handoff — see `projectionBeforeRequest`).
 	const scans = new Map<ConversationId, Scan>();
+	// The published usage: both `beforeRequest` handlers write it, the sections read it (and Task 4's tool). The
+	// threshold mirrors the held thing's `meterThreshold`, written on every give of the Use part below.
+	const usage = createUsageState();
 	self.contribute(HarnessPlugins, [
 		defineExtension({
 			name: contextControlPlugin.id("meter"),
+			sections: [
+				// The pedagogy: stable per the tools actually offered (an off switch is never mentioned), so it stays
+				// cacheable while the numbers move in the second section.
+				section("context-control", (input) => pedagogyText(input.agent.tools.map((tool) => tool.name))),
+				// The gated usage line: rendered only while one of the context tools is offered, and silent below the
+				// threshold. Sections render in the prepare phase, before the request hooks publish: the reading this
+				// shows is the previous request's — "from the last reply" semantics, accepted.
+				section("context-control-usage", (input) => {
+					const offered = input.agent.tools.some((tool) =>
+						[MARK_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL].includes(tool.name),
+					);
+					if (!offered) return undefined;
+					return usageLine(usage.readings.get(input.conversationId), usage.threshold);
+				}),
+			],
 			hooks: [
 				// The projection handler runs before the meter handler: the meter reads the projected list, and both
 				// lines coexist in one request.
 				hook(GenerationTask, {
-					beforeRequest: projectionBeforeRequest(marks, scans),
+					beforeRequest: projectionBeforeRequest(marks, scans, usage),
 				}),
 				hook(GenerationTask, {
-					beforeRequest: meterBeforeRequest,
+					beforeRequest: meterBeforeRequest(usage),
 				}),
 			],
 		}),
@@ -72,8 +97,10 @@ export default defineFacet((_host, self) => {
 	// The kind's own tools (make, config, switch) for the agents at Admin, where its thing is in effect.
 	switchesTools(self, ContextToolsKind, {
 		description:
-			"Context control tools: the model's own context meter, a prune it calls at a task boundary to cut its " +
-			"context with a handoff note, and a mark it uses to curate which entries leave its requests.",
+			"Context control tools: a prune it calls at a task boundary to cut its context with a handoff note, a " +
+			"mark it uses to curate which entries leave its requests, and a context_usage it calls for exact usage " +
+			"numbers; a system-prompt section teaches the plugin, and a usage line appears at/above the configured " +
+			"threshold.",
 		names: CONTEXT_TOOLS_SWITCHES,
 		seed: "Context control",
 	});
@@ -88,19 +115,28 @@ export default defineFacet((_host, self) => {
 		nearestNow = nearest?.thing;
 		const use = nearest === undefined ? undefined : (withTicks(nearest.ref, "use") as Use | undefined);
 		if (nearest === undefined || use === undefined) return {};
+		// The sections and the tool read the threshold from the state: mirror the held thing's value here, falling
+		// back to the default for a holder whose tick does not give it (a version-1/2 thing).
+		usage.threshold = use.meterThreshold?.value ?? DEFAULT_METER_THRESHOLD;
 		const off = use.disabled.value;
 		const tools: readonly HarnessTool[] = [
 			...(off.includes("prune") ? [] : [pruneTool()]),
 			...(off.includes("mark") ? [] : [markTool(marks)]),
 		];
+		// The switches off as one string in the kind's order, compared with `===`: an exception to the repo's
+		// no-serialized-compare rule (a rare flip; simple), as the context tools' part does. The threshold is
+		// followed too: a change re-gives the part, so the state's threshold moves with the thing's value and takes
+		// effect from the next request's sections.
+		const agains = [
+			againWhen([use.disabled], (now) =>
+				[...CONTEXT_TOOLS_SWITCHES, MANAGE].filter((name) => now.includes(name)).join(","),
+			),
+		];
+		if (use.meterThreshold !== undefined) agains.push(againWhen([use.meterThreshold], (threshold) => threshold));
 		return {
 			tools: tools.map((tool) => guarded(tool, nearest, inEffect)),
 			...managedPart(off),
-			// The switches off as one string in the kind's order, compared with `===`: an exception to the repo's
-			// no-serialized-compare rule (a rare flip; simple), as the context tools' part does.
-			again: againWhen([use.disabled], (now) =>
-				[...CONTEXT_TOOLS_SWITCHES, MANAGE].filter((name) => now.includes(name)).join(","),
-			),
+			again: againAll(...agains),
 		};
 	});
 });
@@ -275,6 +311,7 @@ function note(text: string): Message {
 function projectionBeforeRequest(
 	marks: MarksStore,
 	scans: Map<ConversationId, Scan>,
+	usage: UsageState,
 ): (
 	request: { readonly messages: readonly Message[] },
 	api: HookApi,
@@ -299,6 +336,9 @@ function projectionBeforeRequest(
 		// context starts clean — the old conversation's marks go with the context they curated.
 		if (seen !== undefined && seenHead !== scan.headId) marks.clear(conversationId);
 		const result = projectMessages(request, scan.keyMap, marks.snapshot(conversationId), scan.entryKinds);
+		// The projected-out count, published for the usage state's readers (the usage tool): zero on a refusal,
+		// where nothing is projected. The only addition to this handler — the projection itself is unchanged.
+		usage.projected.set(conversationId, result.refused !== undefined ? 0 : result.projected);
 		if (result.refused !== undefined) {
 			// The list stays unprojected; the model sees why, through the only channel a hook has.
 			return { messages: [...request.messages, note(result.refused)] };

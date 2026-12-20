@@ -148,7 +148,7 @@ if (p4 && testing && worker && serverApi && contract) {
 			}
 		});
 
-		it("projects a marked entry out of the live request: drops, visibility line, meter line after it", async () => {
+		it("projects a marked entry out of the live request: drops, visibility line, nothing usage-related after it", async () => {
 			// Round 1: one closed exchange — a user message and an assistant text entry, the fat to project.
 			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
 			const first = await h.ask("hi", context);
@@ -188,17 +188,21 @@ if (p4 && testing && worker && serverApi && contract) {
 				`the count comes from the messages actually projected; line: ${visibility.text}`,
 			);
 
-			// The meter line survives after it: the projection handler runs before the meter handler, both in one list.
-			const meterAt = last.findIndex((message) => /^\[context\] .* tokens /.test(message.text));
-			const visibilityAt = last.indexOf(visibility);
-			assert.ok(meterAt >= 0, `the meter line is there; texts: ${JSON.stringify(texts)}`);
+			// Nothing usage-related follows: the meter hook runs after the projection handler, but the always-on line
+			// is gone — below the threshold the usage advisory appends nothing (silence by design), and the faux
+			// provider's all-zero usage keeps the reading unknown.
 			assert.ok(
-				meterAt > visibilityAt,
-				`the meter line follows the visibility line; meter at ${meterAt}, line at ${visibilityAt}`,
+				!texts.some((text) => text.includes("[context]") || text.includes("usage at")),
+				`no usage line below the threshold; texts: ${JSON.stringify(texts)}`,
+			);
+			assert.equal(
+				last[last.length - 1],
+				visibility,
+				`the visibility line is the tail; texts: ${JSON.stringify(texts)}`,
 			);
 		});
 
-		it("with no marks the request carries no visibility line and equals the unprojected list plus the meter line", async () => {
+		it("with no marks the request carries no visibility line and equals the unprojected list", async () => {
 			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
 			await h.ask("hi", context);
 			h.respond([fauxAssistantMessage([fauxText("done")], { stopReason: "stop" })]);
@@ -214,8 +218,9 @@ if (p4 && testing && worker && serverApi && contract) {
 				`no visibility line without marks; texts: ${JSON.stringify(texts)}`,
 			);
 			// The unprojected list: the whole conversation stays in the request — every earlier message present,
-			// nothing dropped — with the meter line alone at the tail. The request that answers this very run cannot
-			// carry the answer itself, so the known conversation texts are checked, not a count.
+			// nothing dropped, and no usage line at the tail: the always-on meter line is gone, and below the
+			// threshold the gated advisory appends nothing. The request that answers this very run cannot carry the
+			// answer itself, so the known conversation texts are checked, not a count.
 			for (const wanted of ["hi", "ok", "again"]) {
 				assert.ok(
 					texts.some((text) => text.endsWith(wanted)),
@@ -223,8 +228,8 @@ if (p4 && testing && worker && serverApi && contract) {
 				);
 			}
 			assert.ok(
-				/^\[context\] .* tokens /.test(last[last.length - 1]!.text),
-				`the meter line leads the tail; last: ${last[last.length - 1]!.text}`,
+				!texts.some((text) => text.includes("[context]") || text.includes("usage at")),
+				`no usage line below the threshold; texts: ${JSON.stringify(texts)}`,
 			);
 		});
 

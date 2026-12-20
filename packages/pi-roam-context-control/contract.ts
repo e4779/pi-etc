@@ -42,8 +42,11 @@ export const ContextToolsKindV2 = ContextToolsKindV1.evolve(
 /** The meter fill threshold: a fraction of the context window, 0..1. */
 export const MeterThreshold = num({ min: 0, max: 1 });
 
-/** The threshold a thing reads until it writes one: the usage line appears at/above it. */
-export const DEFAULT_METER_THRESHOLD = 0.65;
+// The threshold's default lives in the p4-free `meter.ts` (the meter's own state starts from it); re-exported here
+// so importers of the contract keep finding it beside the schema.
+import { DEFAULT_METER_THRESHOLD } from "./meter.ts";
+
+export { DEFAULT_METER_THRESHOLD };
 
 // The on-demand usage tool's name lives in the shared p4-free `tool-names.ts`; re-exported here so importers of the
 // contract keep finding it beside it (this module imports p4 at runtime; the name must not force that on them).
