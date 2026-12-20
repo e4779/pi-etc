@@ -1,0 +1,238 @@
+// Unit tests of the pure projection function: whole-group drops inside a run, the spec's hard guards (head marker,
+// reset note, system messages, the last user message, the trailing group, tool-set signals), stale keys ignored, and
+// malformed ranges refused whole. Pure data, no p4 at runtime — type-only imports, as `marks.test.ts`'s are.
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { AssistantMessage, Message, ToolResultMessage, UserMessage } from "@earendil-works/p4/v1/worker";
+import { buildKeyMap, projectMessages } from "../projection.ts";
+
+/** A user message fixture. */
+function user(timestamp: number, text = "user"): UserMessage {
+	return { role: "user", content: text, timestamp };
+}
+
+/** A tool-result fixture, paired with a call id. */
+function result(timestamp: number, toolCallId: string): ToolResultMessage {
+	return { role: "toolResult", toolCallId, toolName: "t", content: [], isError: false, timestamp };
+}
+
+/** The zero usage every assistant fixture carries. */
+const NO_USAGE = {
+	input: 0,
+	output: 0,
+	cacheRead: 0,
+	cacheWrite: 0,
+	totalTokens: 0,
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
+
+/** The common shape of an assistant fixture. */
+function assistantBase(
+	timestamp: number,
+): Pick<AssistantMessage, "api" | "provider" | "model" | "usage" | "stopReason" | "timestamp"> {
+	return { api: "openai-completions", provider: "test", model: "m", usage: NO_USAGE, stopReason: "stop", timestamp };
+}
+
+/** A text-only assistant fixture. */
+function assistantText(timestamp: number, text = "assistant"): AssistantMessage {
+	return { role: "assistant", content: [{ type: "text", text }], ...assistantBase(timestamp) };
+}
+
+/** An assistant fixture calling the given call ids. */
+function assistantCalls(timestamp: number, ids: readonly string[]): AssistantMessage {
+	return {
+		role: "assistant",
+		content: ids.map((id) => ({ type: "toolCall", id, name: "t", arguments: {} })),
+		...assistantBase(timestamp),
+	};
+}
+
+it("builds one structural key per message, role:timestamp to entry id", () => {
+	const a1 = assistantCalls(2, ["c1"]);
+	const r1 = result(3, "c1");
+	const u = user(1);
+	const keyMap = buildKeyMap([
+		{ id: 7, kind: "user", model: [u] },
+		{ id: 8, kind: "assistant", model: [a1, r1] },
+	]);
+	assert.equal(keyMap.get("user:1"), 7);
+	assert.equal(keyMap.get("assistant:2"), 8);
+	assert.equal(keyMap.get("toolResult:3"), 8);
+});
+
+// A seven-message run for the guard tests: U, A1(c1), r1, A2, U2 (last user), A3(c2), r3 (trailing group).
+function runFixtures() {
+	const u = user(1);
+	const a1 = assistantCalls(2, ["c1"]);
+	const r1 = result(3, "c1");
+	const a2 = assistantText(4);
+	const u2 = user(5);
+	const a3 = assistantCalls(6, ["c2"]);
+	const r3 = result(7, "c2");
+	const messages: readonly Message[] = [u, a1, r1, a2, u2, a3, r3];
+	const entries = [
+		{ id: 11, kind: "user", model: [u] },
+		{ id: 12, kind: "assistant", model: [a1, r1] },
+		{ id: 13, kind: "assistant", model: [a2] },
+		{ id: 14, kind: "user", model: [u2] },
+		{ id: 15, kind: "assistant", model: [a3, r3] },
+	];
+	return { u, a1, r1, a2, u2, a3, r3, messages, entries, keyMap: buildKeyMap(entries) };
+}
+
+it("drops a marked whole group inside a run, keeping the trailing group and the last user message", () => {
+	// The run's fat: entry 12 carries the assistant-with-calls plus its tool result — one group. The trailing group
+	// (A3 + r3) and the last user message (U2) stay, per the spec's boundary guards.
+	const u = user(1);
+	const a1 = assistantCalls(2, ["c1"]);
+	const r1 = result(3, "c1");
+	const a2 = assistantText(4);
+	const u2 = user(5);
+	const a3 = assistantCalls(6, ["c2"]);
+	const r3 = result(7, "c2");
+	const entries = [
+		{ id: 11, kind: "user", model: [u] },
+		{ id: 12, kind: "assistant", model: [a1, r1] },
+		{ id: 13, kind: "assistant", model: [a2] },
+		{ id: 14, kind: "user", model: [u2] },
+		{ id: 15, kind: "assistant", model: [a3, r3] },
+	];
+	const messages: readonly Message[] = [u, a1, r1, a2, u2, a3, r3];
+	const out = projectMessages({ messages }, buildKeyMap(entries), new Set([12]));
+	assert.equal(out.refused, undefined);
+	assert.equal(out.projected, 2, "the group's two messages left");
+	assert.deepEqual(out.messages, [u, a2, u2, a3, r3], "exactly A1 and r1 dropped, the rest kept in order");
+});
+
+it("with no marks, the request comes back untouched", () => {
+	const { messages, keyMap } = runFixtures();
+	const out = projectMessages({ messages }, keyMap, new Set());
+	assert.equal(out.projected, 0);
+	assert.equal(out.refused, undefined);
+	assert.equal(out.messages, messages, "the very same list");
+});
+
+it("the head marker entry survives a mark on it", () => {
+	// The previous summary (kind `pi.compaction`) is the context's head: never projected.
+	const summary = user(0, "previous summary");
+	const { messages, entries } = runFixtures();
+	const head = { id: 99, kind: "pi.compaction", model: [summary] };
+	const out = projectMessages(
+		{ messages: [summary, ...messages] },
+		buildKeyMap([head, ...entries]),
+		new Set([99]),
+		new Map([[99, "pi.compaction"]]),
+	);
+	assert.equal(out.refused, undefined, "a mark on a guard is ignored, never fatal");
+	assert.equal(out.projected, 0);
+	assert.ok(out.messages.includes(summary));
+});
+
+it("the reset note survives a mark on it", () => {
+	// The handoff/reset note (kind `pi.reset`) is the first message of the current context: never projected.
+	const note = user(0, "handoff note");
+	const { messages, entries } = runFixtures();
+	const head = { id: 98, kind: "pi.reset", model: [note] };
+	const out = projectMessages(
+		{ messages: [note, ...messages] },
+		buildKeyMap([head, ...entries]),
+		new Set([98]),
+		new Map([[98, "pi.reset"]]),
+	);
+	assert.equal(out.refused, undefined, "a mark on a guard is ignored, never fatal");
+	assert.equal(out.projected, 0);
+	assert.ok(out.messages.includes(note));
+});
+
+it("every system message survives a mark on it", () => {
+	// More than one system message can sit in the list; dropping one would show a stale section or tool set.
+	const sys: Message = { role: "system", content: "extra instructions", timestamp: 0 };
+	const { messages, entries } = runFixtures();
+	const head = { id: 97, kind: "system", model: [sys] };
+	const out = projectMessages({ messages: [sys, ...messages] }, buildKeyMap([head, ...entries]), new Set([97]));
+	assert.equal(out.refused, undefined, "a mark on a guard is ignored, never fatal");
+	assert.equal(out.projected, 0);
+	assert.ok(out.messages.includes(sys));
+});
+
+it("the last user message survives a mark on it", () => {
+	const { messages, keyMap } = runFixtures();
+	const out = projectMessages({ messages }, keyMap, new Set([14]));
+	assert.equal(out.refused, undefined, "a mark on a guard is ignored, never fatal");
+	assert.equal(out.projected, 0);
+});
+
+it("the trailing group survives a mark on it", () => {
+	// The current turn's group (A3 + r3) is the list's tail: never projected, inside a run or not.
+	const { messages, keyMap } = runFixtures();
+	const out = projectMessages({ messages }, keyMap, new Set([15]));
+	assert.equal(out.refused, undefined, "a mark on a guard is ignored, never fatal");
+	assert.equal(out.projected, 0);
+});
+
+it("an assistant message carrying toolsAdded survives a mark on it", () => {
+	// Tool-set signals are never projected, whatever role carries them.
+	const flagged = { ...assistantText(2), toolsAdded: [] } as AssistantMessage;
+	const { messages } = runFixtures();
+	const entries = [{ id: 20, kind: "assistant", model: [flagged] }];
+	// The flagged message takes a1's place (same timestamp would collide the structural keys).
+	const list: readonly Message[] = [messages[0], flagged, ...messages.slice(2)];
+	const out = projectMessages({ messages: list }, buildKeyMap(entries), new Set([20]));
+	assert.equal(out.refused, undefined, "a mark on a guard is ignored, never fatal");
+	assert.equal(out.projected, 0);
+	assert.ok(out.messages.includes(flagged));
+});
+
+it("an assistant message carrying toolsRemoved survives a mark on it", () => {
+	const flagged = { ...assistantText(2), toolsRemoved: [] } as AssistantMessage;
+	const { messages } = runFixtures();
+	const entries = [{ id: 21, kind: "assistant", model: [flagged] }];
+	const list: readonly Message[] = [messages[0], flagged, ...messages.slice(2)];
+	const out = projectMessages({ messages: list }, buildKeyMap(entries), new Set([21]));
+	assert.equal(out.refused, undefined, "a mark on a guard is ignored, never fatal");
+	assert.equal(out.projected, 0);
+	assert.ok(out.messages.includes(flagged));
+});
+
+it("a stale key is ignored, not fatal", () => {
+	// Edits replaced the messages or the entry fell out of the log: the mark resolves to nothing.
+	const { messages, keyMap } = runFixtures();
+	const out = projectMessages({ messages }, keyMap, new Set([12, 999]));
+	assert.equal(out.refused, undefined);
+	assert.equal(out.projected, 2, "the live mark still projects");
+});
+
+it("a mark that cuts mid-group is refused whole, messages unchanged", () => {
+	// The assistant and its tool result sit in separate entries; marking only the assistant's would cut the pair.
+	const { u, a1, r1, a2, u2, a3, r3 } = runFixtures();
+	const messages: readonly Message[] = [u, a1, r1, a2, u2, a3, r3];
+	const entries = [
+		{ id: 31, kind: "user", model: [u] },
+		{ id: 32, kind: "assistant", model: [a1] },
+		{ id: 33, kind: "toolResult", model: [r1] },
+		{ id: 34, kind: "assistant", model: [a2] },
+		{ id: 35, kind: "user", model: [u2] },
+		{ id: 36, kind: "assistant", model: [a3, r3] },
+	];
+	const out = projectMessages({ messages }, buildKeyMap(entries), new Set([32]));
+	assert.notEqual(out.refused, undefined, "the refusal carries a model-visible diagnostic");
+	assert.equal(out.projected, 0);
+	assert.equal(out.messages, messages, "never partially applied");
+});
+
+it("a projection that would end on an assistant message is refused whole", () => {
+	// Two text-only assistants in a row (a retry's shape): dropping the first leaves the list ending in an assistant.
+	const u = user(1);
+	const a1 = assistantText(2);
+	const a2 = assistantText(3);
+	const messages: readonly Message[] = [u, a1, a2];
+	const entries = [
+		{ id: 41, kind: "user", model: [u] },
+		{ id: 42, kind: "assistant", model: [a1] },
+		{ id: 43, kind: "assistant", model: [a2] },
+	];
+	const out = projectMessages({ messages }, buildKeyMap(entries), new Set([42]));
+	assert.notEqual(out.refused, undefined);
+	assert.equal(out.projected, 0);
+	assert.equal(out.messages, messages, "never partially applied");
+});
