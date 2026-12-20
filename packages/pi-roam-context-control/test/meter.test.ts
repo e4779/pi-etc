@@ -129,6 +129,20 @@ it("still appends the red-zone warning when it fires below the threshold", async
 	assert.ok(!text.includes("usage at"), `no usage advisory below the threshold: ${text}`);
 });
 
+it("appends nothing below the threshold when offered", async () => {
+	// The tail threshold gate with tools offered: 20000/128000 is below 0.65, so silence by design even though a
+	// worker holding a thing would append; the reading still publishes for the sections and the tool.
+	const usage = createUsageState();
+	usage.offered = true;
+	const hook = meterBeforeRequest(usage);
+	const { api } = fakeApi([assistantEntry(1, { input: 20000, cacheRead: 0, cacheWrite: 0 })], 128000, {
+		enabled: false,
+	});
+	const result = await hook({ messages: baseMessages }, api, ctx);
+	assert.equal(result.messages.length, baseMessages.length, "nothing appends below the threshold");
+	assert.equal(usage.readings.size, 1, "the reading publishes anyway");
+});
+
 it("appends nothing usage-related while nothing is offered, however low the threshold", async () => {
 	// The stale-threshold pin: a threshold mirrored while a thing was held stays in the state after the thing is
 	// released, and the meter must not append the advisory it would satisfy — the usage section suppresses while
