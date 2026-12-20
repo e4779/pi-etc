@@ -133,8 +133,11 @@ second adapter is short-lived; revisit only if another harness consumer appears.
   `currentSnapshot`: delta application, `supersedesFile` chains, active filter,
   importance sort). The door imports that fold engine from
   `packages/continuity` (same repo) rather than writing a line reader; the
-  migration copies the note-file directories verbatim. Open: the fate of the
-  ~2,000 project-scoped notes (see Open questions).
+  migration copies the note-file directories verbatim. **Operator decision
+  (2026-12-20):** the ~2,000 project-scoped notes are preserved per-project in the
+  store; the v1 door reads only the `global/` scope (no place→scope mapping in
+  v1); a place→scope mapping — so project notes inject in their own sessions — is
+  a v2 step.
 - **Language:** content migrated as-is (Chinese topics stay); the distill
   language fix is a separate task and does not block.
 
@@ -180,6 +183,17 @@ reimplemented as agent work). Cadence: operator-triggered first ("причеса
 топики"), scheduled later if desired. No new code. This is what closes the
 "84% draft" sprawl without heavy in-plugin lanes.
 
+### Continuity refine (subagent, not frozen)
+
+**Operator decision (2026-12-20): continuity is not frozen in v1 — the
+self-improvement loop survives.** The door keeps continuity read-only (its tools
+are topics-only), so the refine/decay loop moves to a periodic subagent job
+mirroring gardening: read the recent trajectory, propose evidence-backed note
+deltas, journal them through continuity's existing refine semantics (`/refine`).
+The door's section render records injection counts so decay keeps working; where
+those machine-local counters live after the move is a builder detail. No new door
+code beyond the injection counter.
+
 ### pi-agent transition and retirement
 
 During transition: pi-agent's pi-topic runs with `PI_TOPICS_HOME=~/kn` — same
@@ -215,22 +229,12 @@ extension, keep the store.
 
 ## Open questions (for the operator)
 
-From the builder-check (2026-12-20) — the two that change what gets built:
+Resolved 2026-12-20 (operator): project-scoped continuity notes are preserved
+per-project, the v1 door reads only `global/`, and the place→scope mapping is v2;
+continuity is **not** frozen — the self-improvement loop survives via a subagent
+refine job (see "Continuity refine").
 
-- **Project-scoped continuity notes.** The live store carries ~32 project scopes
-  / ~1,989 notes (homelab, b, acme-next, bcachefs-freebsd, pi-fabric, …). Merge
-  them into global (noise risk the 800-token budget only partly blunts), drop
-  them (lose project discipline history), or keep them per-project (the door then
-  needs a place→scope mapping, which the v1 non-goals exclude)? **Operator
-  decision.**
-- **Is continuity frozen in pi-roam v1?** The door's tools are topics-only and
-  gardening is topics-only, so continuity would be read-only by construction —
-  yet `autoRefine` is enabled (every 20 turns) with injection-counted decay. Should
-  the self-improvement loop survive (→ add a continuity write surface or a
-  subagent refine job), or is continuity deliberately frozen in v1? **Operator
-  decision.**
-
-Still open from before: gardening cadence (operator-triggered vs scheduled);
+Still open (non-blocking): gardening cadence (operator-triggered vs scheduled);
 translation of the 1467 Chinese topics (never / opportunistically / batch).
 
 ## Builder-check resolutions (my calls, 2026-12-20)
@@ -247,6 +251,10 @@ translation of the 1467 Chinese topics (never / opportunistically / batch).
   `includeSubagents: false` — it gates subagent conversations out of push/pull/
   tools. Technical feasibility of conversation-kind gating in `beforeRequest` is a
   builder item (smoke-test early).
+- **Project-scoped continuity notes** (builder Q3) and **continuity frozen?**
+  (builder Q4): **operator decisions** (2026-12-20) — preserve per-project with
+  v1 reading only `global/` (mapping is v2); continuity survives via a subagent
+  refine job. Folded into the design above.
 
 ## Risks
 
