@@ -20,6 +20,7 @@ export default defineFacet((_host, self) => {
 			prune: { label: messages.message("toolPrune") },
 			mark: { label: messages.message("toolMark") },
 			inspect: { label: messages.message("toolInspect") },
+			reword: { label: messages.message("toolReword") },
 		},
 	});
 });

@@ -8,7 +8,9 @@
 // and reads its empty (the default); version 1/2 holders read and are answered the members they know alone. Version 4
 // added the compaction fields: a thing made before them never started their values and reads the default fraction and
 // no overrides. Version 5 added the switch `inspect`: a version-4 holder's list simply never held it, and it reads
-// and is answered the switches it knows alone.
+// and is answered the switches it knows alone. Version 6 added the switch `reword`: the value is stored at version 4,
+// version 3's value read as it is — a version-5 holder's list simply never held `reword` — and a holder of version 5
+// reads and is answered the switches it knows alone.
 
 import { type Ctx, defineFacet, type P4Principal, type ThingId } from "@earendil-works/p4/v1";
 import { MANAGE, switchesValue } from "@earendil-works/p4/v1/harness";
@@ -19,6 +21,7 @@ import {
 	CONTEXT_TOOLS_SWITCHES,
 	CONTEXT_TOOLS_SWITCHES_V1,
 	CONTEXT_TOOLS_SWITCHES_V4,
+	CONTEXT_TOOLS_SWITCHES_V5,
 	ContextToolsKind,
 	type ContextToolsInput,
 	DEFAULT_COMPACTION_OVERRIDES,
@@ -28,14 +31,14 @@ import {
 import { DEFAULT_KEEP_FRACTION } from "./compaction.ts";
 import { contextControlPlugin } from "./plugin.ts";
 
-/** The kind's switches, a value per thing (`switchesValue`: every switch on until written), version 3 knowing `inspect`. */
+/** The kind's switches, a value per thing (`switchesValue`: every switch on until written), version 4 knowing `reword`. */
 const ContextSwitches = contextControlPlugin.thingValue(
 	ContextToolsKind,
 	"switches",
 	switchesValue(CONTEXT_TOOLS_SWITCHES, {
-		version: 3,
-		// The switches are in the schema, so a new one changes the stored value's fingerprint: version 2's value, a
-		// list of names, is version 3's as it is — a version-4 holder's list simply never held `inspect`.
+		version: 4,
+		// The switches are in the schema, so a new one changes the stored value's fingerprint: version 3's value, a
+		// list of names, is version 4's as it is — a version-5 holder's list simply never held `reword`.
 		migrate: (old) => old as string[],
 	}),
 );
@@ -92,6 +95,20 @@ export default defineFacet((host) => {
 					switchTool: {
 						args: <A>(old: A) => old,
 						result: (off: readonly string[]) => off.filter((name) => CONTEXT_TOOLS_SWITCHES_V4.includes(name as never)),
+					},
+				},
+			},
+			5: {
+				// A version-5 holder knows `prune`, `mark` and `inspect` alone: its reads and answers carry the switches
+				// it knows, `reword` filtered out (its list could never have held it — the filter keeps the answer
+				// well-formed).
+				state: {
+					disabled: (off: readonly string[]) => off.filter((name) => CONTEXT_TOOLS_SWITCHES_V5.includes(name as never)),
+				},
+				methods: {
+					switchTool: {
+						args: <A>(old: A) => old,
+						result: (off: readonly string[]) => off.filter((name) => CONTEXT_TOOLS_SWITCHES_V5.includes(name as never)),
 					},
 				},
 			},

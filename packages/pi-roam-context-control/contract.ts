@@ -9,7 +9,9 @@
 // `compactionReserveOverrides` (a string-keyed record of absolute token counts), and the method `setCompaction`;
 // things made before it read the defaults (`server.ts` serves them). Version 5 added the switch `inspect`: things
 // made before it keep their switches (their lists simply never held it), and version-4 holders read and are answered
-// the switches they know alone (`server.ts` maps them).
+// the switches they know alone (`server.ts` maps them). Version 6 added the switch `reword`: things made before it
+// keep their switches (their lists simply never held it), and version-5 holders read and are answered the switches
+// they know alone (`server.ts` maps them).
 
 import type { IdOf, InputOf } from "@earendil-works/p4/v1";
 import { bool, int, map, num, obj, opt } from "@earendil-works/p4/v1";
@@ -26,8 +28,11 @@ export const CONTEXT_TOOLS_SWITCHES_V1 = ["prune"] as const;
 /** The context-control tools' switches of version 4: `prune` and `mark`, the list version-2–4 things were made with. */
 export const CONTEXT_TOOLS_SWITCHES_V4 = ["prune", "mark"] as const;
 
+/** The context-control tools' switches of version 5: `prune`, `mark` and `inspect`, the list version-5 things were made with. */
+export const CONTEXT_TOOLS_SWITCHES_V5 = ["prune", "mark", "inspect"] as const;
+
 /** The context-control tools' switches, in the order Settings shows them: each the last part of its tool's name. */
-export const CONTEXT_TOOLS_SWITCHES = ["prune", "mark", "inspect"] as const;
+export const CONTEXT_TOOLS_SWITCHES = ["prune", "mark", "inspect", "reword"] as const;
 
 /**
  * The context-control tools (`e4779.context-control.tools`), version 1: whether the session's agents get the prune
@@ -135,8 +140,8 @@ export const ContextToolsKindV4 = ContextToolsKindV3.evolve(
 	},
 );
 
-/** One context-control tool switch and the switches off, of the current version (version 5 added `inspect`). */
-const { Tool: ContextToolSwitchV5, Disabled: ContextToolsOffV5 } = switchSchemas(CONTEXT_TOOLS_SWITCHES);
+/** One context-control tool switch and the switches off, of version 5 (`prune`, `mark` and `inspect`). */
+const { Tool: ContextToolSwitchV5, Disabled: ContextToolsOffV5 } = switchSchemas(CONTEXT_TOOLS_SWITCHES_V5);
 
 /**
  * The context-control tools, version 5: the switch `inspect` (the inspect tool `e4779__context_control__tools__inspect`,
@@ -158,7 +163,31 @@ export const ContextToolsKindV5 = ContextToolsKindV4.evolve(
 	},
 );
 
-export const ContextToolsKind = ContextToolsKindV5;
+/** One context-control tool switch and the switches off, of the current version (version 6 added `reword`). */
+const { Tool: ContextToolSwitchV6, Disabled: ContextToolsOffV6 } = switchSchemas(CONTEXT_TOOLS_SWITCHES);
+
+/**
+ * The context-control tools, version 6: the switch `reword` (the reword tool `e4779__context_control__tools__reword`,
+ * a contiguous span of whole groups replaced by one note the model writes). Things made before it keep their switches
+ * — a version-5 holder's list simply never held `reword` — and read and are answered the switches they know alone
+ * (`server.ts` maps them).
+ */
+export const ContextToolsKindV6 = ContextToolsKindV5.evolve(
+	(e) =>
+		e
+			.state("disabled", ContextToolsOffV6)
+			.method("switchTool", obj({ tool: ContextToolSwitchV6, on: bool() }), ContextToolsOffV6),
+	{
+		input: obj({
+			disabled: ContextToolsOffV6,
+			meterThreshold: opt(MeterThreshold),
+			compactionKeepFraction: opt(COMPACTION_KEEP_FRACTION),
+			compactionReserveOverrides: COMPACTION_RESERVE_OVERRIDES,
+		}),
+	},
+);
+
+export const ContextToolsKind = ContextToolsKindV6;
 
 /** A context-control tools thing's make input, of the kind's current version. */
 export type ContextToolsInput = InputOf<typeof ContextToolsKind>;

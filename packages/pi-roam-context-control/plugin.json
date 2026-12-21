@@ -3,5 +3,5 @@
 	"name": "e4779.context-control",
 	"version": "0.1.0",
 	"title": "Context control",
-	"description": "Shows the model its own context usage and lets it curate its requests: a usage advisory gated on a threshold (default 65%), a system-prompt section teaching the plugin, an on-demand context_usage tool, a switchable inspect tool showing the conversation as the provider sees it, weighted per group, a switchable prune tool for the hard cut at task boundaries, and a switchable mark tool projecting marked whole groups out of its requests with the yield reported while the transcript stays intact, beside a guard declining a threshold compaction once when fresh marks would clear the background zone."
+	"description": "Shows the model its own context usage and lets it curate its requests: a usage advisory near the window, a system-prompt section teaching the plugin, an on-demand context_usage tool, a switchable inspect tool showing the conversation as the provider sees it, a switchable prune tool for the hard cut at task boundaries, a switchable mark tool projecting marked whole groups out of its requests, a switchable reword tool replacing a contiguous span of whole groups with one note the model writes, and a guard declining a threshold compaction once when fresh marks would clear the background zone."
 }

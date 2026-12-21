@@ -30,7 +30,7 @@ if (p4 && testing && plugin && contract && server) {
 	const { BACKGROUND_CONTEXT: context, until } = p4;
 	const { kindServer, refused, within } = testing;
 	const { contextControlPlugin } = plugin;
-	const { ContextToolsKind, ContextToolsKindV4, DEFAULT_METER_THRESHOLD } = contract;
+	const { ContextToolsKind, ContextToolsKindV4, ContextToolsKindV5, DEFAULT_METER_THRESHOLD } = contract;
 
 	describe("the threshold field on the tools kind", () => {
 		let s: KindServer<typeof ContextToolsKind>;
@@ -179,6 +179,47 @@ if (p4 && testing && plugin && contract && server) {
 					within("the default threshold", ctx),
 				);
 			});
+		});
+
+		it("a v6 thing defaults the reword switch on and can switch it off", async () => {
+			const thing = await s.thingIn(where, "ctx-v6", { disabled: [] });
+			await s.holding(ann, where, thing, async (ref, ctx) => {
+				await until(ref.disabled!, (off) => off.length === 0, within("the defaults-off list", ctx));
+				await ref.switchTool!({ tool: "reword", on: false }, ctx);
+				await until(
+					ref.disabled!,
+					(off) => off.includes("reword") && !off.includes("mark"),
+					within("the flipped reword switch", ctx),
+				);
+			});
+		});
+
+		it("a v5 holder reads and is answered the switches it knows", async () => {
+			// A thing made at version 5 (its contract knows `prune`, `mark` and `inspect`), read through a server of
+			// that version, as the v4 case above: `reword` is not among its switches, and a call naming it is refused by
+			// the version-5 contract's own schema.
+			const s5 = await kindServer(
+				{ name: contextControlPlugin.name, root: ROOT, server: server.default },
+				ContextToolsKindV5,
+				context,
+			);
+			try {
+				const where5 = await s5.workspace(`case-v5-${++n}` as SessionId);
+				const ann5 = await s5.person("Ann", where5);
+				const thing = await s5.thingIn(where5, "ctx-v5", { disabled: [] });
+				await s5.holding(ann5, where5, thing, async (ref, ctx) => {
+					await until(ref.disabled!, (off) => off.length === 0, within("the v5 holder's defaults", ctx));
+					await ref.switchTool!({ tool: "inspect", on: false }, ctx);
+					await until(
+						ref.disabled!,
+						(off) => off.includes("inspect") && !(off as readonly string[]).includes("reword"),
+						within("the v5 holder's flipped switch", ctx),
+					);
+					await refused(ref.switchTool!({ tool: "reword" as never, on: false }, ctx), "invalid");
+				});
+			} finally {
+				s5.close();
+			}
 		});
 	});
 } else {
