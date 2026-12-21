@@ -1,5 +1,5 @@
-// The marks store behind the mark tool: which entries of which conversation the agent marked for discard, keyed by
-// entry id. Worker-facet memory by design — the same facet that later projects the marks out of the requests, so the
+// The store behind the mark and reword tools: which entries of which conversation the agent marked for discard, and
+// which spans it reworded into notes, both keyed by entry id. Worker-facet memory by design — the same facet that later projects the marks out of the requests, so the
 // tool that marks and the hook that projects share one closure — with no persistence: a restart loses the marks and
 // projection fails open (everything visible again, the visibility line gone with them). Pure data and a plain map: no
 // runtime imports of p4 (type-only at most), so the unit tests over these run on a clean checkout, as `meter.ts`'s
@@ -36,13 +36,26 @@ export const MARK_DESCRIPTION =
 	"trailing group: marks on them are ignored, never fatal. Use this to curate what your requests see, inside a run " +
 	"or between boundaries; for the hard cut at a task boundary, with a continuity note, call the prune tool instead.";
 
+/**
+ * One reworded span: the entry ids the span's groups hold (ascending, unique), the note the model wrote for them,
+ * and the version at which the reword landed — the same counter the marks stamp, so the compaction guard reads a
+ * reword's freshness the way it reads a mark's.
+ */
+export interface Reword {
+	readonly entries: readonly number[];
+	readonly summary: string;
+	readonly version: number;
+}
+
 /** One conversation's discard marks: the entry ids that leave the model's requests once projected, stamped with the
  *  version at which each was added, beside the conversation's version counter. The stamp is what the compaction guard
  *  compares against a reading: "marks made since the reading" is a comparison of versions, never of hook order. */
 interface ConversationMarks {
 	/** Entry id → the version at which it was added. */
 	readonly marks: Map<number, number>;
-	/** Monotone per conversation, starts 0; bumps on every mark/unmark/clear that changes anything. */
+	/** The conversation's reworded spans, in the order they landed. */
+	rewords: Reword[];
+	/** Monotone per conversation, starts 0; bumps on every mark/unmark/reword/unreword/clear that changes anything. */
 	version: number;
 	/** Whether the last clear already landed: a second clear over the same clean state changes nothing. */
 	cleared: boolean;
@@ -56,6 +69,14 @@ export interface MarksStore {
 	unmark(conversationId: ConversationKey, entryIds: readonly number[]): void;
 	/** Drop the conversation's marks and stamps whole: a reset or a handoff starts the new context clean. */
 	clear(conversationId: ConversationKey): void;
+	/** Replace one contiguous span of entries with a note: `entries` leave the discard marks (the note replaces them),
+	 *  a record with the same entries has its summary rewritten, any other span is added. Bumps the version once. */
+	reword(conversationId: ConversationKey, entries: readonly number[], summary: string): void;
+	/** Lift every reword whose span holds any of `entries`; the reverted entries are not re-marked. Bumps once when
+	 *  something was removed; a revert that changes nothing bumps nothing. */
+	unreword(conversationId: ConversationKey, entries: readonly number[]): void;
+	/** The conversation's reword records; empty when nothing is reworded, never undefined. */
+	rewords(conversationId: ConversationKey): readonly Reword[];
 	/** The conversation's discard marks as they stand; empty when nothing is marked, never undefined. */
 	snapshot(conversationId: ConversationKey): ReadonlySet<number>;
 	/** The conversation's version: monotone, starts 0, bumps on every change; 0 for a conversation nothing touched. */
@@ -70,17 +91,22 @@ const EMPTY: ReadonlySet<number> = new Set<number>();
 /** The stamps a read finds for a conversation nothing stamped: empty, shared, never mutated. */
 const NO_STAMPS: ReadonlyMap<number, number> = new Map<number, number>();
 
+/** The rewords a read finds for a conversation nothing reworded: empty, shared, never mutated. */
+const EMPTY_REWORDS: readonly Reword[] = [];
+
 /** A marks store in the calling facet's memory: a `Map` of per-conversation stamp maps, created on first mark, no persistence. */
 export function createMarksStore(): MarksStore {
 	const byConversation = new Map<ConversationKey, ConversationMarks>();
 	const held = (conversationId: ConversationKey): ConversationMarks => {
 		let record = byConversation.get(conversationId);
 		if (record === undefined) {
-			record = { marks: new Map<number, number>(), version: 0, cleared: false };
+			record = { marks: new Map<number, number>(), rewords: [], version: 0, cleared: false };
 			byConversation.set(conversationId, record);
 		}
 		return record;
 	};
+	/** The span's ids sorted and deduplicated — the shape every record stores and every comparison reads. */
+	const canonical = (entries: readonly number[]): number[] => [...new Set(entries)].sort((a, b) => a - b);
 	return {
 		mark: (conversationId, entryIds) => {
 			const record = held(conversationId);
@@ -101,6 +127,27 @@ export function createMarksStore(): MarksStore {
 				record.cleared = false;
 			}
 		},
+		reword: (conversationId, entries, summary) => {
+			const record = held(conversationId);
+			const ids = canonical(entries);
+			for (const entryId of ids) record.marks.delete(entryId);
+			record.version += 1;
+			record.cleared = false;
+			const at = record.rewords.findIndex((r) => r.entries.length === ids.length && r.entries.every((e, i) => e === ids[i]));
+			const landed: Reword = { entries: ids, summary, version: record.version };
+			if (at >= 0) record.rewords[at] = landed;
+			else record.rewords.push(landed);
+		},
+		unreword: (conversationId, entries) => {
+			const record = byConversation.get(conversationId);
+			if (record === undefined) return;
+			const kept = record.rewords.filter((r) => !r.entries.some((e) => entries.includes(e)));
+			if (kept.length === record.rewords.length) return;
+			record.rewords = kept;
+			record.version += 1;
+			record.cleared = false;
+		},
+		rewords: (conversationId) => byConversation.get(conversationId)?.rewords ?? EMPTY_REWORDS,
 		clear: (conversationId) => {
 			const record = byConversation.get(conversationId);
 			// The clear itself is a change even over an already-empty set — once per clean state: a second clear
@@ -110,6 +157,7 @@ export function createMarksStore(): MarksStore {
 			record.version += 1;
 			record.cleared = true;
 			record.marks.clear();
+			record.rewords = [];
 		},
 		snapshot: (conversationId) => {
 			const record = byConversation.get(conversationId);

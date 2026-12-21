@@ -112,3 +112,51 @@ it("the description carries the protocol: ids from search and read, what marking
 	assert.match(MARK_DESCRIPTION, /what the marks are worth by estimate/);
 	assert.match(MARK_DESCRIPTION, /`context_usage` after your next reply gives the real numbers/);
 });
+
+it("reword adds a record stamped with the new version and lifts the span's entries out of the marks", () => {
+	const store = createMarksStore();
+	store.mark("conv", [5, 6]);
+	store.reword("conv", [8, 6, 7], "done: x");
+	assert.deepEqual([...store.snapshot("conv")], [5], "6 left the marks: the note replaces it");
+	const rewords = store.rewords("conv");
+	assert.equal(rewords.length, 1);
+	assert.deepEqual(rewords[0]!.entries, [6, 7, 8], "ascending");
+	assert.equal(rewords[0]!.summary, "done: x");
+	assert.equal(rewords[0]!.version, 2, "stamped with the version the reword bumped to");
+	assert.equal(store.version("conv"), 2);
+});
+
+it("a reword of the same span rewrites its summary instead of adding a record", () => {
+	const store = createMarksStore();
+	store.reword("conv", [6, 7], "first");
+	store.reword("conv", [7, 6], "second");
+	const rewords = store.rewords("conv");
+	assert.equal(rewords.length, 1);
+	assert.equal(rewords[0]!.summary, "second");
+	assert.equal(rewords[0]!.version, 2);
+});
+
+it("unreword removes every record whose span holds one of the entries; nothing changed, no bump", () => {
+	const store = createMarksStore();
+	store.reword("conv", [1, 2], "a");
+	store.reword("conv", [3, 4], "b");
+	store.reword("conv", [9, 10], "c");
+	store.unreword("conv", [2, 10]);
+	assert.deepEqual(store.rewords("conv").map((r) => r.summary), ["b"], "both spans holding an asked id go");
+	assert.equal(store.version("conv"), 4, "three rewords and one revert that changed something");
+	store.unreword("conv", [42]);
+	assert.equal(store.version("conv"), 4, "a revert that changes nothing bumps nothing");
+	assert.deepEqual([...store.snapshot("conv")], [], "reverted entries are not re-marked");
+});
+
+it("clear empties the rewords with the marks", () => {
+	const store = createMarksStore();
+	store.reword("conv", [1], "a");
+	store.clear("conv");
+	assert.deepEqual([...store.rewords("conv")], []);
+	assert.equal(store.version("conv"), 2);
+});
+
+it("rewords is empty for a conversation nothing reworded", () => {
+	assert.deepEqual([...createMarksStore().rewords("conv")], []);
+});
