@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { AssistantMessage, Message, ToolResultMessage, UserMessage } from "@earendil-works/p4/v1/worker";
+import { estimateMessageTokens } from "../estimate.ts";
 import { buildKeyMap, projectMessages } from "../projection.ts";
 
 /** A user message fixture. */
@@ -235,4 +236,106 @@ it("a projection that would end on an assistant message is refused whole", () =>
 	assert.notEqual(out.refused, undefined);
 	assert.equal(out.projected, 0);
 	assert.equal(out.messages, messages, "never partially applied");
+});
+
+/** A five-entry conversation: user, two calling pairs, a text reply, user — the span fixture of the reword tests. */
+function spanFixture() {
+	const u1 = user(1);
+	const a2 = assistantCalls(2, ["c1"]);
+	const r2 = result(3, "c1");
+	const a3 = assistantCalls(4, ["c2"]);
+	const r3 = result(5, "c2");
+	const a4 = assistantText(6);
+	const u5 = user(7);
+	const entries = [
+		{ id: 1, kind: "user", model: [u1] },
+		{ id: 2, kind: "assistant", model: [a2, r2] },
+		{ id: 3, kind: "assistant", model: [a3, r3] },
+		{ id: 4, kind: "assistant", model: [a4] },
+		{ id: 5, kind: "user", model: [u5] },
+	];
+	return { messages: [u1, a2, r2, a3, r3, a4, u5], keyMap: buildKeyMap(entries), parts: { a2, r2, a3, r3 } };
+}
+
+it("a reword replaces its span with the note at the span's first position and counts what it replaced", () => {
+	const { messages, keyMap, parts } = spanFixture();
+	const out = projectMessages({ messages }, keyMap, new Set(), undefined, [{ entries: [2, 3], summary: "done", version: 1 }]);
+	assert.equal(out.refused, undefined);
+	assert.equal(out.messages.length, 4, "user, note, text reply, user");
+	assert.equal(out.messages[0], messages[0]);
+	assert.equal(out.messages[1]!.role, "user");
+	assert.ok(String((out.messages[1]!.content as { text: string }[])[0]!.text).startsWith("[context-control] reworded: 2 entries (#2–#3)"));
+	assert.equal(out.messages[2], messages[5]);
+	assert.equal(out.messages[3], messages[6]);
+	assert.equal(out.projected, 0, "nothing was marked: no drop");
+	const spanEst = [parts.a2, parts.r2, parts.a3, parts.r3].reduce((sum, m) => sum + estimateMessageTokens(m), 0);
+	assert.deepEqual(out.reworded, { spans: 1, entries: 4, spanEstTokens: spanEst, noteEstTokens: estimateMessageTokens(out.messages[1]!) });
+});
+
+it("a mark inside a span is moot: the note replaces the group, and the drop is not counted twice", () => {
+	const { messages, keyMap } = spanFixture();
+	const out = projectMessages({ messages }, keyMap, new Set([2]), undefined, [{ entries: [2, 3], summary: "done", version: 1 }]);
+	assert.equal(out.messages.length, 4);
+	assert.equal(out.projected, 0, "the marked pair is replaced, not dropped");
+	assert.equal(out.reworded?.entries, 4);
+});
+
+it("a stale reword, resolving no entry, is skipped: the groups stay", () => {
+	const { messages, keyMap } = spanFixture();
+	const out = projectMessages({ messages }, keyMap, new Set(), undefined, [{ entries: [99], summary: "gone", version: 1 }]);
+	assert.equal(out.messages, messages);
+	assert.equal(out.reworded, undefined);
+});
+
+it("a reword whose span holds a protected message is skipped", () => {
+	const { messages, keyMap } = spanFixture();
+	const out = projectMessages({ messages }, keyMap, new Set(), undefined, [{ entries: [5], summary: "the last user", version: 1 }]);
+	assert.equal(out.messages, messages);
+	assert.equal(out.reworded, undefined);
+});
+
+it("a group that resolves no entry rides with the span", () => {
+	const { messages, keyMap, parts } = spanFixture();
+	// A result with no entry of its own, after the first pair: the partition absorbs it into that pair's
+	// group, and the span 2..3 replaces it with the rest.
+	const stray = result(9, "c9");
+	const withStray = [messages[0]!, messages[1]!, messages[2]!, stray, messages[3]!, messages[4]!, messages[5]!, messages[6]!];
+	const out = projectMessages({ messages: withStray }, keyMap, new Set(), undefined, [{ entries: [2, 3], summary: "done", version: 1 }]);
+	assert.equal(out.messages.length, 4, "the stray result is replaced with the span");
+	assert.equal(out.messages[1]!.role, "user");
+	assert.ok(!out.messages.includes(stray));
+	assert.equal(out.reworded?.entries, 5);
+	void parts;
+});
+
+it("two rewords on adjacent spans make two notes, each at its span's first position", () => {
+	const { messages, keyMap } = spanFixture();
+	const out = projectMessages(
+		{ messages },
+		keyMap,
+		new Set(),
+		undefined,
+		[
+			{ entries: [2], summary: "first", version: 1 },
+			{ entries: [3], summary: "second", version: 2 },
+		],
+	);
+	assert.equal(out.messages.length, 5, "user, note, note, text reply, user");
+	assert.equal(out.messages[1]!.role, "user");
+	assert.equal(out.messages[2]!.role, "user");
+	assert.ok(String((out.messages[2]!.content as { text: string }[])[0]!.text).includes("second"));
+	assert.equal(out.reworded?.spans, 2);
+	assert.equal(out.reworded?.entries, 4);
+});
+
+it("a refusal projects nothing, rewords included", () => {
+	const { messages, keyMap, parts } = spanFixture();
+	// Entry 9 holds the first pair's result alone: marking it cuts the group.
+	const cutMap = new Map(keyMap);
+	cutMap.set(`toolResult:3`, 9);
+	const out = projectMessages({ messages }, cutMap, new Set([9]), undefined, [{ entries: [3], summary: "done", version: 1 }]);
+	assert.ok(out.refused !== undefined, "the cutting mark refuses");
+	assert.equal(out.messages, messages);
+	assert.equal(out.reworded, undefined);
+	void parts;
 });

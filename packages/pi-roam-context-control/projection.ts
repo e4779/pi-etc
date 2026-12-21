@@ -1,9 +1,13 @@
 // The pure projection function: given the request's messages, a structural key map built from the conversation's
 // entries (`role:timestamp` → entry id), and the conversation's discard marks, it drops the marked entries' messages
-// out of the request — whole groups only, the spec's hard guards honored, malformed ranges refused whole. Pure data:
-// no p4 at runtime (type-only imports, as `marks.ts`'s are), so the unit tests run on a clean checkout.
+// out of the request — whole groups only, the spec's hard guards honored, malformed ranges refused whole — and then
+// replaces each reword's span of groups with the one note the model wrote for it. Pure data: no p4 at runtime
+// (type-only imports, as `marks.ts`'s are), so the unit tests run on a clean checkout.
 
 import type { Message } from "@earendil-works/p4/v1/worker";
+import { estimateMessageTokens } from "./estimate.ts";
+import type { Reword } from "./marks.ts";
+import { buildRewordNote, type RewordedView } from "./visibility.ts";
 
 /**
  * The entry kinds the projection never touches: `pi.compaction` is the head marker (the previous summary, the context's
@@ -111,11 +115,13 @@ function indicesOf(group: MessageGroup): number[] {
 }
 
 /**
- * Project the marks out of the request, in the spec's order: the protected message set first (entry kind, role,
- * position, content flags), then the whole-group drops, then the tail guarantee. A group whose messages all belong to
- * marked entries is dropped; a group touched by a mark but only partly covered is a malformed range, refused whole
- * with a model-visible diagnostic — never partially applied. A mark that lands on a protected message is ignored,
- * never fatal. Stale marks — ids no key resolves to — drop nothing and refuse nothing.
+ * Project the marks out of the request and the rewords into their notes, in the spec's order: the protected message
+ * set first (entry kind, role, position, content flags), then the whole-group drops, then the span replacements, then
+ * the tail guarantee over what was emitted. A group whose messages all belong to marked entries is dropped; a group
+ * touched by a mark but only partly covered is a malformed range, refused whole with a model-visible diagnostic —
+ * never partially applied. A mark that lands on a protected message is ignored, never fatal. Stale marks — ids no key
+ * resolves to — drop nothing and refuse nothing; a stale reword — a record resolving no entry — is skipped the same
+ * way, its groups staying visible.
  *
  * `entryKinds` maps entry ids to their kinds, so the kind guards (`pi.compaction`, `pi.reset`) can read them: the
  * key map carries ids alone. The hook that wires this builds both from the same `api.entries()` scan (Task 3).
@@ -125,9 +131,10 @@ export function projectMessages(
 	keyMap: ReadonlyMap<string, number>,
 	marks: ReadonlySet<number>,
 	entryKinds?: ReadonlyMap<number, string>,
-): { readonly messages: readonly Message[]; readonly projected: number; readonly refused?: string } {
+	rewords?: readonly Reword[],
+): { readonly messages: readonly Message[]; readonly projected: number; readonly refused?: string; readonly reworded?: RewordedView } {
 	const messages = request.messages;
-	if (marks.size === 0) return { messages, projected: 0 };
+	if (marks.size === 0 && (rewords?.length ?? 0) === 0) return { messages, projected: 0 };
 
 	// The drop set: every message whose structural key resolves to a marked entry.
 	const drop = new Set<number>();
@@ -161,21 +168,86 @@ export function projectMessages(
 
 	if (refused !== undefined) return { messages, projected: 0, refused };
 
-	const projected = messages.length - kept.size;
-	if (projected === 0) return { messages, projected: 0 };
-
-	// The tail guarantee: the projected list must end in a user or toolResult message (the prepare-phase tail check
-	// runs before hooks on the unprojected list, so the hook guarantees the shape itself). Defensive today — the
-	// trailing group is protected — but a drop that would leave the list empty or ending in an assistant is refused.
-	let lastKept = -1;
-	for (const at of kept) if (at > lastKept) lastKept = at;
-	const tailRole = lastKept === -1 ? undefined : messages[lastKept].role;
-	if (tailRole !== "user" && tailRole !== "toolResult") {
-		refused =
-			"Projection refused: the projection would leave the request ending on an assistant message. " +
-			"Mark whole groups only, never the current turn's. Nothing was projected.";
+	// The reword spans: each record's groups are those of the partition with an index whose key resolves to one of
+	// the record's entries; none resolve and the record is stale (skipped, the groups stay); any index of the span
+	// `[first.start, last.end)` protected and it is skipped too (defensive — the tool refused it at call time). The
+	// span is the whole index range, so a group resolving no entry in between — a stray synthesized tool result —
+	// rides with it instead of standing between the note and its neighbours. A mark inside the span is moot: the note
+	// replaces the group whatever is marked in it.
+	const spanIndices = new Set<number>();
+	const notes = new Map<number, Message>();
+	let spans = 0;
+	for (const reword of rewords ?? []) {
+		const wanted = new Set(reword.entries);
+		const spanGroups = groups.filter((group) =>
+			indicesOf(group).some((at) => {
+				const entryId = keyMap.get(messageKey(messages[at]));
+				return entryId !== undefined && wanted.has(entryId);
+			}),
+		);
+		if (spanGroups.length === 0) continue;
+		const first = spanGroups[0]!;
+		const last = spanGroups[spanGroups.length - 1]!;
+		let protectedInside = false;
+		for (let at = first.start; at < last.end; at++) if (protectedSet.has(at)) protectedInside = true;
+		if (protectedInside) continue;
+		spans += 1;
+		notes.set(
+			first.start,
+			buildRewordNote(
+				reword.entries.length,
+				reword.entries[0]!,
+				reword.entries[reword.entries.length - 1]!,
+				reword.summary,
+			),
+		);
+		for (let at = first.start; at < last.end; at++) spanIndices.add(at);
 	}
-	if (refused !== undefined) return { messages, projected: 0, refused };
 
-	return { messages: messages.filter((_message, at) => kept.has(at)), projected };
+	// The build, in index order: a span's first index emits its note; a span index otherwise emits nothing (the note
+	// stands in for the whole span); a kept index emits its message; a dropped index outside every span counts into
+	// `projected` — a mark inside a span is replaced, not dropped, and never counted twice.
+	const emitted: Message[] = [];
+	let projected = 0;
+	for (let at = 0; at < messages.length; at++) {
+		const note = notes.get(at);
+		if (note !== undefined) {
+			emitted.push(note);
+			continue;
+		}
+		if (spanIndices.has(at)) continue;
+		if (kept.has(at)) {
+			emitted.push(messages[at]);
+			continue;
+		}
+		projected += 1;
+	}
+
+	if (projected === 0 && spanIndices.size === 0) return { messages, projected: 0 };
+
+	// The tail guarantee over the emitted list: it must end in a user or toolResult message (the prepare-phase tail
+	// check runs before hooks on the unprojected list, so the hook guarantees the shape itself). Defensive today —
+	// the trailing group is protected — but a drop that would leave the list empty or ending in an assistant is
+	// refused.
+	const tailRole = emitted.length === 0 ? undefined : emitted[emitted.length - 1]!.role;
+	if (tailRole !== "user" && tailRole !== "toolResult") {
+		return {
+			messages,
+			projected: 0,
+			refused:
+				"Projection refused: the projection would leave the request ending on an assistant message. " +
+				"Mark whole groups only, never the current turn's. Nothing was projected.",
+		};
+	}
+
+	const reworded =
+		spanIndices.size === 0
+			? undefined
+			: {
+					spans,
+					entries: spanIndices.size,
+					spanEstTokens: [...spanIndices].reduce((sum, at) => sum + estimateMessageTokens(messages[at]), 0),
+					noteEstTokens: [...notes.values()].reduce((sum, note) => sum + estimateMessageTokens(note), 0),
+				};
+	return { messages: emitted, projected, reworded };
 }
