@@ -4,7 +4,7 @@
 // not linked.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { createMarksStore, formatMarked, MARK_DESCRIPTION, MARK_TOOL } from "../marks.ts";
+import { createMarksStore, formatUnmarked, MARK_DESCRIPTION, MARK_TOOL } from "../marks.ts";
 
 it("marks, unmarks and clears per conversation", () => {
 	const store = createMarksStore();
@@ -42,9 +42,51 @@ it("names the tool under the kind's agent form", () => {
 });
 
 it("the answer line lists the discard set, sorted, empty spelled out", () => {
-	assert.ok(formatMarked([7]).startsWith("Discard set: [7]."), formatMarked([7]));
-	assert.ok(formatMarked([9, 3, 7]).startsWith("Discard set: [3, 7, 9]."), formatMarked([9, 3, 7]));
-	assert.ok(formatMarked([]).startsWith("Discard set: []."), formatMarked([]));
+	assert.ok(formatUnmarked([7]).startsWith("Discard set: [7]."), formatUnmarked([7]));
+	assert.ok(formatUnmarked([9, 3, 7]).startsWith("Discard set: [3, 7, 9]."), formatUnmarked([9, 3, 7]));
+	assert.ok(formatUnmarked([]).startsWith("Discard set: []."), formatUnmarked([]));
+});
+
+it("bumps the version on every change and not on a no-op", () => {
+	const store = createMarksStore();
+	assert.equal(store.version("conv"), 0, "a conversation nobody touched starts at 0");
+	store.mark("conv", [3]);
+	assert.equal(store.version("conv"), 1);
+	store.mark("conv", [3]);
+	assert.equal(store.version("conv"), 1, "marking the same id again changes nothing");
+	store.unmark("conv", [3]);
+	assert.equal(store.version("conv"), 2);
+	store.clear("conv");
+	assert.equal(store.version("conv"), 3);
+	store.clear("conv");
+	assert.equal(store.version("conv"), 3, "clearing an already-clear conversation changes nothing");
+	store.unmark("conv", [9]);
+	assert.equal(store.version("conv"), 3, "unmarking an unknown id changes nothing");
+});
+
+it("stamps a mark with the version it was added at", () => {
+	const store = createMarksStore();
+	store.mark("conv", [4]);
+	assert.equal(store.stamps("conv").get(4), 1);
+	store.unmark("conv", [4]);
+	assert.equal(store.stamps("conv").has(4), false);
+	store.mark("conv", [4]);
+	// The re-mark is a change of its own and bumps: it lands at version 3, larger than the stamp it replaces —
+	// the property the guard needs is "newer than the reading", never a particular number.
+	assert.equal(store.stamps("conv").get(4), 3, "a re-mark gets a newer, larger stamp");
+	store.clear("conv");
+	assert.equal(store.stamps("conv").size, 0, "clear empties the stamps");
+	assert.equal(store.version("conv"), 4, "and the version keeps growing past the clear");
+	store.mark("conv", [4]);
+	assert.equal(store.stamps("conv").get(4), 5, "a mark after the clear is stamped larger than any mark before it");
+});
+
+it("answers an unmark as the set it left", () => {
+	assert.equal(
+		formatUnmarked([2, 1]),
+		"Discard set: [1, 2]. Marked entries leave your requests; the transcript stays intact and " +
+			'recallable; unmark with { "discard": false }.',
+	);
 });
 
 it("the description carries the protocol: ids from search and read, what marking does, reversibility", () => {
@@ -63,4 +105,10 @@ it("the description carries the protocol: ids from search and read, what marking
 	assert.match(MARK_DESCRIPTION, /ignored, never fatal/);
 	// Complements prune, never replaces it: the hard cut stays the prune tool's.
 	assert.match(MARK_DESCRIPTION, /prune tool instead/);
+	// Whole-group marking and the yield: any id of a group marks the group, the answer says what the marks are
+	// worth by estimate, and the loop closes with context_usage after the next reply.
+	assert.match(MARK_DESCRIPTION, /marks whole groups/);
+	assert.match(MARK_DESCRIPTION, /any entry id of a group marks the group/);
+	assert.match(MARK_DESCRIPTION, /what the marks are worth by estimate/);
+	assert.match(MARK_DESCRIPTION, /`context_usage` after your next reply gives the real numbers/);
 });
