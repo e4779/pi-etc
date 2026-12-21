@@ -8,7 +8,10 @@ import type { Message } from "@earendil-works/p4/v1/worker";
 import { estimateMessageTokens } from "./estimate.ts";
 import { fmt } from "./fmt.ts";
 import type { MeterReading } from "./meter.ts";
+import type { Reword } from "./marks.ts";
 import { messageKey, partitionGroups, protectedIndices } from "./projection.ts";
+import { rewordedEntries } from "./reword.ts";
+import { buildRewordNote } from "./visibility.ts";
 
 /** The groups the default inspect shows: the ten heaviest. */
 export const DEFAULT_TOP = 10;
@@ -206,8 +209,8 @@ export function expandToGroups(
 	return { known: [...known].sort((a, b) => a - b), unknown, protected: protectedHits, groups };
 }
 
-/** One group's answer line: `#ids roles weight [marked] [protected: reason] (tools) "preview"`. */
-function groupLine(group: GroupView, marked: ReadonlySet<number>): string {
+/** One group's answer line: `#ids roles weight [marked] [reworded] [protected: reason] (tools) "preview"`. */
+function groupLine(group: GroupView, marked: ReadonlySet<number>, reworded: ReadonlySet<number>): string {
 	const ids =
 		group.entries.length === 0
 			? "–"
@@ -216,6 +219,7 @@ function groupLine(group: GroupView, marked: ReadonlySet<number>): string {
 				: `#${group.entries[0]}–${group.entries[group.entries.length - 1]}`;
 	const flags: string[] = [];
 	if (fullyMarked(group, marked)) flags.push("[marked]");
+	if (group.entries.some((entry) => reworded.has(entry))) flags.push("[reworded]");
 	if (group.protected !== undefined) flags.push(`[protected: ${group.protected}]`);
 	const tools = group.toolNames === undefined ? "" : ` (${group.toolNames.join(", ")})`;
 	const preview = group.preview === "" ? "" : ` "${group.preview}"`;
@@ -223,18 +227,21 @@ function groupLine(group: GroupView, marked: ReadonlySet<number>): string {
 }
 
 /**
- * The `inspect` answer: two summary lines (the layout as of its entry, the measured reading, the discard set), then
- * one line per group. No range: the `top` heaviest groups (default ten), listed ascending by position. A range
- * (`from`/`to`, entry ids): the groups with an entry id inside it, ascending, at most `MAX_RANGE_LINES` lines with a
- * truncation line when cut. The returned `groups` carry the same groups the text lists, so the structured output and
- * the text answer carry the same numbers.
+ * The `inspect` answer: the summary lines (the layout as of its entry, the measured reading, the discard set, and
+ * the reworded spans when the conversation holds any), then one line per group. No range: the `top` heaviest groups
+ * (default ten), listed ascending by position. A range (`from`/`to`, entry ids): the groups with an entry id inside
+ * it, ascending, at most `MAX_RANGE_LINES` lines with a truncation line when cut. The returned `groups` carry the
+ * same groups the text lists, and `reworded` the set the text's `[reworded]` flags were drawn from, so the structured
+ * output and the text answer carry the same numbers.
  */
 export function formatInspect(
 	layout: Layout,
 	marked: ReadonlySet<number>,
 	args: { from?: number; to?: number; top?: number },
-): { text: string; groups: GroupView[]; discardEstTokens: number } {
+	rewords: readonly Reword[] = [],
+): { text: string; groups: GroupView[]; discardEstTokens: number; reworded: ReadonlySet<number> } {
 	const summary = layoutSummary(layout, marked);
+	const reworded = rewordedEntries(rewords);
 	let chosen: readonly GroupView[];
 	let truncated = false;
 	if (args.from !== undefined || args.to !== undefined) {
@@ -264,9 +271,24 @@ export function formatInspect(
 		`layout as of entry ${layout.asOf ?? "unknown"}${layout.asOf === undefined ? "" : " (entries after it are not in the layout yet)"}: ${layout.groups.length} groups, ≈${fmt(summary.estTokens)} by estimate; measured at the last reply: ${measured}.`,
 		`Discard set: ${summary.markedEntries} entries in ${summary.markedGroups} groups, ≈${fmt(summary.markedEstTokens)} of it.`,
 	];
-	for (const group of chosen) lines.push(groupLine(group, marked));
+	if (rewords.length > 0) {
+		const spanEst = layout.groups
+			.filter((group) => group.entries.some((entry) => reworded.has(entry)))
+			.reduce((sum, group) => sum + group.estTokens, 0);
+		const noteEst = rewords.reduce(
+			(sum, record) =>
+				sum + estimateMessageTokens(buildRewordNote(record.entries.length, record.entries[0]!, record.entries.at(-1)!, record.summary)),
+			0,
+		);
+		lines.push(
+			`Reworded: ${reworded.size} ${reworded.size === 1 ? "entry" : "entries"} in ${rewords.length} ${
+				rewords.length === 1 ? "span" : "spans"
+			}, ≈${fmt(spanEst)} by estimate replaced by notes of ≈${fmt(noteEst)}.`,
+		);
+	}
+	for (const group of chosen) lines.push(groupLine(group, marked, reworded));
 	if (truncated) lines.push(`… truncated at ${MAX_RANGE_LINES} groups; narrow the range for the rest.`);
-	return { text: lines.join("\n"), groups: [...chosen], discardEstTokens: summary.markedEstTokens };
+	return { text: lines.join("\n"), groups: [...chosen], discardEstTokens: summary.markedEstTokens, reworded };
 }
 
 /**

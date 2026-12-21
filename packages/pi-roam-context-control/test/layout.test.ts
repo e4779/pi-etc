@@ -16,6 +16,7 @@ import {
 	MAX_RANGE_LINES,
 	MAX_TOP,
 	PREVIEW_CHARS,
+	type GroupView,
 	type Layout,
 } from "../layout.ts";
 
@@ -289,4 +290,29 @@ it("formats the mark answer with the yield and the ignored protected", () => {
 	assert.ok(withAll.includes("Ignored, protected: 10 (context restart)."), `the ignored: ${withAll}`);
 	assert.ok(withAll.includes("Unknown to the layout: 99"), `the unknown: ${withAll}`);
 	assert.ok(withAll.endsWith('Transcript intact; unmark with { "discard": false }.'));
+});
+/** A group view fixture: entries, a weight, unprotected unless told. */
+function g(entries: number[], extra: Partial<GroupView> = {}): GroupView {
+	return { entries, roles: entries.length > 1 ? "assistant+results" : "assistant", estTokens: 100 * entries.length, preview: "", ...extra };
+}
+
+/** A layout of the given groups. */
+function layoutOf(...groups: GroupView[]): Layout {
+	return { asOf: groups.at(-1)?.entries.at(-1), groups, measured: undefined };
+}
+
+it("flags reworded groups and summarizes them beside the discard set", () => {
+	const layout = layoutOf(
+		g([1]),
+		g([2, 3]),
+		g([4], { protected: "last user message" }),
+	);
+	const rewords = [{ entries: [2, 3], summary: "done", version: 1 }];
+	const out = formatInspect(layout, new Set(), {}, rewords);
+	assert.ok(out.text.includes("Reworded: 2 entries in 1 span, ≈200 by estimate replaced by notes of ≈"), out.text);
+	const line = out.text.split("\n").find((l) => l.startsWith("#2–3"))!;
+	assert.ok(line.includes("[reworded]"), line);
+	assert.ok(!out.text.split("\n").find((l) => l.startsWith("#4"))!.includes("[reworded]"));
+	assert.deepEqual([...out.reworded], [2, 3]);
+	assert.equal(formatInspect(layout, new Set(), {}).text.includes("Reworded:"), false, "no rewords, no line");
 });
