@@ -176,8 +176,9 @@ contributing:
    from `i.cert` at render, `inject.ts:70-78`) is cleared on the selected items so
    the block stays byte-identical between content changes.
 2. **Hook — topics pull.** `hook(GenerationTask, { beforeRequest })`: takes the
-   query from the **newest committed user-input entry's `model[0].content`** —
-   **never** from `request.messages`' "last user message" (skeptic r3 2026-12-21,
+   query from the **newest committed input entry** — extracted via `saidParts`
+   (below) — **never** from `request.messages`' "last user message" (skeptic
+   r3 2026-12-21,
    CRITICAL: `beforeRequest` hooks **chain** (`generation.js:143-148`) and
    `pi-roam-context-control`, always installed and sorting first by plugin name,
    tail-appends a `user`-role meter line at ≥65% usage (`meter.ts:240-247`) — so
@@ -194,13 +195,30 @@ contributing:
    hook; a prior-message suppression set starves follow-up turns because pointers
    are request-only and never in the transcript). The same matched block re-injects
    on every request of the current run (tool rounds, retries); a new user message
-   recomputes. **The run key is the newest committed user-input entry** — newest
-   entry whose `model[0].role === "user"` and kind not `AssistantEntry`/
-   `ToolResultEntry`/`SystemEntry` (compaction/reset count as a new run), via
-   `api.entries` (4-arg: `query, limit, cursor, context`, `types.d.ts:1052-1071`);
-   NOT a message id (pi-ai `UserMessage` is `{role, content, timestamp}`, no id),
-   NOT pi-durable's `InputEntry` (an application kind for another agent's message).
-   No system-prompt writes → no cache churn.
+   recomputes. **The run key is the newest committed input entry** (skeptic r4
+   2026-12-21, correcting r3's kind-exclusion list): the newest entry whose kind
+   is the harness input kind — live stores commit every turn as `pi.harness.input`
+   (`pi.user` never appears; an agent-to-agent or subagent message is committed as
+   `pi.harness.input` too, so the run key advances for them; r3's "NOT pi-durable's
+   `InputEntry`" exclusion was false for pi-roam and, read as an exclusion, made
+   the predicate never match) — guarded by `model?.[0]?.role === "user"`;
+   compaction/reset/assistant/tool-result entries are excluded by kind. **The
+   query is extracted from that entry via `saidParts()`**
+   (`@earendil-works/p4/v1/harness`, precedent `history-excerpts.ts:94-101`): in
+   pi-roam `model[0].content` is never a plain string — it is the input draft's
+   text-part array (sender block first, chat digest after, mention expansions
+   last, `contract.d.ts:215-230`); `saidParts` returns the parts after the sender
+   block and before the expansions, by position, never by reading text, so a
+   `@skill` mention's whole-SKILL.md dump stays out of the query; `String(content)`
+   or a naive join would retrieve against the sender block + expansions (r4
+   CRITICAL). **Paging:** `api.entries` (4-arg: query with `minEntryId`/
+   `maxEntryId`/`order`, `limit`, `cursor`, `context`; `Page = {items, next?}`,
+   default order descending) may not reach the newest input entry in one page —
+   measured: up to 266 entries / 1.17 MB before it, 9 of 93 conversations over 100
+   entries — so page on `next` until an input entry is found, and bound later
+   scans of the same run with `minEntryId` (r4 WARNING). **A mid-run steer is a
+   new input entry** (r4 WARNING): the run key follows it and pointers follow the
+   current question — accepted, not a bug. No system-prompt writes → no cache churn.
 3. **Tools — small surface.** `kb_save` (persist/revise a topic), `kb_observe`
    (atomic observation for later gardening), `kb_search` (manual search), and
    **`kb_open`** (slug → full conclusion/body). `kb_open` is **required**, not
