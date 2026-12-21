@@ -1,0 +1,24 @@
+{
+	"name": "@e4779/pi-roam-memory-door",
+	"version": "0.1.0",
+	"description": "pi-roam plugin: continuity push + topics pull + kb tools on a shared OKF store",
+	"type": "module",
+	"engines": {
+		"node": ">=26.3.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/p4": "^1.10.0"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/p4": {
+			"optional": true
+		}
+	},
+	"dependencies": {
+		"@e4779/pi-continuity": "*"
+	},
+	"scripts": {
+		"check": "tsc -p . --noEmit",
+		"test": "bun test"
+	}
+}
