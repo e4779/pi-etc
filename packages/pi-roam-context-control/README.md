@@ -2,8 +2,9 @@
 
 `@earendil-works/pi-roam-context-control` — a Pi Roam plugin that shows the model its own context usage and lets it
 curate what its requests see: inspect the conversation as the provider sees it, mark whole groups for discard and have
-them projected out of its requests with the yield reported, prune its own context at a task boundary it names, or call
-`context_usage` for the exact numbers on demand.
+them projected out of its requests with the yield reported, replace a settled stretch of whole groups with one note
+the model writes, prune its own context at a task boundary it names, or call `context_usage` for the exact numbers on
+demand.
 
 Usage stays out of the way while the window is free. The advisory appears only once the window
 crosses a configured threshold (default 65%):
@@ -187,6 +188,73 @@ hooks, so projection does not defer it: the meter (real usage of the projected r
 strategy. A cut takes the whole log: marked entries below a later cut fall out with it anyway; marks above the cut
 stay projected.
 
+## The reword tool
+
+`e4779__context_control__tools__reword` — the model draws a line under a settled stretch of its own conversation: one
+contiguous span of whole message groups is replaced by one note the model writes, the conclusion of a stretch of
+investigation in place of the stretch. It is the replacement lever beside `mark` (drop dead weight outright) and
+`prune` (the hard cut at a task boundary), and the transcript stays intact and recallable throughout — search and read
+still return the replaced messages.
+
+```
+Reworded: #193–#203, 11 entries in 3 groups (≈16.0k tokens by estimate) replaced by a note of ≈0.3k — ≈15.7k leave
+your requests from the next request on; call context_usage after your next reply for the real numbers.
+```
+
+**Addressing.** The span is named by entry ids (`entries` — any id of a group takes the whole group) or by a range
+(`from`/`to` — the groups with an entry inside, the inspect tool's range rule, so what a range lists is what a range
+replaces). Ids the layout does not resolve are reported, never fatal; when nothing resolves, the call is refused. The
+selected groups in list order are the span: every group between the first and the last must be selected or resolve no
+entry (a group with no entry ids has no transcript identity and rides with the span), or the call is refused, naming
+the gap: `Reword refused: #x–#y lies inside the span and is not in it — include it, or narrow the span.`
+
+**The note.** One user message — the role the harness's own notes ride — standing at the span's first message's
+position, with `timestamp: 0`, which no entry carries, so the addressing never resolves to it. Its text is pinned:
+
+```
+[context-control] reworded: 11 entries (#193–#203) are replaced by this note; the transcript stays intact and
+recallable — search and read still return them.
+
+<the summary the model wrote>
+```
+
+A mark inside the span is moot — the note replaces the span whatever is marked in it; not refused, not reported.
+
+**The refusals, at call time and by name.** A selected group — or one inside the span — carrying a protection reason
+(the system message, the context's head, the last user message, the current turn's trailing group) refuses the call;
+a span intersecting an existing reword's span refuses (`… is already reworded; revert it first`), while a span
+identical to an existing one rewrites its summary (an interrupted call may rerun and land the same span); a summary
+outside 1..4000 characters once trimmed refuses; a selection that resolves nothing — `from` greater than `to`
+included — refuses. A refusal is a normal answer, not an error: `isError` stays false, nothing is changed, and the
+structured output carries the records unchanged.
+
+**The revert.** `{ entries: [...], revert: true }` lifts every reword whose span holds any of the entries — the
+groups return to the view, and the removed records' entries are not re-marked. A revert of an id no span holds
+answers `Nothing to revert: no reword holds #197.` — not an error.
+
+**The request side.** From the next request on the span's messages leave the request and one note stands in their
+place; the visibility line gains a reword clause (`reworded: 3 spans (33 entries, ≈48.0k tokens replaced by notes of
+≈0.9k)`), and `inspect` flags the span's groups `[reworded]` and counts them in its summary. A reword that does not
+save tokens is accepted and reported — the answer names both weights; a rewrite for clarity at the same weight is
+legitimate.
+
+**Fail open on restart.** The rewords live in the worker facet's memory beside the marks, with no persistence: a
+restart loses them and the reworded groups return — the marks' own semantics; a durable store for both is a named
+following increment.
+
+It is direct and model-only, behind the kind's version-6 `reword` switch; a switched-off reword is not offered.
+
+### mark, reword or prune — when which
+
+The three levers divide by what the material is:
+
+- **mark** — dead weight as it forms: a group the model will never read again, projected out whole, the transcript
+  intact. Drop, don't replace.
+- **reword** — a settled stretch: the investigation is over and the model knows its conclusion; the stretch leaves
+  the request and the conclusion stands in its place. Replace, don't drop.
+- **prune** — a task boundary: the run hands over to a fresh context with a recovery note of its own. The hard cut,
+  for when the window is full of needed material.
+
 ## The restart line
 
 After a context restart — a compaction wrote a new head marker, or a handoff/prune wrote a `pi.reset` — the usage
@@ -207,16 +275,18 @@ new context starts clean.
 
 The tools live in their own agent-tools kind (`e4779.context-control.tools`),
 seeded in Pi, so every session has them unless a place hides it or a nearer one
-overrides it. One switch per tool — `prune`, `mark` and `inspect` (all default on),
+overrides it. One switch per tool — `prune`, `mark`, `inspect` and `reword` (all default on),
 beside the kind's `manage`: Settings shows the kind under "Agent tools", one row per
 switch; a flip applies
 from the next request, and a call the model emitted before the harness dropped a
 switched-off tool is refused. `context_usage` has no switch of its own — it rides
-the kind unconditionally, and the switches gate `prune`, `mark` and `inspect`. The
-version-3 meter threshold (`meterThreshold`, set through `setMeterThreshold`)
+the kind unconditionally, and the switches gate `prune`, `mark`, `inspect` and
+`reword`. The version-3 meter threshold (`meterThreshold`, set through `setMeterThreshold`)
 lives beside the switches and is not switch-gated either. The `inspect` switch
 arrived with the kind's version 5; things made before version 5 read no `inspect`
-in their disabled list and are answered the switches they know.
+in their disabled list and are answered the switches they know. The `reword` switch
+arrived with the kind's version 6; things made before version 6 read no `reword` in
+their disabled list and are answered the switches they know.
 
 ## The compaction door
 

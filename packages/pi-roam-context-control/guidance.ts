@@ -5,7 +5,7 @@
 // tool's paragraph is present only while its tool is offered, so an off switch is never mentioned.
 import { fmt } from "./fmt.ts";
 import type { MeterReading } from "./meter.ts";
-import { CONTEXT_USAGE_TOOL, INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL } from "./tool-names.ts";
+import { CONTEXT_USAGE_TOOL, INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL, REWORD_TOOL } from "./tool-names.ts";
 
 /**
  * The gated usage line, or `undefined` below the threshold: silence by design while the window is free. At or above
@@ -23,13 +23,15 @@ export function usageLine(reading: MeterReading, threshold: number): string | un
 /**
  * The pedagogy section's text, or `undefined` when none of mark, prune and context_usage is offered. Each tool's
  * paragraph is present only while its tool is in `toolNames`; the closing "act now" line only while at least one of
- * mark/prune is offered (it tells the model what to do with those two levers). The draft's "default 65%" stays as
- * written: the threshold is configurable, and the draft already says "configured threshold".
+ * mark/prune is offered (it tells the model what to do with those levers — and, while reword is offered too, with
+ * reword's). The draft's "default 65%" stays as written: the threshold is configurable, and the draft already says
+ * "configured threshold".
  */
 export function pedagogyText(toolNames: readonly string[]): string | undefined {
 	const hasUsage = toolNames.includes(CONTEXT_USAGE_TOOL);
 	const hasInspect = toolNames.includes(INSPECT_TOOL);
 	const hasMark = toolNames.includes(MARK_TOOL);
+	const hasReword = toolNames.includes(REWORD_TOOL);
 	const hasPrune = toolNames.includes(PRUNE_TOOL);
 	if (!hasUsage && !hasMark && !hasPrune) return undefined;
 	const lines = ["Context control (this plugin): you manage your own context window."];
@@ -58,6 +60,14 @@ export function pedagogyText(toolNames: readonly string[]): string | undefined {
 				"did not help before that reading.",
 		);
 	}
+	if (hasReword) {
+		lines.push(
+			"- `reword`: replaces a contiguous span of whole groups — `entries` ids or `from`/`to` — with one note " +
+				"you write: the conclusion of a stretch of investigation in place of the stretch. The transcript stays " +
+				"intact and recallable. The answer says the span's weight and the note's by estimate; `context_usage` " +
+				"after the next reply gives the real numbers. Revert with `revert: true`.",
+		);
+	}
 	if (hasPrune) {
 		lines.push(
 			"- `prune`: hands the run to a fresh context at a boundary you name, with a recovery note of your own " +
@@ -67,8 +77,12 @@ export function pedagogyText(toolNames: readonly string[]): string | undefined {
 	}
 	if (hasMark || hasPrune) {
 		lines.push(
-			"- When the usage line appears, act: mark dead zones now, prune at the next boundary. When in doubt, " +
-				"don't cut; when you need lost ground, search the transcript for it — it is intact.",
+			hasReword
+				? "- When the usage line appears, act: mark dead zones now, reword settled stretches, prune at the " +
+					"next boundary. When in doubt, don't cut; when you need lost ground, search the transcript for it " +
+					"— it is intact."
+				: "- When the usage line appears, act: mark dead zones now, prune at the next boundary. When in " +
+					"doubt, don't cut; when you need lost ground, search the transcript for it — it is intact.",
 		);
 	}
 	return lines.join("\n");

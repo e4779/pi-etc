@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { formatUsageAnswer, pedagogyText, usageLine } from "../guidance.ts";
-import { CONTEXT_USAGE_TOOL, INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL } from "../tool-names.ts";
+import { CONTEXT_USAGE_TOOL, INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL, REWORD_TOOL } from "../tool-names.ts";
 
 // --- usageLine: the gated advisory ---
 
@@ -54,6 +54,18 @@ it("teaches the inspect loop and the measure-don't-predict rule", () => {
 	// Inspect alone (no mark/prune) still teaches it: its paragraph is present while its tool is offered.
 	const inspectOnly = pedagogyText([INSPECT_TOOL, CONTEXT_USAGE_TOOL])!;
 	assert.ok(inspectOnly.includes("`inspect`: your conversation as the provider sees it"));
+});
+
+it("the reword paragraph appears only while the tool is offered, and the act-now line names it", () => {
+	const without = pedagogyText([CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL])!;
+	assert.ok(!without.includes("`reword`"), without);
+	// `with` is a reserved word in strict mode: the plan's test named it so, renamed here, assertions unchanged.
+	const withReword = pedagogyText([CONTEXT_USAGE_TOOL, MARK_TOOL, REWORD_TOOL, PRUNE_TOOL])!;
+	assert.ok(withReword.includes("`reword`"), withReword);
+	assert.ok(
+		withReword.includes("mark dead zones now, reword settled stretches, prune at the next boundary"),
+		withReword,
+	);
 });
 
 // --- formatUsageAnswer: the context_usage tool's text ---
