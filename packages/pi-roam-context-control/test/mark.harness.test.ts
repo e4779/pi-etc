@@ -75,11 +75,15 @@ if (p4 && testing && worker && serverApi && contract) {
 			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
 			assert.deepEqual([...h.errors], [], "no host errors");
 			// Facet memory is not observable from the harness: the tool's answer is the observation channel, its text
-			// and structured output both carrying the conversation's discard set after the call.
+			// and structured output both carrying the conversation's discard set after the call — now with the yield
+			// the layout weighs it at (the plan's whole-group mark answer).
 			const answers = markAnswers(h);
 			assert.equal(answers.length, 1, `the mark tool answered once; results: ${JSON.stringify(h.results())}`);
 			assert.ok(!answers[0]!.isError, `the call succeeded: ${answers[0]!.text}`);
-			assert.ok(answers[0]!.text.startsWith("Discard set: [7]."), `the snapshot holds 7: ${answers[0]!.text}`);
+			assert.ok(
+				answers[0]!.text.startsWith("Discard set: 1 entries"),
+				`the snapshot holds one entry: ${answers[0]!.text}`,
+			);
 		});
 
 		it("unmarks on the model's call: the discard set empties again", async () => {
@@ -91,11 +95,15 @@ if (p4 && testing && worker && serverApi && contract) {
 			const result = await h.ask("go", context);
 			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
 			assert.deepEqual([...h.errors], [], "no host errors");
-			// Two rounds, both answers in the latest request: the first reports the mark landed, the second that the
-			// unmark removed it — the store held 7 between the calls, or the second would still report it.
+			// Two rounds, both answers in the latest request: the first reports the mark landed (with the yield), the
+			// second that the unmark removed it — the store held 7 between the calls, or the second would still
+			// report it. The unmark answer keeps the plain set shape.
 			const answers = markAnswers(h);
 			assert.equal(answers.length, 2, `the mark tool answered twice; results: ${JSON.stringify(h.results())}`);
-			assert.ok(answers[0]!.text.startsWith("Discard set: [7]."), `the first call marked 7: ${answers[0]!.text}`);
+			assert.ok(
+				answers[0]!.text.startsWith("Discard set: 1 entries"),
+				`the first call marked one entry: ${answers[0]!.text}`,
+			);
 			assert.ok(answers[1]!.text.startsWith("Discard set: []."), `the second call unmarked it: ${answers[1]!.text}`);
 		});
 

@@ -133,9 +133,3 @@ export function formatUnmarked(marked: readonly number[]): string {
 		'recallable; unmark with { "discard": false }.'
 	);
 }
-
-/**
- * The old name, kept as an alias while the worker still wires the mark tool over it: the tool's mark-with-yield
- * answer (`layout.ts`'s `formatMark`) and this unmark answer replace it when the worker is rewired.
- */
-export const formatMarked = formatUnmarked;

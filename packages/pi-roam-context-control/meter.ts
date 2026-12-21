@@ -228,7 +228,10 @@ export function meterBeforeRequest(
 	context: Context,
 ) => Promise<{ readonly messages: readonly Message[] }> {
 	return async (request, api, context) => {
-		const reading = await latestReading(api, context);
+		// The stamp is the reply slot's: the reading measures the previous request's reply, and the previous request
+		// projected with the version the projection hook shifted into `reply` (the worker shifts the slots before it
+		// projects, and this hook runs after it in the same request).
+		const reading = await latestReading(api, context, usage.stamps.get(api.conversationId)?.reply ?? 0);
 		usage.readings.set(api.conversationId, reading);
 		const appended: Message[] = [];
 		// The advisory gates on `offered` as well as the threshold: `threshold` keeps the last mirrored value while no

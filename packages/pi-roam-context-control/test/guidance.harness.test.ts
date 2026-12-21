@@ -160,8 +160,9 @@ if (p4 && testing && worker && serverApi && contract) {
 			// asserted through the text: p4 drops a model-issued call's structuredOutput before the model sees it
 			// ("the model never sees structured output"), so the harness has no other observation channel — and the
 			// text carries the same numbers. Schema conformance of the structured output is the typecheck's job.
-			// No reading yet: the first ask's request hook published `undefined` (nothing committed to read), so the
-			// answer says usage is unknown, with the threshold and the line's state beside it.
+			// No reading yet: the first ask's request hook published `undefined` (nothing committed to read), and the
+			// `afterResponse` handler publishes only final answers, not the tool-call reply that produced this very
+			// call — so the answer says usage is unknown, with the threshold and the line's state beside it.
 			assert.ok(answers[0]!.text.includes("usage unknown"), `no reading yet: ${answers[0]!.text}`);
 			// Word-boundary regex: "0 projected out" is a substring of "10 projected out" (and any bigger count),
 			// so `includes` would pass on a wrong count.

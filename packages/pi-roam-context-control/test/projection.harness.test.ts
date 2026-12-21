@@ -180,11 +180,12 @@ if (p4 && testing && worker && serverApi && contract) {
 				`the marked assistant entry is projected out; texts: ${JSON.stringify(texts)}`,
 			);
 
-			// The visibility line: tail-appended, counted from fact, matching the plan's pinned shape.
-			const visibility = last.find((message) => /projected: \d+ entries out of the request/.test(message.text));
+			// The visibility line: tail-appended, counted from fact, matching the plan's pinned shape — groups, the
+			// entries projected, and the weight by estimate.
+			const visibility = last.find((message) => /projected: \d+ groups \(\d+ entries/.test(message.text));
 			assert.ok(visibility !== undefined, `the visibility line is there; texts: ${JSON.stringify(texts)}`);
 			assert.ok(
-				/projected: 1 entries out of the request/.test(visibility.text),
+				/projected: \d+ groups \(1 entries/.test(visibility.text),
 				`the count comes from the messages actually projected; line: ${visibility.text}`,
 			);
 
@@ -215,7 +216,7 @@ if (p4 && testing && worker && serverApi && contract) {
 			const last = requests[requests.length - 1]!;
 			const texts = last.map((message) => message.text);
 			assert.ok(
-				!texts.some((text) => /projected: \d+ entries out of the request/.test(text)),
+				!texts.some((text) => /projected: \d+ groups \(\d+ entries/.test(text)),
 				`no visibility line without marks; texts: ${JSON.stringify(texts)}`,
 			);
 			// The unprojected list: the whole conversation stays in the request — every earlier message present,
@@ -316,7 +317,7 @@ if (p4 && testing && worker && serverApi && contract) {
 				`the reset note stays in the request; texts: ${JSON.stringify(texts)}`,
 			);
 			assert.ok(
-				!texts.some((text) => /projected: \d+ entries out of the request/.test(text)),
+				!texts.some((text) => /projected: \d+ groups \(\d+ entries/.test(text)),
 				`the mark on the head marker is ignored, nothing projected; texts: ${JSON.stringify(texts)}`,
 			);
 		});
@@ -353,21 +354,25 @@ if (p4 && testing && worker && serverApi && contract) {
 			const requests = seen();
 			const last = requests[requests.length - 1]!;
 			const texts = last.map((message) => message.text);
-			// The first round's tool result ("Discard set: [].") is gone; the second round's (naming the ids) stays.
+			// The first round's tool result (the empty probe's answer) is gone; the second round's stays.
 			assert.ok(
-				!texts.some((text) => text.startsWith("Discard set: [].")),
+				!texts.some((text) => text.startsWith("Discard set: 0 entries")),
 				`the calling group is projected out; texts: ${JSON.stringify(texts)}`,
 			);
-			const visibility = last.find((message) => /projected: \d+ entries out of the request/.test(message.text));
+			const visibility = last.find((message) => /projected: \d+ groups \(\d+ entries/.test(message.text));
 			assert.ok(visibility !== undefined, `the visibility line is there; texts: ${JSON.stringify(texts)}`);
-			const count = /projected: (\d+) entries out of the request/.exec(visibility.text)?.[1];
+			const count = /projected: \d+ groups \((\d+) entries/.exec(visibility.text)?.[1];
 			assert.ok(
 				count !== undefined && Number(count) >= 2,
 				`the group's messages counted (at least the calling pair); line: ${visibility.text}`,
 			);
 		});
 
-		it("refuses whole when the mark covers only one half of a calling group, and says why", async () => {
+		it("expands a half mark to the whole calling group: the pair leaves together, no refusal", async () => {
+			// The whole-group refusal in `projectMessages` is now the defensive guard it became: the mark tool
+			// expands every id through the layout, so a half mark never reaches the projection as a mid-group cut
+			// (the refusal itself stays pinned by the unit suite, `projection.test.ts`). This test pins the tool's
+			// side: marking one half expands to the group, and the next request projects the pair whole.
 			// Round 1: a tool call — the pair to half-mark.
 			h.respond([
 				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [], discard: true })], { stopReason: "toolUse" }),
@@ -377,15 +382,15 @@ if (p4 && testing && worker && serverApi && contract) {
 			const entries = await entriesOf(h);
 			// Mark only the tool-result half of the calling group. The tool result's entry is the robust half to
 			// mark: its message's structural key is unique to it (a toolResult role), while the calling message's
-			// key can collide with a later assistant message's and resolve elsewhere — marking the tool result
-			// leaves exactly one half of the group marked whichever way the calling message resolves.
+			// key can collide with a later assistant message's and resolve elsewhere — the expansion marks the whole
+			// group whichever way the calling message resolves.
 			const result = entries.find((entry) => entry.kind === "pi.tool-result");
 			assert.ok(
 				result !== undefined,
 				`the tool result entry exists; kinds: ${entries.map((e) => e.kind).join(", ")}`,
 			);
 
-			// Round 2: mark only the tool-result half — a mid-group cut, refused whole.
+			// Round 2: mark only the tool-result half — it expands to the calling group.
 			h.respond([
 				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [result.id], discard: true })], {
 					stopReason: "toolUse",
@@ -396,19 +401,26 @@ if (p4 && testing && worker && serverApi && contract) {
 			assert.equal(asked.status, "done", `the run settled: ${JSON.stringify(asked)}`);
 			assert.deepEqual([...h.errors], [], "no host errors");
 
+			// The mark answer names the expansion: the one id became the group's ids.
+			const answers = h.results().filter((r) => r.tool === MARK_TOOL);
+			const marked = answers[answers.length - 1]!;
+			assert.ok(!marked.isError, `the mark call succeeded: ${marked.text}`);
+			assert.ok(
+				marked.text.includes("Expanded"),
+				`the answer names the expansion: ${marked.text}`,
+			);
+
 			const requests = seen();
 			const last = requests[requests.length - 1]!;
 			const texts = last.map((message) => message.text);
 			const refusal = last.find((message) => /Projection refused/.test(message.text));
-			assert.ok(refusal !== undefined, `the model-visible diagnostic is there; texts: ${JSON.stringify(texts)}`);
+			assert.ok(refusal === undefined, `no mid-group cut reached the projection; texts: ${JSON.stringify(texts)}`);
+			const visibility = last.find((message) => /projected: \d+ groups \(\d+ entries/.test(message.text));
+			assert.ok(visibility !== undefined, `the pair left with a visibility line; texts: ${JSON.stringify(texts)}`);
+			// The first round's tool result (the empty probe's answer) is gone — the pair projected whole.
 			assert.ok(
-				!texts.some((text) => /projected: \d+ entries out of the request/.test(text)),
-				`nothing was projected; texts: ${JSON.stringify(texts)}`,
-			);
-			// The pair stays whole: the first round's tool result is still in the request.
-			assert.ok(
-				texts.some((text) => text.startsWith("Discard set: [].")),
-				`the unprojected pair stays; texts: ${JSON.stringify(texts)}`,
+				!texts.some((text) => text.startsWith("Discard set: 0 entries")),
+				`the calling group is projected out; texts: ${JSON.stringify(texts)}`,
 			);
 		});
 
@@ -424,7 +436,7 @@ if (p4 && testing && worker && serverApi && contract) {
 			assert.equal(answers.length, 1, `the probe answered once; results: ${JSON.stringify(h.results())}`);
 			assert.ok(!answers[0]!.isError, `the probe succeeded: ${answers[0]!.text}`);
 			assert.ok(
-				answers[0]!.text.startsWith("Discard set: []."),
+				answers[0]!.text.startsWith("Discard set: 0 entries"),
 				`the empty list marks nothing, the answer reports the set: ${answers[0]!.text}`,
 			);
 		});

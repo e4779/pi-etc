@@ -21,7 +21,7 @@ import {
 import { MANAGE, switchOf } from "@earendil-works/p4/v1/harness";
 import { type ModelId, type ProviderId, SessionModels } from "@earendil-works/p4/v1/providers";
 import type { ConversationId, Cursor, EntryId, HookApi, Message } from "@earendil-works/p4/v1/worker";
-import { chord, defineExtension, GenerationTask, hold, hook, section } from "@earendil-works/p4/v1/worker";
+import { chord, CompactionTask, defineExtension, GenerationTask, hold, hook, section } from "@earendil-works/p4/v1/worker";
 import {
 	againAll,
 	againWhen,
@@ -39,6 +39,7 @@ import {
 	thingHarness,
 } from "@earendil-works/p4/v1/worker/harness";
 import { compactionSettings, DEFAULT_KEEP_FRACTION } from "./compaction.ts";
+import { decideDecline } from "./compaction-guard.ts";
 import {
 	CONTEXT_TOOLS_SWITCHES,
 	CONTEXT_USAGE_TOOL,
@@ -46,15 +47,29 @@ import {
 	DEFAULT_COMPACTION_OVERRIDES,
 } from "./contract.ts";
 import { formatUsageAnswer, pedagogyText, usageLine } from "./guidance.ts";
-import { buildLayout, formatInspect, type Layout } from "./layout.ts";
-import { createMarksStore, formatMarked, MARK_DESCRIPTION, MARK_TOOL, type MarksStore } from "./marks.ts";
-import { createUsageState, DEFAULT_METER_THRESHOLD, meterBeforeRequest, type MeterReading, type UsageState } from "./meter.ts";
+import {
+	buildLayout,
+	type Expansion,
+	expandToGroups,
+	formatInspect,
+	formatMark,
+	type Layout,
+} from "./layout.ts";
+import { createMarksStore, formatUnmarked, MARK_DESCRIPTION, MARK_TOOL, type MarksStore } from "./marks.ts";
+import {
+	createUsageState,
+	DEFAULT_METER_THRESHOLD,
+	meterBeforeRequest,
+	type MeterReading,
+	publishReplyReading,
+	type UsageState,
+} from "./meter.ts";
 import { contextControlPlugin } from "./plugin.ts";
 import { buildKeyMap, projectMessages } from "./projection.ts";
 import { INSPECT_TOOL } from "./tool-names.ts";
 import { PRUNE_TOOL } from "./prune.ts";
 import { pruneTool } from "./prune-tool.ts";
-import { buildVisibilityLine } from "./visibility.ts";
+import { buildDeclineLine, buildRestartLine, buildVisibilityLine } from "./visibility.ts";
 
 /** The switches of a held thing's reference read with Use: `disabled`, as the kind gives it (TypeScript can't follow
  *  it through the generic kind, as the harness's own `switchedTools` reads it). `meterThreshold` comes with version
@@ -80,8 +95,9 @@ const MarkArgs = obj({
 	discard: bool(),
 });
 
-/** The mark tool's structured output: the conversation's discard set after the call, ids sorted. */
-const Marked = obj({ marked: arr(int()) });
+/** The mark tool's structured output: the conversation's discard set after the call, ids sorted, with the yield the
+ *  layout weighs it at (the same numbers the text answer carries). */
+const Marked = obj({ marked: arr(int()), groups: int(), estTokens: int() });
 
 export default defineFacet((host, self) => {
 	// The window's door: the contribute object below declares the writable the model's context window is published
@@ -171,6 +187,11 @@ export default defineFacet((host, self) => {
 	// projection that reads it lives in this same facet's closure — worker-facet memory by design, no persistence
 	// (a restart loses the marks and everything is visible again).
 	const marks = createMarksStore();
+	// The versions a threshold compaction was declined for, and the decline weights awaiting their one visibility
+	// line: the guard writes both on a decline, the projection hook reports the pending one once and clears it. A
+	// decline is granted once per state of the marks, so the version guards the second.
+	const declined = new Map<ConversationId, number>();
+	const declinePending = new Map<ConversationId, number>();
 	// The entries scans the projection hook works from, one per conversation: tail-cached, and reset when the
 	// conversation's view head changes (a reset or handoff — see `projectionBeforeRequest`).
 	const scans = new Map<ConversationId, Scan>();
@@ -204,10 +225,36 @@ export default defineFacet((host, self) => {
 				// The projection handler runs before the meter handler: the meter reads the projected list, and both
 				// lines coexist in one request.
 				hook(GenerationTask, {
-					beforeRequest: projectionBeforeRequest(marks, scans, layouts, usage),
+					beforeRequest: projectionBeforeRequest(marks, scans, layouts, usage, declined, declinePending),
 				}),
 				hook(GenerationTask, {
 					beforeRequest: meterBeforeRequest(usage),
+				}),
+				// The reply reading `afterResponse` publishes: the tools cannot read entries, so a `context_usage`
+				// call in the round after a reply must read that reply, and the guard compares stamps, not hook order.
+				// The stamp is the request slot's — the version this request projected with — so marks made after the
+				// request went out are "new" against the reading. Only the FINAL answer publishes: a mid-round
+				// tool-call reply would publish before its own round's tools run (the usage tool would read the
+				// request's in-flight measurement), and after a restart the restart wording — "no reading yet" —
+				// would never be observable. The final answer is the reply the loop closes on.
+				hook(GenerationTask, {
+					afterResponse: async (message, api, context) => {
+						if (message.stopReason === "toolUse") return;
+						publishReplyReading(
+							usage,
+							api.conversationId,
+							message,
+							usage.stamps.get(api.conversationId)?.request ?? 0,
+							await modelWindow(api, context),
+						);
+					},
+				}),
+				// The compaction guard: declines a threshold compaction once when the marks made since the measured
+				// reply would bring the context a whole background zone below the background threshold, so the
+				// projection gets the next request to prove itself. `manual` (a person asked) and `overflow` (the
+				// provider already refused) never decline — `decideDecline` holds that rule.
+				hook(CompactionTask, {
+					beforeCompact: compactionGuard(marks, layouts, usage, declined, declinePending),
 				}),
 			],
 		}),
@@ -255,7 +302,7 @@ export default defineFacet((host, self) => {
 		const off = use.disabled.value;
 		const tools: readonly HarnessTool[] = [
 			...(off.includes("prune") ? [] : [pruneTool()]),
-			...(off.includes("mark") ? [] : [markTool(marks)]),
+			...(off.includes("mark") ? [] : [markTool(marks, layouts)]),
 			...(off.includes("inspect") ? [] : [inspectTool({ layouts, marks })]),
 			// No switch gates the usage tool and no threshold gates its offering: it rides the kind while Use is held,
 			// offered below the threshold like mark and prune. The threshold gates the usage line, never the tools.
@@ -335,13 +382,15 @@ function windowEffect(
 }
 
 /**
- * `mark`: the model's own curation of what its requests see — entries marked discard leave them from the next request
- * on (the projection itself is a later task), nothing is ever deleted. The answer carries the conversation's discard
- * set after the call, its text and its structured output both: facet memory is not observable from outside the
- * worker, so the answer is the observation channel, and the model benefits from seeing what it marked. Like `prune`,
- * direct and `callers: ["model"]`: marking is the model's own decision, not a script's.
+ * `mark`: the model's own curation of what its requests see — `discard: true` marks whole groups (any entry id of a
+ * group expands to the group's ids through the published layout; ids the layout does not know are recorded as they
+ * are and reported unknown), `discard: false` unmarks exactly as given. The answer carries the discard set after the
+ * call with what it is worth by estimate — the loop closes: `context_usage` after the next reply gives the real
+ * numbers. Facet memory is not observable from outside the worker, so the answer is the observation channel, its
+ * text and its structured output both. Like `prune`, direct and `callers: ["model"]`: marking is the model's own
+ * decision, not a script's.
  */
-function markTool(store: MarksStore) {
+function markTool(store: MarksStore, layouts: Map<ConversationId, Layout>) {
 	return defineTool({
 		name: MARK_TOOL,
 		direct: true,
@@ -358,12 +407,48 @@ function markTool(store: MarksStore) {
 		// Marking is idempotent: an interrupted call may rerun on recovery and land the same marks.
 		replay: "safe",
 		execute: async ({ entries, discard }, api) => {
-			if (discard) store.mark(api.conversationId, entries);
-			else store.unmark(api.conversationId, entries);
+			const layout = layouts.get(api.conversationId);
+			let expansion: { known: number[]; unknown: number[]; protected: { entry: number; reason: string }[]; groups: readonly Expansion[] } = {
+				known: [],
+				unknown: [],
+				protected: [],
+				groups: [],
+			};
+			if (discard) {
+				// Whole-group marking over the published layout; ids the layout does not resolve (newer than `asOf`
+				// or stale) are recorded as they are and reported unknown to the layout — fail open.
+				if (layout === undefined) expansion.unknown = [...entries];
+				else expansion = expandToGroups(layout, entries);
+				const toMark = new Set<number>([...entries, ...expansion.known, ...expansion.unknown]);
+				// A protected group is recorded too (the projection ignores it, never fatal) and reported with its
+				// reason: the whole group, so a later unmark can lift it exactly.
+				for (const hit of expansion.protected) {
+					const group = layout?.groups.find((candidate) => candidate.entries.includes(hit.entry));
+					if (group !== undefined) for (const entry of group.entries) toMark.add(entry);
+				}
+				store.mark(api.conversationId, [...toMark]);
+			} else {
+				store.unmark(api.conversationId, entries);
+			}
 			const marked = [...store.snapshot(api.conversationId)].sort((a, b) => a - b);
+			// The yield: the wholly-marked, unprotected groups of the layout — what the marks are actually worth.
+			const markedSet = new Set(marked);
+			let markedGroups = 0;
+			let markedEstTokens = 0;
+			if (layout !== undefined) {
+				for (const group of layout.groups) {
+					if (group.protected !== undefined || group.entries.length === 0) continue;
+					if (!group.entries.every((entry) => markedSet.has(entry))) continue;
+					markedGroups++;
+					markedEstTokens += group.estTokens;
+				}
+			}
+			const text = discard
+				? formatMark(marked, markedGroups, markedEstTokens, expansion)
+				: formatUnmarked(marked);
 			return {
-				output: [{ type: "text", text: formatMarked(marked) }],
-				structuredOutput: { marked },
+				output: [{ type: "text", text }],
+				structuredOutput: { marked, groups: markedGroups, estTokens: markedEstTokens },
 			};
 		},
 	});
@@ -525,6 +610,7 @@ function usageTool(usage: UsageState) {
 							threshold: usage.threshold,
 							projectedOut,
 							lineShown,
+							restarted: usage.restarted.has(api.conversationId),
 						}),
 					},
 				],
@@ -660,6 +746,62 @@ function note(text: string): Message {
 	return { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
 }
 
+/** The conversation's model's context window, or undefined: the window the reply reading publishes against. */
+async function modelWindow(api: HookApi, context: Context): Promise<number | undefined> {
+	try {
+		const ref = (await api.agent(context)).model;
+		if (!ref) return undefined;
+		return api.models.getModel(ref.provider, ref.modelId)?.contextWindow;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Durable's own fallbacks, for a conversation whose agent carries no compaction fields of its own (the spec's
+ *  guard rule: read `(await api.agent(context)).compaction`, fall back to these). */
+const GUARD_DEFAULT_RESERVE_TOKENS = 16_384;
+const GUARD_DEFAULT_BACKGROUND_TOKENS = 32_768;
+
+/**
+ * The compaction guard's `beforeCompact` handler: declines a threshold compaction once when the marks made since the
+ * measured reply would bring the context a whole background zone below the background threshold (`decideDecline`
+ * holds the rule), records the version it declined for, and parks the weight for the next request's one decline line.
+ * It reads only state the `afterResponse` publication settled — the reading's stamp is the version the measured
+ * request projected with — so whether the compaction's hook or the request's hooks run first changes nothing it
+ * decides (the plan's Review Focus 2).
+ */
+function compactionGuard(
+	marks: MarksStore,
+	layouts: Map<ConversationId, Layout>,
+	usage: UsageState,
+	declined: Map<ConversationId, number>,
+	declinePending: Map<ConversationId, number>,
+) {
+	return async (compaction: { readonly reason: string }, api: HookApi, context: Context) => {
+		const conversationId = api.conversationId;
+		const layout = layouts.get(conversationId);
+		// No layout (no request through the projection hook yet): nothing to weigh the marks against.
+		if (layout === undefined) return undefined;
+		const resolved = (await api.agent(context)).compaction;
+		const decision = decideDecline({
+			reason: compaction.reason as "manual" | "threshold" | "overflow",
+			reading: usage.readings.get(conversationId),
+			layout,
+			marked: marks.snapshot(conversationId),
+			stamps: marks.stamps(conversationId),
+			currentVersion: marks.version(conversationId),
+			declinedVersion: declined.get(conversationId),
+			contextWindow: usage.readings.get(conversationId)?.contextWindow ?? 0,
+			reserveTokens: resolved?.reserveTokens ?? GUARD_DEFAULT_RESERVE_TOKENS,
+			backgroundTokens: resolved?.backgroundTokens ?? GUARD_DEFAULT_BACKGROUND_TOKENS,
+		});
+		if (!decision.decline) return undefined;
+		declined.set(conversationId, marks.version(conversationId));
+		declinePending.set(conversationId, decision.estTokens);
+		return { kind: "decline" as const };
+	};
+}
+
 /**
  * The layout of one request: the message list the provider gets, through the conversation's key map and entry kinds,
  * with the reading the last request published as the measured line. Built by the projection hook before it projects
@@ -677,23 +819,27 @@ function layoutOf(
 }
 
 /**
- * The projection `beforeRequest` handler: resolves the conversation's marks out of the request's messages and hands
- * on the projected list with the visibility line tail-appended — or the unchanged list with a refusal diagnostic
- * when the marks cut a group (whole refusal, never partial). The key map and the entry kinds come from one cached
- * scan of `api.entries()` (the tail cache reads only what is newer than the last request); the same scan watches the
- * head marker, and when it changed since the last request — a reset or a handoff started a new context — the
- * conversation's marks are cleared, so the new context starts clean. Stale marks (entries whose messages edits
- * replaced, entries that fell out of the log) resolve to nothing: fail open, everything stays visible.
+ * The projection `beforeRequest` handler: publishes the request's layout, shifts the stamp slots, resolves the
+ * conversation's marks out of the request's messages and hands on the projected list with the restart, decline and
+ * visibility lines tail-appended — or the unchanged list with a refusal diagnostic when the marks cut a group (whole
+ * refusal, never partial). The key map and the entry kinds come from one cached scan of `api.entries()` (the tail
+ * cache reads only what is newer than the last request); the same scan watches the head marker, and when it changed
+ * since the last request — a reset, a handoff or a compaction started a new context — the conversation's marks are
+ * cleared, its stale reading withdrawn and the restart flag set, so the new context starts clean and the model is
+ * told. Stale marks (entries whose messages edits replaced, entries that fell out of the log) resolve to nothing:
+ * fail open, everything stays visible.
  *
- * The refusal diagnostic rides the message list: `beforeRequest`'s api carries no `diagnostic()` (that is the tool
- * api's), and the list is the only channel the model sees from a hook — the refusal text goes out as a tail-appended
- * user message, and nothing is projected.
+ * The diagnostics ride the message list: `beforeRequest`'s api carries no `diagnostic()` (that is the tool api's),
+ * and the list is the only channel the model sees from a hook — the texts go out as tail-appended user messages, and
+ * a refusal projects nothing.
  */
 function projectionBeforeRequest(
 	marks: MarksStore,
 	scans: Map<ConversationId, Scan>,
 	layouts: Map<ConversationId, Layout>,
 	usage: UsageState,
+	declined: Map<ConversationId, number>,
+	declinePending: Map<ConversationId, number>,
 ): (
 	request: { readonly messages: readonly Message[] },
 	api: HookApi,
@@ -714,26 +860,70 @@ function projectionBeforeRequest(
 		if (seen === undefined) await scanAll(api, context, scan);
 		else await scanTail(api, context, scan);
 		scans.set(conversationId, scan);
-		// The view head changed since the last request: a reset or a handoff wrote a new head marker, and the new
-		// context starts clean — the old conversation's marks go with the context they curated.
-		if (seen !== undefined && seenHead !== scan.headId) marks.clear(conversationId);
+		// The view head changed since the last request: a reset, a handoff or a compaction wrote a new head marker.
+		// The new context starts clean — the old conversation's marks go with the context they curated — the stale
+		// reading is withdrawn, the restart flag set until a reply publishes a defined one, and the restart line
+		// rides the request; the guard's state for the old context goes with it.
+		let restart = false;
+		if (seen !== undefined && seenHead !== scan.headId) {
+			marks.clear(conversationId);
+			usage.readings.delete(conversationId);
+			usage.restarted.add(conversationId);
+			declined.delete(conversationId);
+			declinePending.delete(conversationId);
+			restart = true;
+		}
+		// The stamp slots shift before the projection: `request` is the version this request is about to project
+		// with (what `afterResponse` publishes its reading under), `reply` the version the previous request applied
+		// (what `beforeRequest`'s publication of the previous reply carries — the guard compares stamps, not order).
+		const prevStamps = usage.stamps.get(conversationId);
+		usage.stamps.set(conversationId, {
+			request: marks.version(conversationId),
+			reply: prevStamps?.request ?? 0,
+		});
 		// The layout of the request the provider is about to get, built before any drop and published for the
-		// inspect tool: the unprojected list is "what the model sees now", and the reading it rides is the one the
-		// last request published.
+		// inspect tool and the mark tool's expansion: the unprojected list is "what the model sees now", and the
+		// reading it rides is the one the last request published.
 		layouts.set(
 			conversationId,
 			layoutOf(request.messages, scan.keyMap, scan.entryKinds, usage.readings.get(conversationId)),
 		);
-		const result = projectMessages(request, scan.keyMap, marks.snapshot(conversationId), scan.entryKinds);
+		const marked = marks.snapshot(conversationId);
+		const result = projectMessages(request, scan.keyMap, marked, scan.entryKinds);
 		// The projected-out count, published for the usage state's readers (the usage tool): zero on a refusal,
-		// where nothing is projected. The only addition to this handler — the projection itself is unchanged.
+		// where nothing is projected. The projection itself is unchanged.
 		usage.projected.set(conversationId, result.refused !== undefined ? 0 : result.projected);
+		// The lines this request carries, in order: the restart (what happened to the window), the decline (what the
+		// guard decided for it — reported once, cleared here), then the visibility line (what this request projects).
+		const lines: string[] = [];
+		if (restart) lines.push(buildRestartLine());
+		const pendingDecline = declinePending.get(conversationId);
+		if (pendingDecline !== undefined) {
+			declinePending.delete(conversationId);
+			lines.push(buildDeclineLine(pendingDecline));
+		}
 		if (result.refused !== undefined) {
 			// The list stays unprojected; the model sees why, through the only channel a hook has.
-			return { messages: [...request.messages, note(result.refused)] };
+			lines.push(result.refused);
+			return { messages: [...request.messages, ...lines.map(note)] };
 		}
-		const line = buildVisibilityLine(result.projected);
-		if (line === undefined) return undefined;
-		return { messages: [...result.messages, note(line)] };
+		// The visibility line's groups and weight: the wholly-marked, unprotected groups of the layout — the
+		// projection's own drops (the entry count comes from the projection's result, the weight from the layout's
+		// estimates, labelled so).
+		let projectedGroups = 0;
+		let projectedEst = 0;
+		const layout = layouts.get(conversationId);
+		if (layout !== undefined) {
+			for (const group of layout.groups) {
+				if (group.protected !== undefined || group.entries.length === 0) continue;
+				if (!group.entries.every((entry) => marked.has(entry))) continue;
+				projectedGroups++;
+				projectedEst += group.estTokens;
+			}
+		}
+		const line = buildVisibilityLine(result.projected, projectedGroups, projectedEst);
+		if (line !== undefined) lines.push(line);
+		if (lines.length === 0) return undefined;
+		return { messages: [...result.messages, ...lines.map(note)] };
 	};
 }
