@@ -42,7 +42,7 @@ export function buildKeyMap(entries: readonly EntryLike[]): Map<string, number> 
 }
 
 /** One message group as a half-open index range `[start, end)`. */
-interface Group {
+export interface MessageGroup {
 	readonly start: number;
 	readonly end: number;
 }
@@ -51,10 +51,11 @@ interface Group {
  * The message list partitioned into whole groups: `{assistant with toolCalls + its toolResults}`,
  * `{assistant text-only}`, `{single user message}`, `{single system message}`, or a stray run of tool results. The
  * view is pair-complete (missing results synthesized), so absorbing the contiguous tool-result run after a calling
- * assistant pairs every group; whole-group drops over this partition keep provider well-formedness.
+ * assistant pairs every group; whole-group drops over this partition keep provider well-formedness. Exported beside
+ * `protectedIndices` so the layout builds over the very partition the projection drops by.
  */
-function partitionGroups(messages: readonly Message[]): Group[] {
-	const groups: Group[] = [];
+export function partitionGroups(messages: readonly Message[]): readonly MessageGroup[] {
+	const groups: MessageGroup[] = [];
 	let at = 0;
 	while (at < messages.length) {
 		const message = messages[at];
@@ -70,8 +71,40 @@ function partitionGroups(messages: readonly Message[]): Group[] {
 	return groups;
 }
 
+/**
+ * The protection predicate, extracted from the projection so the layout can share it: every index the projection
+ * refuses to drop, with the reason it is protected — the same rules in the same order of checks as the projection
+ * has always run them. System message; the tool-set signals `toolsAdded`/`toolsRemoved` (typed on system messages
+ * today, checked on any role — conservative); the last user message; the trailing group (the last group through the
+ * end of the list); and the messages of entries whose kind restarts the context (`pi.compaction`, `pi.reset`).
+ * A message hitting several checks carries the first one's reason.
+ */
+export function protectedIndices(
+	messages: readonly Message[],
+	groups: readonly MessageGroup[],
+	keyMap: ReadonlyMap<string, number>,
+	entryKinds?: ReadonlyMap<number, string>,
+): Map<number, string> {
+	const reasons = new Map<number, string>();
+	const trailing = groups.length > 0 ? groups[groups.length - 1] : undefined;
+	let lastUser = -1;
+	for (let at = 0; at < messages.length; at++) if (messages[at].role === "user") lastUser = at;
+	for (let at = 0; at < messages.length; at++) {
+		const message = messages[at];
+		if (message.role === "system") reasons.set(at, "system message");
+		else if ("toolsAdded" in message || "toolsRemoved" in message) reasons.set(at, "tool-set signal");
+		else if (at === lastUser) reasons.set(at, "last user message");
+		else if (trailing !== undefined && at >= trailing.start) reasons.set(at, "trailing group");
+		const entryId = keyMap.get(messageKey(message));
+		const kind = entryId === undefined || entryKinds === undefined ? undefined : entryKinds.get(entryId);
+		if (kind !== undefined && PROTECTED_ENTRY_KINDS.includes(kind) && !reasons.has(at))
+			reasons.set(at, "context restart");
+	}
+	return reasons;
+}
+
 /** The indices a group covers. */
-function indicesOf(group: Group): number[] {
+function indicesOf(group: MessageGroup): number[] {
 	const indices: number[] = [];
 	for (let at = group.start; at < group.end; at++) indices.push(at);
 	return indices;
@@ -103,25 +136,10 @@ export function projectMessages(
 		if (entryId !== undefined && marks.has(entryId)) drop.add(at);
 	}
 
-	// The protected set, before any drop is considered: every system message; every message carrying the tool-set
-	// signals `toolsAdded`/`toolsRemoved` (typed on system messages today, checked on any role — conservative);
-	// the last user message; the trailing group (the last group through the end of the list); and the messages of
-	// entries whose kind restarts the context (the head marker, the reset note).
-	const protectedSet = new Set<number>();
+	// The protected set, before any drop is considered: the shared predicate (`protectedIndices`), same rules, same
+	// order of checks as the projection has always run them.
 	const groups = partitionGroups(messages);
-	const trailing = groups.length > 0 ? groups[groups.length - 1] : undefined;
-	let lastUser = -1;
-	for (let at = 0; at < messages.length; at++) if (messages[at].role === "user") lastUser = at;
-	for (let at = 0; at < messages.length; at++) {
-		const message = messages[at];
-		if (message.role === "system") protectedSet.add(at);
-		else if ("toolsAdded" in message || "toolsRemoved" in message) protectedSet.add(at);
-		else if (at === lastUser) protectedSet.add(at);
-		else if (trailing !== undefined && at >= trailing.start) protectedSet.add(at);
-		const entryId = keyMap.get(messageKey(message));
-		const kind = entryId === undefined || entryKinds === undefined ? undefined : entryKinds.get(entryId);
-		if (kind !== undefined && PROTECTED_ENTRY_KINDS.includes(kind)) protectedSet.add(at);
-	}
+	const protectedSet = new Set<number>(protectedIndices(messages, groups, keyMap, entryKinds).keys());
 
 	const kept = new Set<number>();
 	for (let at = 0; at < messages.length; at++) kept.add(at);
