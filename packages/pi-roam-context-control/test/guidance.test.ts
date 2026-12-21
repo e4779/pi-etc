@@ -9,15 +9,15 @@ import { CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL } from "../tool-names.ts";
 
 it("says nothing below the threshold", () => {
 	assert.equal(usageLine(undefined, 0.65), undefined);
-	assert.equal(usageLine({ tokens: 100, contextWindow: 1000 }, 0.65), undefined);
+	assert.equal(usageLine({ tokens: 100, contextWindow: 1000, output: 0, totalTokens: 100, stamp: 0 }, 0.65), undefined);
 });
 
 it("shows the advisory at the threshold and above", () => {
-	const at = usageLine({ tokens: 650, contextWindow: 1000 }, 0.65); // boundary is inclusive
+	const at = usageLine({ tokens: 650, contextWindow: 1000, output: 0, totalTokens: 650, stamp: 0 }, 0.65); // boundary is inclusive
 	assert.ok(at !== undefined, "the line appears at the threshold");
 	assert.ok(at.includes("mark") && at.includes("prune"), "the advisory names both levers");
 	assert.ok(!at.includes("[context]"), `transcript-safe substring: ${at}`);
-	const above = usageLine({ tokens: 900, contextWindow: 1000 }, 0.65);
+	const above = usageLine({ tokens: 900, contextWindow: 1000, output: 0, totalTokens: 900, stamp: 0 }, 0.65);
 	assert.ok(above !== undefined && above.includes("90.0%"), "the percent has one decimal");
 });
 

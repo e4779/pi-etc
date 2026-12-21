@@ -75,10 +75,14 @@ export function formatUsageAnswer(a: {
 	threshold: number;
 	projectedOut: number;
 	lineShown: boolean;
+	/** Whether the context restarted since the last reading: the unknown is then the restart's, named as such. */
+	restarted?: boolean;
 }): string {
 	const threshold = `${(a.threshold * 100).toFixed(0)}%`;
 	const shown = a.lineShown ? "shown" : "not shown";
 	if (a.tokens === undefined || a.contextWindow === undefined) {
+		if (a.restarted === true)
+			return `usage unknown (the context restarted since the last reading); ${a.projectedOut} projected out; usage line ${shown} (threshold ${threshold}).`;
 		return `usage unknown (no reading yet); ${a.projectedOut} projected out; usage line ${shown} (threshold ${threshold}).`;
 	}
 	const percent = ((a.tokens / a.contextWindow) * 100).toFixed(1);

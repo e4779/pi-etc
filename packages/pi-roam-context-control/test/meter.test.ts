@@ -3,7 +3,16 @@
 // lives in `meter.harness.test.ts` and skips itself when p4 is not linked.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { buildWarningNote, computeWarnAt, createUsageState, meterBeforeRequest } from "../meter.ts";
+import type { AssistantMessage } from "@earendil-works/p4/v1/worker";
+import { formatUsageAnswer } from "../guidance.ts";
+import {
+	buildWarningNote,
+	computeWarnAt,
+	createUsageState,
+	latestReading,
+	meterBeforeRequest,
+	publishReplyReading,
+} from "../meter.ts";
 
 // --- the fake api and the request fixtures ---
 
@@ -91,7 +100,11 @@ it("publishes the reading and appends nothing usage-related below the threshold"
 	const { api } = fakeApi([assistantEntry(1, { input: 25600, cacheRead: 0, cacheWrite: 0 })], 128000);
 	const result = await hook({ messages: baseMessages }, api, ctx);
 	assert.deepEqual(result.messages, baseMessages, "nothing appended below the threshold");
-	assert.deepEqual(usage.readings.get("c"), { tokens: 25600, contextWindow: 128000 }, "the reading is published");
+	assert.deepEqual(
+		usage.readings.get("c"),
+		{ tokens: 25600, contextWindow: 128000, output: 0, totalTokens: 25600, stamp: 0 },
+		"the reading is published",
+	);
 });
 
 it("appends the advisory at/above the threshold", async () => {
@@ -266,7 +279,13 @@ it("keeps the reading when the reset is older than the last reply", async () => 
 		128000,
 	);
 	await hook({ messages: baseMessages }, api, ctx);
-	assert.deepEqual(usage.readings.get("c"), { tokens: 41200, contextWindow: 128000 });
+	assert.deepEqual(usage.readings.get("c"), {
+		tokens: 41200,
+		contextWindow: 128000,
+		output: 0,
+		totalTokens: 41200,
+		stamp: 0,
+	});
 });
 
 it("scans the history newest first, a bounded page at a time", async () => {
@@ -291,7 +310,13 @@ it("pages back past a tool-heavy stretch to the newest reply", async () => {
 		128000,
 	);
 	await hook({ messages: baseMessages }, api, ctx);
-	assert.deepEqual(usage.readings.get("c"), { tokens: 41200, contextWindow: 128000 });
+	assert.deepEqual(usage.readings.get("c"), {
+		tokens: 41200,
+		contextWindow: 128000,
+		output: 0,
+		totalTokens: 41200,
+		stamp: 0,
+	});
 	assert.ok(calls.length > 1, "the scan kept paging until it found the reply");
 });
 
@@ -313,6 +338,127 @@ it("publishes no reading when the restart is on an earlier page than the reply",
 	assert.equal(usage.readings.get("c"), undefined);
 });
 
+// --- the reply reading: what `afterResponse` publishes, and the stamp it carries ---
+
+/** A reply fixture with the given usage, as the faux provider's messages carry it. */
+function replyWith(usage: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number }) {
+	return { role: "assistant", usage } as unknown as AssistantMessage;
+}
+
+it("publishes a reply reading and clears the restart flag", () => {
+	const usage = createUsageState();
+	usage.restarted.add("c");
+	publishReplyReading(
+		usage,
+		"c",
+		replyWith({ input: 100, output: 50, cacheRead: 200, cacheWrite: 10, totalTokens: 360 }),
+		7,
+		1000,
+	);
+	assert.deepEqual(usage.readings.get("c"), {
+		tokens: 310,
+		contextWindow: 1000,
+		output: 50,
+		totalTokens: 360,
+		stamp: 7,
+	});
+	assert.equal(usage.restarted.has("c"), false, "a defined reading clears the flag");
+});
+
+it("ignores a reply without usage and leaves the restart flag", () => {
+	const usage = createUsageState();
+	usage.restarted.add("c");
+	publishReplyReading(usage, "c", { role: "assistant" } as unknown as AssistantMessage, 1, 1000);
+	publishReplyReading(
+		usage,
+		"c",
+		replyWith({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 }),
+		1,
+		1000,
+	);
+	assert.equal(usage.readings.get("c"), undefined, "nothing published");
+	assert.equal(usage.restarted.has("c"), true, "an undefined publication does not clear the flag");
+});
+
+it("keeps the window from the last reading when the reply carries none of its own", () => {
+	const usage = createUsageState();
+	usage.readings.set("c", { tokens: 100, contextWindow: 2000, output: 0, totalTokens: 100, stamp: 0 });
+	publishReplyReading(
+		usage,
+		"c",
+		replyWith({ input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15 }),
+		2,
+	);
+	assert.deepEqual(usage.readings.get("c"), {
+		tokens: 10,
+		contextWindow: 2000,
+		output: 5,
+		totalTokens: 15,
+		stamp: 2,
+	});
+});
+
+it("carries the reply's output and total, and the stamp it is given", async () => {
+	const { api } = fakeApi(
+		[
+			{
+				id: 1,
+				conversationId: "c",
+				kind: "pi.assistant",
+				model: [
+					{
+						role: "assistant",
+						content: [],
+						usage: {
+							input: 100,
+							output: 50,
+							cacheRead: 200,
+							cacheWrite: 10,
+							totalTokens: 360,
+						},
+						timestamp: 1,
+					},
+				],
+			},
+		],
+		1000,
+	);
+	const reading = await latestReading(api, ctx, 4);
+	assert.deepEqual(reading, {
+		tokens: 310,
+		contextWindow: 1000,
+		output: 50,
+		totalTokens: 360,
+		stamp: 4,
+	});
+	// No stamp given: the reading carries 0, the version a conversation nobody marked starts at.
+	assert.equal((await latestReading(api, ctx))?.stamp, 0);
+});
+
+it("answers usage unknown with the restart wording while the flag is set", () => {
+	const restarted = formatUsageAnswer({
+		tokens: undefined,
+		contextWindow: undefined,
+		threshold: 0.65,
+		projectedOut: 0,
+		lineShown: false,
+		restarted: true,
+	});
+	assert.equal(
+		restarted,
+		"usage unknown (the context restarted since the last reading); 0 projected out; usage line not shown (threshold 65%).",
+	);
+	const plain = formatUsageAnswer({
+		tokens: undefined,
+		contextWindow: undefined,
+		threshold: 0.65,
+		projectedOut: 0,
+		lineShown: false,
+		restarted: false,
+	});
+	assert.ok(plain.includes("no reading yet"), `today's wording stays for no restart: ${plain}`);
+});
+
 // --- the red zone: computeWarnAt and buildWarningNote, untouched by the threshold work ---
 
 it("computes the warning start, clamping the margin to half the free space on small windows", () => {
@@ -327,18 +473,18 @@ it("computes the warning start, clamping the margin to half the free space on sm
 
 it("warns nothing below the zone, when compaction is off, or without a reading", () => {
 	const resolved = { enabled: true, reserveTokens: 16384 };
-	assert.equal(buildWarningNote({ tokens: 41200, contextWindow: 128000 }, resolved), null);
+	assert.equal(buildWarningNote({ tokens: 41200, contextWindow: 128000, output: 0, totalTokens: 41200, stamp: 0 }, resolved), null);
 	assert.equal(
-		buildWarningNote({ tokens: 60000, contextWindow: 128000 }, { enabled: false, reserveTokens: 16384 }),
+		buildWarningNote({ tokens: 60000, contextWindow: 128000, output: 0, totalTokens: 60000, stamp: 0 }, { enabled: false, reserveTokens: 16384 }),
 		null,
 	);
 	assert.equal(buildWarningNote(undefined, resolved), null);
-	assert.equal(buildWarningNote({ tokens: 60000, contextWindow: 128000 }, null), null);
+	assert.equal(buildWarningNote({ tokens: 60000, contextWindow: 128000, output: 0, totalTokens: 60000, stamp: 0 }, null), null);
 });
 
 it("warns in the zone, naming the prune tool and the threshold", () => {
 	// 128k window, 16k reserve: threshold 111616, warning from 55808.
-	const note = buildWarningNote({ tokens: 60000, contextWindow: 128000 }, { enabled: true, reserveTokens: 16384 });
+	const note = buildWarningNote({ tokens: 60000, contextWindow: 128000, output: 0, totalTokens: 60000, stamp: 0 }, { enabled: true, reserveTokens: 16384 });
 	assert.equal(
 		note,
 		"⚠ [context-control] ~51.6k tokens left before forced compaction (threshold 111.6k). " +
@@ -347,7 +493,7 @@ it("warns in the zone, naming the prune tool and the threshold", () => {
 });
 
 it("gets louder past the threshold", () => {
-	const note = buildWarningNote({ tokens: 120000, contextWindow: 128000 }, { enabled: true, reserveTokens: 16384 });
+	const note = buildWarningNote({ tokens: 120000, contextWindow: 128000, output: 0, totalTokens: 120000, stamp: 0 }, { enabled: true, reserveTokens: 16384 });
 	assert.equal(
 		note,
 		"⚠ [context-control] past the forced-compaction threshold (111.6k tokens): compaction may run imminently. " +

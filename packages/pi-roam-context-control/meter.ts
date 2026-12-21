@@ -5,7 +5,19 @@ import { usageLine } from "./guidance.ts";
 import type { ConversationKey } from "./marks.ts";
 import { PRUNE_TOOL } from "./prune.ts";
 
-export type MeterReading = { tokens: number; contextWindow: number } | undefined;
+/**
+ * A published reading: `tokens` on the usage line's basis (`input + cacheRead + cacheWrite`), the window, the
+ * reply's `output` and its provider-reported `totalTokens` (undefined when the provider reported none), and the
+ * marks-store version published with it — the stamp the compaction guard compares new marks against, so "marks made
+ * since the reading" is a comparison of versions, never of hook interleavings.
+ */
+export type MeterReading = {
+	tokens: number;
+	contextWindow: number;
+	output: number;
+	totalTokens: number | undefined;
+	stamp: number;
+} | undefined;
 
 /** The compaction settings the meter resolves a warning against: whether compaction runs, and the room it keeps free. */
 export type ResolvedCompaction = { enabled: boolean; reserveTokens: number };
@@ -37,11 +49,24 @@ export type UsageState = {
 	offered: boolean;
 	readings: Map<ConversationKey, MeterReading>;
 	projected: Map<ConversationKey, number>;
+	/** Conversations whose context restarted (a compaction or a handoff) after the last defined reading: the stale
+	 *  number is withdrawn and the usage tool answers the restart wording until a reply publishes a reading. */
+	restarted: Set<ConversationKey>;
+	/** The marks-store versions the worker shifts around the request: the version the request is about to project
+	 *  with (`request`) and the version its reply's reading was published with (`reply`). The meter only reads. */
+	stamps: Map<ConversationKey, { request: number; reply: number }>;
 };
 
 /** A fresh usage state: the default threshold, nothing offered, read or projected yet. */
 export function createUsageState(): UsageState {
-	return { threshold: DEFAULT_METER_THRESHOLD, offered: false, readings: new Map(), projected: new Map() };
+	return {
+		threshold: DEFAULT_METER_THRESHOLD,
+		offered: false,
+		readings: new Map(),
+		projected: new Map(),
+		restarted: new Set(),
+		stamps: new Map(),
+	};
 }
 
 /**
@@ -85,7 +110,11 @@ async function newestUsage(api: HookApi, context: Context): Promise<AssistantMes
  * The newest committed assistant `usage` and the model's window, or undefined when the reading is unknown: no
  * usage-bearing reply in the current context, or an unknown model window.
  */
-export async function latestReading(api: HookApi, context: Context): Promise<MeterReading> {
+export async function latestReading(
+	api: HookApi,
+	context: Context,
+	stamp = 0,
+): Promise<MeterReading> {
 	const usageMessage = await newestUsage(api, context);
 	if (usageMessage === undefined) return undefined;
 	const ref = (await api.agent(context)).model;
@@ -98,7 +127,50 @@ export async function latestReading(api: HookApi, context: Context): Promise<Met
 	// forbidden "0 / N (0.0%)" or divide by a non-positive window. Any real reply carries a system prompt, so this
 	// only catches degenerate usage (the faux provider stamps an all-zero default).
 	if (tokens <= 0 || contextWindow <= 0) return undefined;
-	return { tokens, contextWindow };
+	return readingFrom(usageMessage.usage, contextWindow, stamp);
+}
+
+/** The reading a usage record states: the line's basis, the reply's output and total, and the stamp. A reported
+ *  total of 0 (the provider reported none) stays undefined, so the guard's `totalTokens || tokens + output` basis
+ *  falls back rather than trusting a zero. */
+function readingFrom(
+	usage: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number },
+	contextWindow: number,
+	stamp: number,
+): NonNullable<MeterReading> {
+	return {
+		tokens: usage.input + usage.cacheRead + usage.cacheWrite,
+		contextWindow,
+		output: usage.output,
+		totalTokens: usage.totalTokens > 0 ? usage.totalTokens : undefined,
+		stamp,
+	};
+}
+
+/**
+ * The reply reading `afterResponse` publishes: only for an assistant message carrying usage whose total is above
+ * zero, and it clears the conversation's restart flag when it does — the flag's lifetime is "until a defined
+ * reading", and an undefined publication (no reply after the head marker) is not one. The window comes from the
+ * argument or, when the caller has none, from the conversation's last reading; without either there is nothing to
+ * publish against and the flag stays. The worker's handler calls this with the reply in hand, so a tool call in the
+ * round after a reply reads that reply's numbers, not the previous request's.
+ */
+export function publishReplyReading(
+	usage: UsageState,
+	conversationId: ConversationKey,
+	message: AssistantMessage,
+	stamp: number,
+	contextWindow?: number,
+): void {
+	if (message.role !== "assistant" || !message.usage) return;
+	const reported = message.usage;
+	const total =
+		reported.totalTokens || reported.input + reported.output + reported.cacheRead + reported.cacheWrite;
+	if (!(total > 0)) return;
+	const window = contextWindow ?? usage.readings.get(conversationId)?.contextWindow;
+	if (window === undefined || window <= 0) return;
+	usage.readings.set(conversationId, readingFrom(reported, window, stamp));
+	usage.restarted.delete(conversationId);
 }
 
 /**

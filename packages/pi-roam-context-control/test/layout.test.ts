@@ -89,7 +89,13 @@ function fixture() {
 		{ id: 11, kind: "assistant", model: [a1, r1] },
 		{ id: 12, kind: "assistant", model: [a2] },
 	]);
-	const measured: MeterReading = { tokens: 140_000, contextWindow: 200_000 };
+	const measured: MeterReading = {
+		tokens: 140_000,
+		contextWindow: 200_000,
+		output: 0,
+		totalTokens: 140_000,
+		stamp: 0,
+	};
 	return { messages, keyMap, measured };
 }
 
