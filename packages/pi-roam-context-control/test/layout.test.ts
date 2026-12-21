@@ -248,6 +248,22 @@ it("formats inspect with the heaviest groups by default and a range on request",
 	assert.ok(unmeasured.text.includes("measured at the last reply: unknown"), `the unknown line: ${unmeasured.text}`);
 });
 
+it("orders a group with no resolved entries without NaN", () => {
+	// A group whose messages resolve to no entry (the key map knows none of them) sorts as position 0: the
+	// comparator must not feed NaN to the sort and leave the order undefined.
+	const layout: Layout = {
+		asOf: 9,
+		measured: undefined,
+		groups: [
+			{ entries: [], roles: "user", estTokens: 10, preview: "the unresolved" },
+			{ entries: [3], roles: "user", estTokens: 10, preview: "a" },
+			{ entries: [1], roles: "user", estTokens: 10, preview: "b" },
+		],
+	};
+	const out = formatInspect(layout, new Set(), {});
+	assert.deepEqual(out.groups.map((g) => g.entries), [[], [1], [3]], "the empty group first, then ascending");
+});
+
 it("formats the mark answer with the yield and the ignored protected", () => {
 	// The whole discard set after the call, the yield by estimate, and the ignored protected — the spec's shape with
 	// the fixture's numbers: two entries in two groups, ≈64 tokens.

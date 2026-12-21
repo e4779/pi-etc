@@ -250,9 +250,11 @@ export function formatInspect(
 	} else {
 		const top = args.top ?? DEFAULT_TOP;
 		chosen = [...layout.groups]
-			.sort((a, b) => b.estTokens - a.estTokens || a.entries[0]! - b.entries[0]!)
+			// `?? 0`: a group whose messages resolve to no entry would otherwise feed NaN to the comparator and
+			// leave the order undefined.
+			.sort((a, b) => b.estTokens - a.estTokens || (a.entries[0] ?? 0) - (b.entries[0] ?? 0))
 			.slice(0, top)
-			.sort((a, b) => a.entries[0]! - b.entries[0]!);
+			.sort((a, b) => (a.entries[0] ?? 0) - (b.entries[0] ?? 0));
 	}
 	const measured =
 		layout.measured === undefined
