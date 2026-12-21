@@ -4,7 +4,9 @@
 // are.
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { estimateMessageTokens } from "../estimate.ts";
 import { decideDecline, DECLINE_SLACK_ZONES } from "../compaction-guard.ts";
+import { buildRewordNote } from "../visibility.ts";
 import type { Layout } from "../layout.ts";
 import type { MeterReading } from "../meter.ts";
 
@@ -143,4 +145,25 @@ it("is unchanged when the store moves after the reading was taken", () => {
 it("excludes protected groups from the new marks' weight", () => {
 	// The system group is stamped 4 like the big one, but it is protected: marking it adds nothing to decline on.
 	assert.deepEqual(decideDecline({ ...base, marked: new Set([300]) }), { decline: false });
+});
+it("a fresh reword's net counts toward the decline, and a stale one counts nothing", () => {
+	// The fixture's big group (entry 200, 50k) reworded at version 4 — newer than the reading's stamp 3: its
+	// net is the group minus the note. basis 284_800 - (50_000 - note) = 234_800 + note <= 245_780.
+	const note = estimateMessageTokens(buildRewordNote(1, 200, 200, "done"));
+	const fresh = [{ entries: [200], summary: "done", version: 4 }];
+	assert.deepEqual(decideDecline({ ...base, marked: new Set<number>(), rewords: fresh }), {
+		decline: true,
+		estTokens: 50_000 - note,
+	});
+	// A reword at the reading's own stamp is not newer than it: already in its measurement.
+	const stale = [{ entries: [200], summary: "done", version: 3 }];
+	assert.deepEqual(decideDecline({ ...base, marked: new Set<number>(), rewords: stale }), { decline: false });
+});
+
+it("a marked group inside a span is not counted twice", () => {
+	// The big group marked with a new stamp — the fixture's own declining case — and inside an old reword's
+	// span: its weight is the reword's, already in the reading, so nothing is new.
+	const rewords = [{ entries: [200], summary: "old", version: 1 }];
+	assert.deepEqual(decideDecline({ ...base, marked: new Set([200]), rewords }), { decline: false });
+	assert.deepEqual(decideDecline({ ...base, marked: new Set([200]) }), { decline: true, estTokens: 50_000 });
 });
