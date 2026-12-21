@@ -65,11 +65,12 @@ memory hierarchy.
 
 - **No prompt-cache churn:** the continuity section text changes only when its
   content changes; topic injection rides the request-only hook, never the system
-  prompt. On a fold error the section returns `shownText(input.shown, "continuity")`
-  (keep the last shown text), **never** `undefined` — a dropped section triggers a
-  removal + re-add that resends the whole prompt (the opposite of cache-stable).
-  The continuity `certTag` (which embeds `Date.now()`-relative ages) is stripped in
-  the door's render so the section stays byte-identical between content changes.
+  prompt. On a fold error the section **rethrows** — `prompt.js` keeps the last
+  shown text and reports the error (no churn, no silent loss); **never** `undefined`
+  (a drop triggers a removal + re-add that resends the whole prompt) and never a
+  silent swallow (hides diagnostics). The continuity `certTag` (computed from
+  `i.cert` at render, `inject.ts:70-78`) is cleared on the selected items so the
+  section stays byte-identical between content changes.
 - **No new host services in v1:** the door is pure TS inside Pi Roam; no daemon,
   no GPU, no container.
 - **No unreadable git history in `~/kn`:** auto-commits stay per-change
@@ -174,23 +175,32 @@ contributing:
    prompt) and never a silent swallow (hides diagnostics). The `certTag` (computed
    from `i.cert` at render, `inject.ts:70-78`) is cleared on the selected items so
    the block stays byte-identical between content changes.
-2. **Hook — topics pull.** `hook(GenerationTask, { beforeRequest })`: reads the
-   last user message, runs vendored lexical retrieval (CJK bigrams + words + tag
-   weights + `depends` graph walk), appends matched topic pointers (pointer mode,
-   topK=4, per-topic 300 tok, total 1500 tok — pi-topic defaults, read from
-   `~/kn/meta/config.json`) to the messages **for that request only**.
-   **Dedup is per-run, with NO session-level set** (skeptic re-review 2026-12-21 —
-   the first fix over-corrected by adding a session-level `surfacedSlugs` that
-   starved follow-up turns exactly as the original bug did: a pointer is
-   request-only and never in the transcript, so the model never "sees" a prior
-   turn's pointer, and suppressing it on a follow-up question loses knowledge the
-   model no longer has). The same matched block re-injects on every request of the
-   current run (tool rounds, retries); a new user message recomputes. **The run key
-   is the newest committed input entry** (via `api.entries({order:'descending'})`;
-   for the section, via `input.read`), NOT a message id — pi-ai `UserMessage` is
-   `{role, content, timestamp}` with no id. The only suppression is per-turn
-   **echo** (slugs `kb_save`/distill just wrote this turn), a small per-turn set
-   cleared each turn. No system-prompt writes → no cache churn.
+2. **Hook — topics pull.** `hook(GenerationTask, { beforeRequest })`: takes the
+   query from the **newest committed user-input entry's `model[0].content`** —
+   **never** from `request.messages`' "last user message" (skeptic r3 2026-12-21,
+   CRITICAL: `beforeRequest` hooks **chain** (`generation.js:143-148`) and
+   `pi-roam-context-control`, always installed and sorting first by plugin name,
+   tail-appends a `user`-role meter line at ≥65% usage (`meter.ts:240-247`) — so
+   reading the last user message from `request.messages` retrieves against the
+   meter text and topics pull silently fails in every long session). Runs vendored
+   lexical retrieval (CJK bigrams + words + tag weights + `depends` graph walk),
+   appends matched topic pointers (pointer mode, topK=4, per-topic 300 tok, total
+   1500 tok — pi-topic defaults, read from `~/kn/meta/config.json`) to the messages
+   **for that request only**.
+   **Dedup is per-run, with NO session-level set and NO echo suppression** (skeptic
+   r3 2026-12-21 — echo is dead code: upstream `echoSlugsSync` is session-scoped +
+   provenance-based on a distill lane the door does not have, and `Context` carries
+   no shared state across tasks so a tool's `kb_save` cannot reach the generation
+   hook; a prior-message suppression set starves follow-up turns because pointers
+   are request-only and never in the transcript). The same matched block re-injects
+   on every request of the current run (tool rounds, retries); a new user message
+   recomputes. **The run key is the newest committed user-input entry** — newest
+   entry whose `model[0].role === "user"` and kind not `AssistantEntry`/
+   `ToolResultEntry`/`SystemEntry` (compaction/reset count as a new run), via
+   `api.entries` (4-arg: `query, limit, cursor, context`, `types.d.ts:1052-1071`);
+   NOT a message id (pi-ai `UserMessage` is `{role, content, timestamp}`, no id),
+   NOT pi-durable's `InputEntry` (an application kind for another agent's message).
+   No system-prompt writes → no cache churn.
 3. **Tools — small surface.** `kb_save` (persist/revise a topic), `kb_observe`
    (atomic observation for later gardening), `kb_search` (manual search), and
    **`kb_open`** (slug → full conclusion/body). `kb_open` is **required**, not
@@ -266,11 +276,10 @@ extension, keep the store.
 
 ## What's left to the builder
 
-- Exact tool registration surface (extension `tools` vs namespace) and parameter
-  schemas.
-- Whether the vendored core lives in `vendor/` or as a workspace package
-  initially.
 - Test harness details per pi-etc conventions.
+
+(Tool registration surface and `vendor/`-vs-package are decided in the plan —
+B6 and B2 respectively; not left open here.)
 
 ## Open questions (for the operator)
 
