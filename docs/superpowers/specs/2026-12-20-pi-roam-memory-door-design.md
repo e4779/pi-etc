@@ -169,21 +169,28 @@ contributing:
    importance-ordered, per-kind caps + total token budget (defaults from
    continuity's `inject.ts`: 800 tokens, 8/kind), emission order cache-stable
    `(createdAt, id)`. Text changes only when content changes. On a fold error the
-   section returns `shownText(input.shown, "continuity")` (keep last shown), never
-   `undefined` (a drop resends the whole prompt). The `certTag` (Date.now()-relative
-   ages) is stripped so the block stays byte-identical between content changes.
+   section **rethrows** — `prompt.js` keeps the last shown text and reports the
+   error (no churn, no silent loss); never `undefined` (a drop resends the whole
+   prompt) and never a silent swallow (hides diagnostics). The `certTag` (computed
+   from `i.cert` at render, `inject.ts:70-78`) is cleared on the selected items so
+   the block stays byte-identical between content changes.
 2. **Hook — topics pull.** `hook(GenerationTask, { beforeRequest })`: reads the
    last user message, runs vendored lexical retrieval (CJK bigrams + words + tag
    weights + `depends` graph walk), appends matched topic pointers (pointer mode,
    topK=4, per-topic 300 tok, total 1500 tok — pi-topic defaults, read from
    `~/kn/meta/config.json`) to the messages **for that request only**.
-   **Dedup is per-run, keyed on the last user entry id** (skeptic 2026-12-21 — the
-   old session-level `seen` starved every request after the first, because the
-   injected block is request-only and never re-committed): the same matched block
-   re-injects on every request of the current run (tool rounds, retries), and a
-   fresh `seen` set starts on each new user message; the set clears when the
-   head-marker changes. Plus distill-echo suppression. No system-prompt writes → no
-   cache churn.
+   **Dedup is per-run, with NO session-level set** (skeptic re-review 2026-12-21 —
+   the first fix over-corrected by adding a session-level `surfacedSlugs` that
+   starved follow-up turns exactly as the original bug did: a pointer is
+   request-only and never in the transcript, so the model never "sees" a prior
+   turn's pointer, and suppressing it on a follow-up question loses knowledge the
+   model no longer has). The same matched block re-injects on every request of the
+   current run (tool rounds, retries); a new user message recomputes. **The run key
+   is the newest committed input entry** (via `api.entries({order:'descending'})`;
+   for the section, via `input.read`), NOT a message id — pi-ai `UserMessage` is
+   `{role, content, timestamp}` with no id. The only suppression is per-turn
+   **echo** (slugs `kb_save`/distill just wrote this turn), a small per-turn set
+   cleared each turn. No system-prompt writes → no cache churn.
 3. **Tools — small surface.** `kb_save` (persist/revise a topic), `kb_observe`
    (atomic observation for later gardening), `kb_search` (manual search), and
    **`kb_open`** (slug → full conclusion/body). `kb_open` is **required**, not
@@ -263,8 +270,6 @@ extension, keep the store.
   schemas.
 - Whether the vendored core lives in `vendor/` or as a workspace package
   initially.
-- ~~subtree vs copy decision~~ — **decided 2026-12-21:** merge regardless of
-  worktree dirtiness (merge reads object DB); copy only on conflict.
 - Test harness details per pi-etc conventions.
 
 ## Open questions (for the operator)
@@ -299,14 +304,17 @@ opportunistically / batch).
   this rather than assume it.
 - **Subagent gating** (builder Q5): the door respects the operator's existing
   `includeSubagents: false` — it gates subagent conversations out of push/pull/
-  tools. **Mechanism (skeptic 2026-12-21):** `Context` carries no kind field
-  (`{abortSignal, telemetry, value(), toString()}` — `Object.keys(context)` shows
-  none), so `isSubagent(context)` is unbuildable. Gate from the facet closure:
-  `self.registry(SessionSettings).value.conversations.get(conversationKey(api.conversationId))?.name`
-  (`contract.worker.ts` KnownSettings) or the conversation's `owner` (`topLevel()`),
-  plus `scope: "main"` on the kb tools so subagents never see them. B1 is now a
-  harness test (copy `meter.harness.test.ts`), not a throwaway probe — the
-  injection-through-`beforeRequest` path is already proven in `pi-roam-context-control`.
+  tools. **Mechanism (skeptic re-review 2026-12-21):** `Context` carries no kind
+  field (`{abortSignal, telemetry, value(), toString()}` — `Object.keys(context)`
+  shows none), so `isSubagent(context)` is unbuildable, and `topLevel()` requires
+  `Pick<ToolExecutionApi,"commit"|"conversationId">` which a hook cannot build.
+  Gate from the facet closure:
+  `self.registry(SessionSettings).value.conversations.get(conversationKey(api.conversationId))?.name !== undefined`
+  (`contract.worker.ts` KnownSettings; `name` required in `SpawnArgs`, carrier
+  awaits it before the first message — `tasks.ts:163-167`), plus `scope: "main"`
+  on the kb tools so subagents never see them. B1 is a harness test (copy
+  `meter.harness.test.ts`), not a throwaway probe — the injection-through-
+  `beforeRequest` path is already proven in `pi-roam-context-control`.
 - **Project-scoped continuity notes** (builder Q3) and **continuity frozen?**
   (builder Q4): **operator decisions** (2026-12-20) — preserve per-project with
   v1 reading only `global/` (mapping is v2); continuity survives via a subagent
@@ -319,13 +327,17 @@ opportunistically / batch).
   hooks with harness tests proving "reaches the model" + "never in the transcript"
   (`generation.js:143-149,605` consumes the return). Mitigated by mirroring that
   package's test pattern (B1).
-- OKF v0.1→v0.2 differences are not yet diffed: the migration subagent's first
-  task; if the delta is large, fall back to keeping kn at v0.1 and adapting the
-  vendored core's reader. **Specifically (skeptic 2026-12-21):** v0.2 `parseTopicDoc`
-  **throws without `generated:{by,at}`** (`okf.ts:135-150,181`) — every one of the
-  275 kn concepts must gain that field; and `store.ts:275-298` swallows `OkfError`
-  per file (unparseable topics vanish from the roster silently), so the migration
-  must validate with the vendored `parseTopicDoc` and surface `brokenTopics()`
-  (a `kb_status` line or a count in the section), not an inline frontmatter check.
+- OKF v0.1→v0.2 differences: the migration subagent runs the vendored `parseTopicDoc`
+  over all 275 concepts first (A1 Step 1). **Measured (skeptic re-review 2026-12-21,
+  ran it):** 235/275 parse OK with zero `generated` fields — `generated` is
+  OPTIONAL (`okf.ts:185-188` defaults a missing one; the first review's "REQUIRED"
+  claim was false, do NOT add it to all 275). The **40 real failures** are three
+  classes: 33× block-scalar YAML (`description: >`/`|` — the vendored `yaml.ts`
+  throws), 4× non-string list entries, 3× `status: alive|dead` (v0.2 only accepts
+  `draft|stable|deprecated`; on `type: source` files). A1 Step 2's mapping and A4
+  Step 1's recipe must name these three conversions. Also `store.ts:275-298`
+  swallows `OkfError` per file (unparseable topics vanish silently), so the
+  migration validates with `parseTopicDoc` and `getRoster()` logs `brokenTopics()`
+  (filenames, `store.ts:318`).
 - Vendored snapshot drifts from upstream: acceptable (pi-agent retires); re-sync
   only if a security fix lands.
