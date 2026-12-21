@@ -49,6 +49,50 @@ export interface Layout {
 	readonly measured: MeterReading;
 }
 
+/**
+ * The yield of a discard set over a layout: the wholly-marked, unprotected groups outside any reword span — the
+ * groups the projection would actually drop, with their estimated weight. One rule, shared by the mark tool's answer
+ * and its call-time tail check, so what the answer promises is what the projection does.
+ */
+export function discardYield(
+	layout: Layout | undefined,
+	marked: ReadonlySet<number>,
+	rewords: readonly Reword[],
+): { groups: number; estTokens: number } {
+	const spanned = rewordedEntries(rewords);
+	let groups = 0;
+	let estTokens = 0;
+	if (layout !== undefined) {
+		for (const group of layout.groups) {
+			if (group.protected !== undefined || group.entries.length === 0) continue;
+			if (group.entries.some((entry) => spanned.has(entry))) continue;
+			if (!group.entries.every((entry) => marked.has(entry))) continue;
+			groups++;
+			estTokens += group.estTokens;
+		}
+	}
+	return { groups, estTokens };
+}
+
+/**
+ * Whether marking `marked` would trip the projection's tail guarantee. The trailing group is protected, so the
+ * emitted list always ends on it; the projection refuses the whole mark when that group is an assistant or system
+ * message and the mark would drop something. The mark tool asks this before applying, so a doomed mark is refused
+ * at the call — instead of promising a drop that never lands and repeating the refusal on every request while the
+ * marks stay active.
+ */
+export function markWouldTripTailGuard(
+	layout: Layout | undefined,
+	marked: ReadonlySet<number>,
+	rewords: readonly Reword[],
+): boolean {
+	if (layout === undefined) return false;
+	const trailing = layout.groups[layout.groups.length - 1];
+	if (trailing === undefined) return false;
+	if (trailing.roles !== "assistant" && trailing.roles !== "system") return false;
+	return discardYield(layout, marked, rewords).groups > 0;
+}
+
 /** The roles a group of messages takes: the shape of its first message, plus the pair rule. */
 function rolesOf(messages: readonly Message[], start: number, end: number): GroupView["roles"] {
 	const first = messages[start]!;

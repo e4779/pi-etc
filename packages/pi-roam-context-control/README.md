@@ -170,7 +170,9 @@ partially applied.
 tool-set signals (`toolsAdded`/`toolsRemoved`); the context's head (`pi.compaction`) and a reset or handoff note
 (`pi.reset`); the last user message; and the current turn's trailing group. A mark that lands on a protected
 entry is ignored, never fatal. The projected list ends in a user or toolResult message — the hook guarantees the
-shape the prepare-phase tail check wants.
+shape the prepare-phase tail check wants, and the mark tool checks it at the call: a mark that would leave the list
+ending on an assistant or system message is declined there, nothing is marked, and the refusal never repeats on
+later requests.
 
 **Fail open on restart.** Marks live in the worker facet's memory, with no persistence: a restart loses them, and
 projection fails open — everything is visible again, and the visibility line is gone with them.

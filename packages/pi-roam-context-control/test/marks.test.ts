@@ -103,6 +103,8 @@ it("the description carries the protocol: ids from search and read, what marking
 	// The guards: protected entries are ignored, never fatal.
 	assert.match(MARK_DESCRIPTION, /never projected/);
 	assert.match(MARK_DESCRIPTION, /ignored, never fatal/);
+	// The tail guard: a mark that would end the request on an assistant or system message is declined at the call.
+	assert.match(MARK_DESCRIPTION, /declined at the call/);
 	// Complements prune, never replaces it: the hard cut stays the prune tool's.
 	assert.match(MARK_DESCRIPTION, /prune tool instead/);
 	// Whole-group marking and the yield: any id of a group marks the group, the answer says what the marks are

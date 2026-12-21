@@ -12,6 +12,7 @@ import {
 	formatInspect,
 	formatMark,
 	layoutSummary,
+	markWouldTripTailGuard,
 	DEFAULT_TOP,
 	MAX_RANGE_LINES,
 	MAX_TOP,
@@ -327,4 +328,43 @@ it("does not count a marked group inside a reword span in the discard set", () =
 	// Without the reword the same marks count: the skip is the reword's, not the marks'.
 	const plain = formatInspect(layout, new Set([2, 3]), {});
 	assert.ok(plain.text.includes("Discard set: 2 entries in 1 groups, ≈200 of it."), plain.text);
+});
+
+it("markWouldTripTailGuard refuses a mark that would end the request on an assistant", () => {
+	// The trailing group is protected, so the emitted list always ends on it; the projection refuses the whole mark
+	// when that group is an assistant or system message and the mark would drop something.
+	const trailingAssistant = layoutOf(
+		g([1], { roles: "user" }),
+		g([2], { roles: "assistant", protected: "trailing group" }),
+	);
+	assert.equal(markWouldTripTailGuard(trailingAssistant, new Set([1]), []), true);
+	// A user trailing group is provider-well-formed: the mark lands.
+	const trailingUser = layoutOf(
+		g([1]),
+		g([2], { roles: "user", protected: "trailing group" }),
+	);
+	assert.equal(markWouldTripTailGuard(trailingUser, new Set([1]), []), false);
+	// No drop — the only wholly-marked group is protected — so there is nothing to refuse.
+	const onlyProtected = layoutOf(
+		g([1], { roles: "assistant", protected: "last user message" }),
+		g([2], { roles: "assistant", protected: "trailing group" }),
+	);
+	assert.equal(markWouldTripTailGuard(onlyProtected, new Set([1]), []), false);
+	// A system trailing group is refused too.
+	const trailingSystem = layoutOf(
+		g([1], { roles: "user" }),
+		g([2], { roles: "system", protected: "trailing group" }),
+	);
+	assert.equal(markWouldTripTailGuard(trailingSystem, new Set([1]), []), true);
+	// A marked group inside a reword span is replaced by the note, never dropped: no drop, no refusal.
+	const spanned = layoutOf(
+		g([1, 2]),
+		g([3], { roles: "assistant", protected: "trailing group" }),
+	);
+	assert.equal(
+		markWouldTripTailGuard(spanned, new Set([1, 2]), [{ entries: [1, 2], summary: "done", version: 1 }]),
+		false,
+	);
+	// No layout yet: nothing to check against, fail open.
+	assert.equal(markWouldTripTailGuard(undefined, new Set([1]), []), false);
 });

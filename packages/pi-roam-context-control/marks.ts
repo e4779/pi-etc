@@ -33,8 +33,10 @@ export const MARK_DESCRIPTION =
 	"the real numbers. `discard: false` removes them, exactly as given (an unmark is never expanded), restoring them " +
 	"to your view; nothing is ever deleted or rewritten, and marks are per conversation. Some entries are never " +
 	"projected — system messages, the context's head and handoff note, the last user message, and the current turn's " +
-	"trailing group: marks on them are ignored, never fatal. Use this to curate what your requests see, inside a run " +
-	"or between boundaries; for the hard cut at a task boundary, with a continuity note, call the prune tool instead.";
+	"trailing group: marks on them are ignored, never fatal. A mark that would leave the request ending on an " +
+	"assistant or system message is declined at the call; nothing is marked. Use this to curate what your requests " +
+	"see, inside a run or between boundaries; for the hard cut at a task boundary, with a continuity note, call the " +
+	"prune tool instead.";
 
 /**
  * One reworded span: the entry ids the span's groups hold (ascending, unique), the note the model wrote for them,

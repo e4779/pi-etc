@@ -50,11 +50,13 @@ import {
 import { formatUsageAnswer, pedagogyText, usageLine } from "./guidance.ts";
 import {
 	buildLayout,
+	discardYield,
 	type Expansion,
 	expandToGroups,
 	formatInspect,
 	formatMark,
 	type Layout,
+	markWouldTripTailGuard,
 } from "./layout.ts";
 import { createMarksStore, formatUnmarked, MARK_DESCRIPTION, MARK_TOOL, type MarksStore } from "./marks.ts";
 import {
@@ -452,26 +454,40 @@ function markTool(store: MarksStore, layouts: Map<ConversationId, Layout>) {
 					const group = layout?.groups.find((candidate) => candidate.entries.includes(hit.entry));
 					if (group !== undefined) for (const entry of group.entries) toMark.add(entry);
 				}
+				// The tail guard, at the call: this mark would leave the request ending on an assistant or system
+				// message, which the projection refuses whole — so refuse now, instead of promising a drop that never
+				// lands and repeating the refusal on every request while the marks stay active. A normal answer, not an
+				// error: nothing is marked, the records unchanged.
+				const rewords = store.rewords(api.conversationId);
+				if (markWouldTripTailGuard(layout, toMark, rewords)) {
+					const current = [...store.snapshot(api.conversationId)].sort((a, b) => a - b);
+					const yielded = discardYield(layout, new Set(current), rewords);
+					return {
+						output: [
+							{
+								type: "text",
+								text:
+									"Mark declined: this mark would leave the request ending on an assistant or system " +
+									"message, which the projection refuses whole. Mark whole groups only, never the current " +
+									"turn's. Nothing was marked.",
+							},
+						],
+						structuredOutput: { marked: current, groups: yielded.groups, estTokens: yielded.estTokens },
+					};
+				}
 				store.mark(api.conversationId, [...toMark]);
 			} else {
 				store.unmark(api.conversationId, entries);
 			}
 			const marked = [...store.snapshot(api.conversationId)].sort((a, b) => a - b);
-			// The yield: the wholly-marked, unprotected groups of the layout the projection would actually drop — a
-			// group inside a reword's span is replaced by the note, its weight is the reword's (the guard's rule).
-			const markedSet = new Set(marked);
-			const spanned = rewordedEntries(store.rewords(api.conversationId));
-			let markedGroups = 0;
-			let markedEstTokens = 0;
-			if (layout !== undefined) {
-				for (const group of layout.groups) {
-					if (group.protected !== undefined || group.entries.length === 0) continue;
-					if (group.entries.some((entry) => spanned.has(entry))) continue;
-					if (!group.entries.every((entry) => markedSet.has(entry))) continue;
-					markedGroups++;
-					markedEstTokens += group.estTokens;
-				}
-			}
+			// The yield: the wholly-marked, unprotected groups the projection would actually drop — a group inside a
+			// reword's span is replaced by the note, its weight is the reword's (the guard's rule). One rule with the
+			// call-time tail check, so what the answer promises is what the projection does.
+			const { groups: markedGroups, estTokens: markedEstTokens } = discardYield(
+				layout,
+				new Set(marked),
+				store.rewords(api.conversationId),
+			);
 			const text = discard
 				? formatMark(marked, markedGroups, markedEstTokens, expansion)
 				: formatUnmarked(marked);
