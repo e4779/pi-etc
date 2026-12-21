@@ -1,7 +1,7 @@
 # Design: pi-roam memory door (continuity + topics on a shared OKF base)
 
 **Date:** 2026-12-20
-**Status:** proposed (awaiting builder check + operator approval)
+**Status:** revised after skeptic review (2026-12-21); awaiting re-review
 **Size:** project (two workstreams: base migration + door plugin)
 
 ## Intent and why
@@ -37,8 +37,8 @@ memory hierarchy.
 ## Goals / non-goals
 
 - **Goal:** one pi-roam plugin gives a session's agent continuity push (static
-  section) + topics pull (`beforeRequest` hook) + a small write/search tool
-  surface.
+  section) + topics pull (`beforeRequest` hook) + a small tool surface
+  (`kb_save`/`kb_observe`/`kb_search`/`kb_open`).
 - **Goal:** `~/kn` becomes the single shared base — one private git repo holding
   topics, the continuity journal, and `_sources` (reserved for a future PixelRAG
   card index). Operator decision: reformat the existing repo rather than add
@@ -65,7 +65,11 @@ memory hierarchy.
 
 - **No prompt-cache churn:** the continuity section text changes only when its
   content changes; topic injection rides the request-only hook, never the system
-  prompt.
+  prompt. On a fold error the section returns `shownText(input.shown, "continuity")`
+  (keep the last shown text), **never** `undefined` — a dropped section triggers a
+  removal + re-add that resends the whole prompt (the opposite of cache-stable).
+  The continuity `certTag` (which embeds `Date.now()`-relative ages) is stripped in
+  the door's render so the section stays byte-identical between content changes.
 - **No new host services in v1:** the door is pure TS inside Pi Roam; no daemon,
   no GPU, no container.
 - **No unreadable git history in `~/kn`:** auto-commits stay per-change
@@ -107,21 +111,29 @@ second adapter is short-lived; revisit only if another harness consumer appears.
 
 ### The base: `~/kn`
 
-`~/kn` (private git, currently OKF v0.1, 292 curated concepts in 9 bundles +
-264 `_sources`) becomes the single store. Operator decision: "обновить, привести
-к виду pi-topic — это окей"; the migration is delegated to a series of subagents
-(routine + analysis).
+`~/kn` (private git, currently OKF v0.1, 275 curated concepts + 17 bundle
+`index.md` files in 9 bundles + 366 `_sources` files) becomes the single store.
+(Enumerate concepts with `find bundles -name '*.md' ! -name index.md` — 35 files
+are nested below `bundles/<bundle>/`, invisible to a one-level glob; the old
+"292" count was 275 concepts + 17 index files.) Operator decision: "обновить,
+привести к виду pi-topic — это окей"; the migration is delegated to a series of
+subagents (routine + analysis).
 
 - **Layout:** pi-topic's store layout at the repo root — `topics/` (flat OKF
   v0.2 concept docs), `meta/` (`config.json`, `index.md`, `backlinks.json`),
-  plus siblings `continuity/` (JSONL journal) and `_sources/` (unchanged). The
-  9 bundles' 292 concepts migrate into `topics/` (upgraded v0.1→v0.2, themes
+  plus siblings `continuity/` (atomic-note journal, non-OKF) and `_sources/`
+  (unchanged). The
+  9 bundles' 275 concepts migrate into `topics/` (upgraded v0.1→v0.2, themes
   carried by tags); bundle dirs retire. Rationale: one flat store makes
   `$PI_TOPICS_HOME=~/kn` work for pi-agent with zero adaptation, and tags carry
   what bundles carried.
-- **History:** topic history preserved via `git subtree` merge of
-  `~/.pi/agent/topics` if clean; otherwise copy + a provenance merge commit.
-  Either way, one repo and one history going forward.
+- **History:** topic history preserved via `git merge --allow-unrelated-histories`
+  of `~/.pi/agent/topics` (the topics repo has ~4646 commits). Worktree dirtiness
+  is irrelevant — merge reads the object DB, not the worktree — so there is **no
+  "if clean" gate**: merge regardless of `git status` (commit or stash any dirty
+  `meta/backlinks.json` in the old repo afterwards). Fallback to copy + a
+  provenance commit only if the merge itself conflicts (trees are disjoint, so it
+  should not). One repo and one history going forward.
 - **Version:** upgrade to OKF v0.2 (the pi-topic core expects it); kn AGENTS.md
   invariants updated to match (no bundles → tags; `_sources` stays outside
   `topics/`).
@@ -137,7 +149,13 @@ second adapter is short-lived; revisit only if another harness consumer appears.
   (2026-12-20):** the ~2,000 project-scoped notes are preserved per-project in the
   store; the v1 door reads only the `global/` scope (no place→scope mapping in
   v1); a place→scope mapping — so project notes inject in their own sessions — is
-  a v2 step.
+  a v2 step. **Store-root caveat (skeptic 2026-12-21):** continuity's
+  `currentSnapshot` resolves the store via `~/.pi/agent/continuity/config.json`
+  (`store.dir`), **not** `~/kn` — and on a fresh HOME it *creates*
+  `~/.pi/agent/continuity/.migrated-global-*`. So the door's continuity root is
+  owned by pi-agent's config path: A3's repoint of `store.dir` → `~/kn/continuity`
+  is what makes `currentSnapshot` read the shared store; document this rather than
+  assume the root is `~/kn`.
 - **Language:** content migrated as-is (Chinese topics stay); the distill
   language fix is a separate task and does not block.
 
@@ -150,20 +168,36 @@ contributing:
 1. **Section — continuity push.** Renders active continuity notes,
    importance-ordered, per-kind caps + total token budget (defaults from
    continuity's `inject.ts`: 800 tokens, 8/kind), emission order cache-stable
-   `(createdAt, id)`. Text changes only when content changes.
+   `(createdAt, id)`. Text changes only when content changes. On a fold error the
+   section returns `shownText(input.shown, "continuity")` (keep last shown), never
+   `undefined` (a drop resends the whole prompt). The `certTag` (Date.now()-relative
+   ages) is stripped so the block stays byte-identical between content changes.
 2. **Hook — topics pull.** `hook(GenerationTask, { beforeRequest })`: reads the
    last user message, runs vendored lexical retrieval (CJK bigrams + words + tag
    weights + `depends` graph walk), appends matched topic pointers (pointer mode,
    topK=4, per-topic 300 tok, total 1500 tok — pi-topic defaults, read from
    `~/kn/meta/config.json`) to the messages **for that request only**.
-   Session-level dedup + distill-echo suppression. No system-prompt writes → no
+   **Dedup is per-run, keyed on the last user entry id** (skeptic 2026-12-21 — the
+   old session-level `seen` starved every request after the first, because the
+   injected block is request-only and never re-committed): the same matched block
+   re-injects on every request of the current run (tool rounds, retries), and a
+   fresh `seen` set starts on each new user message; the set clears when the
+   head-marker changes. Plus distill-echo suppression. No system-prompt writes → no
    cache churn.
-3. **Tools — small write surface.** `kb_save` (persist/revise a topic),
-   `kb_observe` (atomic observation for later gardening), `kb_search` (manual
-   search). Exact registration/naming per p4 conventions (builder decides:
-   extension `tools` vs namespace); modeled on pi-topic's
-   `topic_save`/`topic_observe`/`topic_search`. Writes are git-committed
-   write-through (actor `pi-roam-memory-door`).
+3. **Tools — small surface.** `kb_save` (persist/revise a topic), `kb_observe`
+   (atomic observation for later gardening), `kb_search` (manual search), and
+   **`kb_open`** (slug → full conclusion/body). `kb_open` is **required**, not
+   optional: pointer mode injects only titles + one-liners (the model pulls full
+   content via `topic_open` upstream — `digest.ts:104`, `tools.ts:124`), so without
+   an open tool the model can never read a topic body and the whole topics-pull
+   premise is unmet. `kb_search` also returns pointers, so `kb_open` is the only
+   path to knowledge. All four are `scope: "main"` (subagent conversations get
+   none — gating per builder-check Q5). Exact registration/naming per p4
+   conventions (builder decides: extension `tools` vs namespace); modeled on
+   pi-topic's `topic_save`/`topic_observe`/`topic_search`/`topic_open`. Writes are
+   git-committed write-through; the commit **message** carries
+   `pi-roam-memory-door` (the `actor` option stamps only `generated.by`,
+   `store.ts:129-133`, not the author — `git.ts:89` hardcodes `pi-topic-memory`).
 
 **Config:** `~/kn/meta/config.json` (pi-topic's key set: `autoInject`, `topK`,
 `perTopicBudget`, `totalBudget`, `matchThreshold`, `injectMode`, `graphDepth`,
@@ -190,9 +224,14 @@ self-improvement loop survives.** The door keeps continuity read-only (its tools
 are topics-only), so the refine/decay loop moves to a periodic subagent job
 mirroring gardening: read the recent trajectory, propose evidence-backed note
 deltas, journal them through continuity's existing refine semantics (`/refine`).
-The door's section render records injection counts so decay keeps working; where
-those machine-local counters live after the move is a builder detail. No new door
-code beyond the injection counter.
+The door records injection counts so decay keeps working — but **once per new user
+entry, not per render** (skeptic 2026-12-21: the section renders per request, so
+per-render counting inflates decay N× on a multi-request run, and during transition
+pi-agent counts the same turn again), with `.catch` on the journal lock (which
+throws after 10 s; `void` does not catch it → unhandled rejection in the worker).
+Machine-local counters stay at `~/.pi/agent/continuity/counters.json` (hardcoded
+`countersPath()`, `counters.ts:43`) — only the note files move. No new door code
+beyond the injection counter.
 
 ### pi-agent transition and retirement
 
@@ -205,14 +244,15 @@ extension, keep the store.
 ## Work order and sizing
 
 1. **`~/kn` migration** (subagents; can run parallel with 2): inventory +
-   v0.1↔v0.2 diff; upgrade the 292 concepts; subtree/copy the 1467 topics;
+   v0.1↔v0.2 diff; upgrade the 275 concepts; merge the 1467 topics;
    update kn AGENTS.md; validate. *Size:* a day of subagent batches.
 2. **Door plugin** (this repo): vendor core; section; hook; tools; tests
    (section rendering, hook matching, budgets, dedup) modeled on
    `pi-roam-context-control/test`. *Size:* a focused project, ~1–2 sessions.
 3. **Smoke on Pi Roam:** install the plugin, verify injection in a live session
-   (`beforeRequest` content injection is unprecedented in the tree — test early),
-   then point pi-agent at `~/kn`.
+   (mirror `pi-roam-context-control`'s harness tests — the path is proven, but
+   verify the door's own section + hook + per-run dedup + `kb_open`), then point
+   pi-agent at `~/kn`.
 4. **Later (separate designs):** PixelRAG card index (container, ingest of
    invest-research/money docs, topic→card links); gardening schedule; distill
    language fix.
@@ -223,8 +263,8 @@ extension, keep the store.
   schemas.
 - Whether the vendored core lives in `vendor/` or as a workspace package
   initially.
-- subtree vs copy decision for topic history (decide at migration time,
-  evidence-based).
+- ~~subtree vs copy decision~~ — **decided 2026-12-21:** merge regardless of
+  worktree dirtiness (merge reads object DB); copy only on conflict.
 - Test harness details per pi-etc conventions.
 
 ## Open questions (for the operator)
@@ -234,8 +274,12 @@ per-project, the v1 door reads only `global/`, and the place→scope mapping is 
 continuity is **not** frozen — the self-improvement loop survives via a subagent
 refine job (see "Continuity refine").
 
-Still open (non-blocking): gardening cadence (operator-triggered vs scheduled);
-translation of the 1467 Chinese topics (never / opportunistically / batch).
+Resolved 2026-12-21 (operator): gardening is **on-demand** ("раз в неделю
+запустить сессию и попросить разобрать заметки"), not scheduled — scheduling is
+over-engineering.
+
+Still open (non-blocking): translation of the 1467 Chinese topics (never /
+opportunistically / batch).
 
 ## Builder-check resolutions (my calls, 2026-12-20)
 
@@ -244,13 +288,25 @@ translation of the 1467 Chinese topics (never / opportunistically / batch).
   operator's "оставляем как есть" settles it.
 - **pi-continuity write path during transition** (builder Q2): re-point
   pi-continuity's `store.dir` → `~/kn/continuity` (same pattern as
-  `$PI_TOPICS_HOME` for pi-topic), carrying `counters.json`/`config.json` and the
-  `.migrated-*` markers, so both harnesses write the same store and the push never
-  goes stale. Avoids the split-brain the builder flagged.
+  `$PI_TOPICS_HOME` for pi-topic). **Correction (skeptic 2026-12-21, matches plan
+  A3):** continuity v0.6+ keeps `config.json`/`counters.json` **machine-local by
+  design** — only the note-file directories move. `countersPath()` is hardcoded to
+  `~/.pi/agent/continuity/counters.json`, so both harnesses share counters through
+  that one path and decay keeps working. Do **not** carry counters/config into
+  `~/kn`. Also: the door's continuity root is resolved through
+  `~/.pi/agent/continuity/config.json` (`store.dir`), not hardcoded to `~/kn` —
+  A3's repoint is what makes `currentSnapshot` read `~/kn/continuity`; document
+  this rather than assume it.
 - **Subagent gating** (builder Q5): the door respects the operator's existing
   `includeSubagents: false` — it gates subagent conversations out of push/pull/
-  tools. Technical feasibility of conversation-kind gating in `beforeRequest` is a
-  builder item (smoke-test early).
+  tools. **Mechanism (skeptic 2026-12-21):** `Context` carries no kind field
+  (`{abortSignal, telemetry, value(), toString()}` — `Object.keys(context)` shows
+  none), so `isSubagent(context)` is unbuildable. Gate from the facet closure:
+  `self.registry(SessionSettings).value.conversations.get(conversationKey(api.conversationId))?.name`
+  (`contract.worker.ts` KnownSettings) or the conversation's `owner` (`topLevel()`),
+  plus `scope: "main"` on the kb tools so subagents never see them. B1 is now a
+  harness test (copy `meter.harness.test.ts`), not a throwaway probe — the
+  injection-through-`beforeRequest` path is already proven in `pi-roam-context-control`.
 - **Project-scoped continuity notes** (builder Q3) and **continuity frozen?**
   (builder Q4): **operator decisions** (2026-12-20) — preserve per-project with
   v1 reading only `global/` (mapping is v2); continuity survives via a subagent
@@ -258,11 +314,18 @@ translation of the 1467 Chinese topics (never / opportunistically / batch).
 
 ## Risks
 
-- `beforeRequest` content injection is unprecedented in the plugin tree (built-ins
-  use it observationally): mitigate with an early smoke test (step 3) before
-  building the full surface.
+- `beforeRequest` content injection: **no longer unprecedented** —
+  `pi-roam-context-control` (same repo) already injects via two `beforeRequest`
+  hooks with harness tests proving "reaches the model" + "never in the transcript"
+  (`generation.js:143-149,605` consumes the return). Mitigated by mirroring that
+  package's test pattern (B1).
 - OKF v0.1→v0.2 differences are not yet diffed: the migration subagent's first
   task; if the delta is large, fall back to keeping kn at v0.1 and adapting the
-  vendored core's reader.
+  vendored core's reader. **Specifically (skeptic 2026-12-21):** v0.2 `parseTopicDoc`
+  **throws without `generated:{by,at}`** (`okf.ts:135-150,181`) — every one of the
+  275 kn concepts must gain that field; and `store.ts:275-298` swallows `OkfError`
+  per file (unparseable topics vanish from the roster silently), so the migration
+  must validate with the vendored `parseTopicDoc` and surface `brokenTopics()`
+  (a `kb_status` line or a count in the section), not an inline frontmatter check.
 - Vendored snapshot drifts from upstream: acceptable (pi-agent retires); re-sync
   only if a security fix lands.
