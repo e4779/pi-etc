@@ -28,3 +28,10 @@ export const CONTEXT_USAGE_TOOL = "e4779__context_control__tools__context_usage"
  * behind the kind's version-5 switch `inspect`.
  */
 export const INSPECT_TOOL = "e4779__context_control__tools__inspect";
+
+/**
+ * The reword tool's name: the kind's agent name plus the verb `reword` — a contiguous span of whole groups replaced
+ * by one note the model writes. Registered by `rewordTool` (`defineTool`) in `worker.ts`; behind the kind's
+ * version-6 switch `reword`.
+ */
+export const REWORD_TOOL = "e4779__context_control__tools__reword";
