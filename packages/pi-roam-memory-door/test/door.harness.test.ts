@@ -1,0 +1,390 @@
+// B5: the door's worker on a real harness — the continuity section, the topics pull hook, the
+// gating verdict, per-run re-injection, the query source, transcript cleanliness and the
+// fold-error rethrow (plan B5 Step 4, cases a–f), plus the pure units the worker exports.
+// Needs `@earendil-works/p4` at runtime (not published on npm yet): p4 is imported dynamically
+// and, when it is absent, the suite is skipped instead of the file failing to load. Run under
+// node (the testing/worker subpaths need node's `module.findPackageJSON`; bun cannot load them —
+// B1 verdict quirk 2):
+//   node --disable-warning=ExperimentalWarning --import @earendil-works/p4/v1/testing/register --test test/door.harness.test.ts
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { after, before, afterEach, beforeEach, describe, it } from "node:test";
+
+import type { TestHarness, TestServer } from "@earendil-works/p4/v1/testing";
+import type { ConversationId, EntryRecord } from "@earendil-works/p4/v1/worker";
+import type { HarnessItem, JournalSnapshot } from "@e4779/pi-continuity/src/types.js";
+import type { DoorProbe, DoorSeam } from "../worker.ts";
+
+const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+/** The fixture store's topic: an English title + a trigger phrase the test queries match. */
+const CONTAINER_TOPIC = `---
+type: topic
+title: Podman container troubleshooting
+description: How to debug podman pods on the homelab.
+tags: [podman, containers]
+triggers: ["podman pods", "container debug"]
+depends: []
+---
+
+# Conclusion
+
+Use \`podman ps -a\` and \`podman logs <id>\` to inspect a failing podman pod.
+`;
+
+/** A topic file that does not parse — the roster must skip it and log the count. */
+const BROKEN_TOPIC = `---
+- not a mapping
+---
+
+Body text.
+`;
+
+/** The fixture plugin's manifest. Its name sorts BEFORE e4779.memory-door (plugin order is by
+ *  name, compose.ts:10), so its beforeRequest hook chains ahead of the door's. Generated into a
+ *  tmpdir at runtime (the guard spy's pattern): a plugin folder may not lie inside another plugin's
+ *  folder, and the harness resolves p4 from a tmpdir plugin too. */
+const FIXTURE_MANIFEST = JSON.stringify(
+	{
+		$schema: "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+		name: "aaa.door-fixture",
+		version: "0.0.0",
+		title: "Door test fixture",
+		description:
+			"Test-only plugin: appends a meter-like user line before the door's hook (the query-source regression) and offers an echo tool so a test can drive a tool round. Never installed.",
+	},
+	undefined,
+	"\t",
+);
+
+/** The fixture plugin's worker facet: tail-appends a user-role meter line on every request
+ *  (mimicking pi-roam-context-control's usage line — the r3 CRITICAL query-source regression) and
+ *  offers a trivial echo tool (two requests of one run — the r2 CRITICAL per-run re-injection
+ *  regression). The appended counter rides globalThis (the harness stages the plugin — its own
+ *  module instance; the test creates the object first and the staged worker's `??=` shares it). */
+const FIXTURE_WORKER = `import { defineFacet, obj, plugin, str } from "@earendil-works/p4/v1";
+import { defineExtension, GenerationTask, hook } from "@earendil-works/p4/v1/worker";
+import { defineTool, HarnessPlugins } from "@earendil-works/p4/v1/worker/harness";
+
+const fixturePlugin = plugin("aaa.door-fixture");
+
+const g = globalThis as { __doorFixture?: { appended: number } };
+g.__doorFixture ??= { appended: 0 };
+
+export default defineFacet((_host, self) => {
+\tself.contribute(HarnessPlugins, [
+\t\tdefineExtension({
+\t\t\tname: fixturePlugin.id("meter"),
+\t\t\ttools: [
+\t\t\t\tdefineTool({
+\t\t\t\t\tname: "door_fixture_echo",
+\t\t\t\t\tdescription: "Echoes its text argument. Test fixture for the door's tool rounds.",
+\t\t\t\t\tparameters: obj({ text: str() }),
+\t\t\t\t\texecute: async ({ text }) => ({ output: [{ type: "text", text: "echo:" + text }] }),
+\t\t\t\t}),
+\t\t\t],
+\t\t\thooks: [
+\t\t\t\thook(GenerationTask, {
+\t\t\t\t\tbeforeRequest: (request) => {
+\t\t\t\t\t\tg.__doorFixture!.appended += 1;
+\t\t\t\t\t\treturn {
+\t\t\t\t\t\t\tmessages: [
+\t\t\t\t\t\t\t\t...request.messages,
+\t\t\t\t\t\t\t\t{ role: "user", content: [{ type: "text", text: "METER-LINE fixture appended" }], timestamp: Date.now() },
+\t\t\t\t\t\t\t],
+\t\t\t\t\t\t};
+\t\t\t\t\t},
+\t\t\t\t}),
+\t\t\t],
+\t\t}),
+\t]);
+});
+`;
+
+let p4: typeof import("@earendil-works/p4/v1") | null = null;
+let testing: typeof import("@earendil-works/p4/v1/testing") | null = null;
+let workerApi: typeof import("@earendil-works/p4/v1/worker") | null = null;
+let door: typeof import("../worker.ts") | null = null;
+try {
+	p4 = await import("@earendil-works/p4/v1");
+	testing = await import("@earendil-works/p4/v1/testing");
+	workerApi = await import("@earendil-works/p4/v1/worker");
+	door = await import("../worker.ts");
+} catch {
+	p4 = testing = workerApi = door = null;
+}
+
+if (p4 && testing && workerApi && door) {
+	const { BACKGROUND_CONTEXT: context } = p4;
+	const { TEST_MODEL_PROVIDER, testHarness, testServer } = testing;
+	const { fauxAssistantMessage, fauxText, fauxToolCall } = workerApi;
+	const { conversationKey, INPUT_ENTRY } = await import("@earendil-works/p4/v1/harness");
+	/** The fixture's echo tool — hardcoded (the generated fixture module is not importable). */
+	const ECHO_TOOL = "door_fixture_echo";
+
+	// The harness stages the plugin (its own module instance), so the probe and the seam ride
+	// globalThis, not a module import — the B1 pattern. The test creates them first; the staged
+	// worker's `??=` finds these objects and shares them.
+	const g = globalThis as {
+		__doorProbe?: DoorProbe;
+		__doorSeam?: DoorSeam;
+		__doorFixture?: { appended: number };
+	};
+	g.__doorProbe ??= { fires: 0, queries: [], injections: [], records: [] };
+	g.__doorFixture ??= { appended: 0 };
+	const probe = g.__doorProbe;
+
+	/** A fold with one active memory note — the section renders it, hermetically. */
+	async function fakeSnapshot(): Promise<JournalSnapshot> {
+		const item: HarnessItem = {
+			id: "c_door_test_0001",
+			kind: "memory",
+			content: "The deploy script lives in ops/deploy.sh",
+			evidence: "test fixture",
+			importance: 0.9,
+			active: true,
+			scope: "global",
+			createdAt: 1700000000000,
+			updatedAt: 1700000000000,
+		};
+		return { digest8: "door-test", fileCount: 1, newestForeignTs: 0, items: [item] };
+	}
+
+	/** A no-op record: the seam keeps `recordInjections` (the real counters.json) out of the test.
+	 *  The block view is NOT seam'd — the section runs the real (vendored) `buildContinuityBlock`
+	 *  over the fake snapshot's items, so the fold→render path is exercised for real. */
+	const noRecord = async () => {};
+
+	let store: string;
+	let fixtureRoot: string;
+	let t: TestServer;
+	let h: TestHarness;
+
+	before(async () => {
+		// The fixture store PI_TOPICS_HOME points at: a real git repo so `headRev` is defined and
+		// the roster cache keys on a real head. Built once; every test's worker reads the same env.
+		store = await mkdtemp(join(tmpdir(), "door-harness-store-"));
+		await mkdir(join(store, "topics"), { recursive: true });
+		await mkdir(join(store, "meta"), { recursive: true });
+		await writeFile(join(store, "topics", "container-debug.md"), CONTAINER_TOPIC);
+		await writeFile(join(store, "topics", "broken.md"), BROKEN_TOPIC);
+		const git = (...args: string[]) =>
+			execFileSync("git", ["-c", "user.email=door@test", "-c", "user.name=door", ...args], {
+				cwd: store,
+				stdio: "ignore",
+			});
+		git("init", "-q");
+		git("add", "-A");
+		git("commit", "-qm", "door fixture store");
+		process.env.PI_TOPICS_HOME = store;
+		// The fixture plugin (generated, outside the package folder — plugins never lie inside one
+		// another): the meter-line hook + the echo tool.
+		fixtureRoot = await mkdtemp(join(tmpdir(), "door-harness-fixture-"));
+		await writeFile(join(fixtureRoot, "plugin.json"), FIXTURE_MANIFEST);
+		await writeFile(join(fixtureRoot, "worker.ts"), FIXTURE_WORKER);
+	});
+
+	after(async () => {
+		delete process.env.PI_TOPICS_HOME;
+		if (store !== undefined) await rm(store, { recursive: true, force: true });
+		if (fixtureRoot !== undefined) await rm(fixtureRoot, { recursive: true, force: true });
+	});
+
+	beforeEach(async () => {
+		probe.fires = 0;
+		probe.queries.length = 0;
+		probe.injections.length = 0;
+		probe.records.length = 0;
+		g.__doorFixture!.appended = 0;
+		// Hermetic by default: the fake fold, the no-op record; cases override what they need.
+		g.__doorSeam = { snapshot: fakeSnapshot, record: noRecord };
+		t = await testServer({ plugins: [PLUGIN_ROOT, fixtureRoot, TEST_MODEL_PROVIDER] }, context);
+		h = await testHarness(t, { plugins: [PLUGIN_ROOT, fixtureRoot] }, context);
+	});
+
+	afterEach(async () => {
+		g.__doorSeam = undefined;
+		try {
+			await h?.close(context);
+		} finally {
+			await t?.close(context);
+		}
+	});
+
+	describe("the door's worker on a test harness (B5)", () => {
+		it("(a) registers the continuity section and fires the pull hook", async () => {
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			const result = await h.ask("hello there", context);
+			assert.equal(result.status, "done");
+			assert.deepEqual([...h.errors], []);
+			assert.ok(h.sections().has("continuity"), "the continuity section did not register");
+			assert.ok(
+				h.sections().get("continuity")?.includes("deploy script"),
+				"the section did not render the folded note",
+			);
+			assert.equal(probe.fires, 1, "the pull hook did not fire exactly once");
+			assert.equal(probe.injections.length, 0, "an unrelated query injected a block");
+		});
+
+		it("(b) re-injects the same block on every request of one run", async () => {
+			// A tool round: request 1 ends in a tool call, the result commits, request 2 answers —
+			// two beforeRequest fires of the SAME run (the same newest committed input entry).
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(ECHO_TOOL, { text: "x" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("done")], { stopReason: "stop" }),
+			]);
+			const result = await h.ask("how do I debug podman pods", context);
+			assert.equal(result.status, "done");
+			assert.deepEqual([...h.errors], []);
+			assert.equal(probe.fires, 2, `expected 2 request fires, got ${probe.fires}`);
+			assert.equal(probe.queries.length, 1, "the query was recomputed on the run's second request");
+			assert.equal(probe.injections.length, 2, "the block was not re-injected on the second request");
+			assert.equal(probe.injections[0], probe.injections[1], "the re-injected block differs");
+			assert.ok(
+				probe.injections[0]?.includes("Podman container troubleshooting"),
+				"the injected block lacks the topic title",
+			);
+			// The continuity ids are recorded once per NEW user entry, not per render (two fires).
+			assert.deepEqual(probe.records, [["c_door_test_0001"]], "recordInjections did not run exactly once");
+		});
+
+		it("(c) reads the query from the committed input entry, not request.messages", async () => {
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			await h.ask("how do I debug podman pods", context);
+			assert.ok(
+				g.__doorFixture!.appended >= 1,
+				"the fixture hook did not run before the door's (plugin order by name)",
+			);
+			assert.equal(probe.queries.length, 1);
+			// The fixture tail-appended a user-role meter line; a door reading request.messages'
+			// last user message would retrieve against it and inject nothing (r3 CRITICAL).
+			assert.ok(
+				!probe.queries[0]?.includes("METER-LINE"),
+				`the query came from request.messages, not the committed entry: ${probe.queries[0]}`,
+			);
+			assert.ok(probe.queries[0]?.includes("podman pods"), "the query lost the user's words");
+			assert.ok(probe.injections[0]?.includes("Podman container troubleshooting"));
+		});
+
+		it("(d) never writes the injected block to the transcript", async () => {
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			await h.ask("how do I debug podman pods", context);
+			assert.ok(probe.injections.length > 0, "nothing was injected to check against");
+			const conversation = await (await h.harness(context)).durable.root(context);
+			const { items } = await conversation.entries({ order: "descending" }, 50, undefined, context);
+			assert.ok(items.length > 0, "the exchange is committed");
+			assert.ok(
+				!JSON.stringify(items).includes("Podman container troubleshooting"),
+				"the request-only injected block reached the transcript",
+			);
+		});
+
+		it("(e) a gated (subagent) conversation sees no section and no injection", async () => {
+			// The seam stands in for the SessionSettings verdict (a real subagent conversation needs
+			// the subagents plugin's spawn machinery); the verdict itself is unit-tested below.
+			g.__doorSeam = { snapshot: fakeSnapshot, record: noRecord, gate: () => true };
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			const result = await h.ask("how do I debug podman pods", context);
+			assert.equal(result.status, "done");
+			assert.equal(probe.fires, 0, "the pull hook fired for a gated conversation");
+			assert.equal(probe.injections.length, 0, "a block was injected for a gated conversation");
+			assert.ok(!h.sections().has("continuity"), "the continuity section rendered for a gated conversation");
+		});
+
+		it("(f) a fold error rethrows and the last shown section text is kept", async () => {
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			await h.ask("first", context);
+			const shown = h.sections().get("continuity");
+			assert.ok(shown !== undefined, "the section did not render on the first request");
+			// Break the fold: the section's render must reject (never undefined, never swallowed);
+			// prompt.js keeps the last shown text and reports it (Review Focus 1, skeptic r3 W4).
+			g.__doorSeam = {
+				snapshot: async () => {
+					throw new Error("fold exploded");
+				},
+				record: noRecord,
+			};
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			const result = await h.ask("second", context);
+			assert.equal(result.status, "done", "the run failed on the fold error");
+			assert.equal(
+				h.sections().get("continuity"),
+				shown,
+				"the last shown section text was not kept after a fold error",
+			);
+		});
+
+		it("gateVerdict gates only a conversation with a named entry (e, unit)", () => {
+			const cid = "conv-door-unit" as unknown as ConversationId;
+			const key = conversationKey(cid);
+			const base = { known: true as const, ended: false, main: key, model: null, location: null };
+			assert.equal(
+				door.gateVerdict({ ...base, conversations: new Map([[key, { name: "worker" }]]) }, cid),
+				true,
+				"a named (subagent) conversation must be gated",
+			);
+			assert.equal(door.gateVerdict({ ...base, conversations: new Map() }, cid), false);
+			assert.equal(door.gateVerdict(undefined, cid), false, "no settings yet: fail open to top-level");
+			assert.equal(door.gateVerdict(null, cid), false);
+			assert.equal(door.gateVerdict({ known: false, ended: true }, cid), false);
+		});
+
+		it("queryOf slices the sender block and the mention expansions out (r4 CRITICAL, unit)", () => {
+			const entry = {
+				id: 1,
+				conversationId: "conv-door-unit" as unknown as ConversationId,
+				kind: INPUT_ENTRY,
+				model: [
+					{
+						role: "user",
+						content: [
+							{ type: "text", text: "<sender>person</sender>" },
+							{ type: "text", text: "the real question" },
+							{ type: "text", text: "@skill whole-SKILL.md dump" },
+						],
+						timestamp: 0,
+					},
+				],
+				data: { mentions: [{ blocks: 1 }] },
+			} as unknown as EntryRecord;
+			assert.equal(door.queryOf(entry), "the real question");
+			// A non-input entry, or an input without a user message: no query.
+			assert.equal(door.queryOf({ ...entry, kind: "pi.harness.assistant" }), undefined);
+		});
+
+		it("toRetrievable lifts the conclusion, links and triggers off the doc (unit)", () => {
+			const doc = {
+				fm: {
+					type: "topic",
+					title: "Linked topic",
+					tags: ["a"],
+					depends: [],
+					open_questions: [],
+					impact: [],
+					status: "stable" as const,
+					generated: { by: "x", at: "2026-01-01T00:00:00Z" },
+					triggers: ["trigger phrase"],
+				},
+				body: "# Conclusion\n\nSee [[other-topic]] and [md](topics/other-topic.md).\n",
+			};
+			const meta = {
+				slug: "linked",
+				title: "Linked topic",
+				status: "stable" as const,
+				tags: ["a"],
+				depends: [],
+				generatedAt: "2026-01-01T00:00:00Z",
+			};
+			const rt = door.toRetrievable(meta, doc as never);
+			assert.equal(rt.conclusion.includes("See [[other-topic]]"), true);
+			assert.deepEqual(rt.links?.sort(), ["other-topic"]);
+			assert.deepEqual(rt.triggers, ["trigger phrase"]);
+		});
+	});
+} else {
+	console.log("skipping the door harness tests: @earendil-works/p4 is not linked");
+}

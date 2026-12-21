@@ -3,13 +3,15 @@
 // `renderSelectedBlock` renders an explicit selection so the caller records exactly the
 // injected ids (F1.1) without selecting twice — `renderContinuityBlock` would re-run the
 // selection internally and never expose the ids.
+// The pure view is VENDORED (vendor/continuity/inject.ts): the plugin build forbids dynamic import()
+// and node cannot resolve the package's `.js` specifiers (B5 finding). See vendor/VENDOR.md.
 import {
 	DEFAULT_INJECTION,
 	type InjectionConfig,
 	renderSelectedBlock,
 	selectForInjection,
-} from "@e4779/pi-continuity/src/inject.js";
-import type { HarnessItem } from "@e4779/pi-continuity/src/types.js";
+} from "./vendor/continuity/inject.ts";
+import type { HarnessItem } from "./vendor/continuity/types.ts";
 
 export interface ContinuityBlock {
 	/** The rendered block, or undefined when nothing was selected (the section stays silent). */
