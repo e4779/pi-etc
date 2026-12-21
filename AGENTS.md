@@ -1,12 +1,12 @@
 # pi-etc — agent guide
 
-A private npm-workspaces root with six public packages. The catalog and the
+A private npm-workspaces root with seven public packages. The catalog and the
 installation live in `README.md`; this file says where what lives and how to
 check it.
 
 ## Extensions
 
-Five packages, each with its own instructions next to the code — read them
+Six packages, each with its own instructions next to the code — read them
 before editing:
 
 - `packages/whoami/` — model identity in the system prompt. Model profiles
@@ -19,6 +19,10 @@ before editing:
   how to use it: `packages/pi-recall/README.md`.
 - `packages/context-control/` — the model sees its own context usage and
   prunes on demand: `packages/context-control/README.md`.
+- `packages/pi-roam-memory-door/` — a Pi Roam plugin (not a pi-agent
+  extension): continuity push + topic-pointer pull + kb tools over a shared
+  OKF git store; surfaces, budgets, gating and the vendored core:
+  `packages/pi-roam-memory-door/README.md`.
 
 ## Apps
 

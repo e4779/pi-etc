@@ -1,6 +1,6 @@
 # pi-etc
 
-The private root of an npm workspace with six public packages for the
+The private root of an npm workspace with seven public packages for the
 [pi coding agent](https://buildwithpi.ai). The root itself is not published.
 
 ## Packages
@@ -13,6 +13,7 @@ The private root of an npm workspace with six public packages for the
 | [`@e4779/co-author`](packages/co-author/README.md) | Extension: a `Co-authored-by:` trailer for `git commit` |
 | [`@e4779/pi-recall`](packages/pi-recall/README.md) | Cross-session memory: search over transcripts, the `pi-recall` CLI |
 | [`@e4779/pi-context-control`](packages/context-control/README.md) | Extension: the model sees its own context usage and prunes on demand |
+| [`@e4779/pi-roam-memory-door`](packages/pi-roam-memory-door/README.md) | Pi Roam plugin: continuity push, topic-pointer pull and kb tools over a shared OKF store |
 
 Current versions live in `packages/<name>/package.json` or in the output of
 `npm view @e4779/<name> version`.
