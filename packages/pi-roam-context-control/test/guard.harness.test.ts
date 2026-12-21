@@ -6,8 +6,9 @@
 // skips itself when p4 is absent. The type-only imports are erased at runtime, so this file loads without p4 either
 // way.
 //
-// The arithmetic, the once-per-version rule and the decline line's wording are pinned by the unit suites
-// (`compaction-guard.test.ts`, the layout suite). The decline itself — `beforeCompact` running after a mark newer
+// The arithmetic and the once-per-version rule are pinned by the unit suite (`compaction-guard.test.ts`), and
+// the decline and visibility lines' wording by the p4-free unit suite (`visibility.test.ts`); the layout suite
+// pins none of them. The decline itself — `beforeCompact` running after a mark newer
 // than the published reading — is NOT reachable end-to-end here, and this suite says so instead of faking one:
 // with the spec's stamping (the `afterResponse` reading carries the version its request projected with), the
 // reading after any run that marked always carries a stamp at or above the marks' — the only window where a mark
@@ -17,15 +18,60 @@
 // can exist; a background compaction's summarization additionally races the generation's requests on the shared
 // faux provider. The decline is therefore pinned at the unit level, and these tests pin the sides that ARE
 // deterministic here: that the guard does not decline over-deeply (the compaction proceeds when the marks are
-// spent) and that it never declines what a person asked for.
+// spent) and that it never declines what a person asked for. Both scenarios also assert the decline line never
+// reaches the model: a spy plugin installed after the plugin under test records the message list every request
+// actually carries (the pattern of `projection.harness.test.ts`), and no recorded message holds the decline line.
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { TestHarness, TestServer } from "@earendil-works/p4/v1/testing";
 import { MARK_TOOL } from "../marks.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
+/** The spy plugin's manifest: a name of its own, no kind, nothing served — the worker facet alone is enough. */
+const SPY_MANIFEST = JSON.stringify(
+	{
+		$schema: "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+		name: "test.guard-spy",
+		version: "0.0.0",
+		title: "Guard spy",
+		description:
+			"Test-only plugin: records the message list every beforeRequest hook chain hands it, so the guard tests read what the model would receive.",
+	},
+	undefined,
+	"\t",
+);
+
+/** The spy plugin's worker facet: records every request's messages (last in the chain, so after every other hook's
+ *  replacement) and replaces nothing. The "zz-" folder prefix keeps it after "pi-roam-context-control" in the
+ *  extension order, so a request-only line (decline, visibility, meter) lands before it records. */
+const SPY_WORKER = `import { defineFacet, plugin } from "@earendil-works/p4/v1";
+import { defineExtension, GenerationTask, hook } from "@earendil-works/p4/v1/worker";
+import { HarnessPlugins } from "@earendil-works/p4/v1/worker/harness";
+
+const spyPlugin = plugin("test.guard-spy");
+
+export default defineFacet((_host, self) => {
+\tself.contribute(HarnessPlugins, [
+\t\tdefineExtension({
+\t\t\tname: spyPlugin.id("request-log"),
+\t\t\thooks: [
+\t\t\t\thook(GenerationTask, {
+\t\t\t\t\tbeforeRequest: async (request) => {
+\t\t\t\t\t\tconst holder = globalThis as { __guardSpy?: unknown[][] };
+\t\t\t\t\t\t(holder.__guardSpy ??= []).push(request.messages);
+\t\t\t\t\t\treturn undefined;
+\t\t\t\t\t},
+\t\t\t\t}),
+\t\t\t],
+\t\t}),
+\t]);
+});
+`;
 let p4: typeof import("@earendil-works/p4/v1") | null = null;
 let testing: typeof import("@earendil-works/p4/v1/testing") | null = null;
 let worker: typeof import("@earendil-works/p4/v1/worker") | null = null;
@@ -49,6 +95,44 @@ if (p4 && testing && worker && serverApi && contract) {
 
 	/** The decline line's pinned opening — asserted absent: these choreographies never decline. */
 	const DECLINE_OPEN = "[context-control] a threshold compaction was declined:";
+
+	/** One recorded request message as the spy saw it: its role and its text (content parts joined). */
+	interface Seen {
+		readonly role: string;
+		readonly text: string;
+	}
+
+	/** The spy's recorded requests as `{role, text}`, the last one last. */
+	function seen(): Seen[][] {
+		const holder = globalThis as {
+			__guardSpy?: readonly { readonly role: string; readonly content?: unknown }[][];
+		};
+		const requests = holder.__guardSpy ?? [];
+		return requests.map((messages) =>
+			messages.map((message) => ({ role: message.role, text: textOf(message.content) })),
+		);
+	}
+
+	/** A message's content as text: string content as-is, part lists joined (text parts only). */
+	function textOf(content: unknown): string {
+		if (typeof content === "string") return content;
+		if (Array.isArray(content))
+			return content
+				.map((part) => (typeof part === "string" ? part : ((part as { text?: string }).text ?? "")))
+				.join("");
+		return "";
+	}
+
+	/** The assertion the DECLINE_OPEN comment promises: no message of any recorded request holds the decline line. */
+	function assertNoDeclineLine(): void {
+		const requests = seen();
+		assert.ok(requests.length > 0, "the spy saw requests");
+		const carriers = requests
+			.flat()
+			.filter((message) => message.text.includes(DECLINE_OPEN))
+			.map((message) => `${message.role}: ${message.text}`);
+		assert.deepEqual(carriers, [], `no recorded request carries the decline line; carriers: ${carriers.join(" | ")}`);
+	}
 
 	/** The conversation's entries, newest first. */
 	async function entriesOf(h: TestHarness): Promise<readonly { id: number; kind: string }[]> {
@@ -90,9 +174,21 @@ if (p4 && testing && worker && serverApi && contract) {
 	describe("the compaction guard on a test harness", () => {
 		let t: TestServer;
 		let h: TestHarness;
+		let spyRoot: string;
+		before(async () => {
+			// The "zz-" prefix keeps the folder after "pi-roam-context-control" in the extension order (see above).
+			spyRoot = await mkdtemp(join(tmpdir(), "zz-guard-spy-"));
+			await writeFile(join(spyRoot, "plugin.json"), SPY_MANIFEST);
+			await writeFile(join(spyRoot, "worker.ts"), SPY_WORKER);
+		});
+		after(async () => {
+			await rm(spyRoot, { recursive: true, force: true });
+		});
 		beforeEach(async () => {
-			t = await testServer({ plugins: [PLUGIN_ROOT, TEST_MODEL_PROVIDER] }, context);
-			h = await testHarness(t, { plugins: [PLUGIN_ROOT] }, context);
+			t = await testServer({ plugins: [PLUGIN_ROOT, spyRoot, TEST_MODEL_PROVIDER] }, context);
+			h = await testHarness(t, { plugins: [PLUGIN_ROOT, spyRoot] }, context);
+			const holder = globalThis as { __guardSpy?: unknown };
+			delete holder.__guardSpy;
 		});
 		afterEach(async () => {
 			try {
@@ -191,6 +287,7 @@ if (p4 && testing && worker && serverApi && contract) {
 				entries.some((entry) => entry.kind === "pi.compaction"),
 				`the spent marks declined nothing: the compaction proceeded; kinds: ${entries.map((e) => e.kind).join(", ")}`,
 			);
+			assertNoDeclineLine();
 		});
 
 		it("never declines a manual compaction: it proceeds with marks in place", async () => {
@@ -230,6 +327,7 @@ if (p4 && testing && worker && serverApi && contract) {
 				entries.some((entry) => entry.kind === "pi.compaction"),
 				`the manual compaction proceeded; kinds: ${entries.map((e) => e.kind).join(", ")}`,
 			);
+			assertNoDeclineLine();
 		});
 	});
 } else {
