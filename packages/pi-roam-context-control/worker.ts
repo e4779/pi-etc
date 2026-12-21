@@ -71,6 +71,7 @@ import {
 	REWORD_DESCRIPTION,
 	formatRevert,
 	formatReword,
+	rewordedEntries,
 	resolveRewordSpan,
 	rewordArgsError,
 	spanLabel,
@@ -456,13 +457,16 @@ function markTool(store: MarksStore, layouts: Map<ConversationId, Layout>) {
 				store.unmark(api.conversationId, entries);
 			}
 			const marked = [...store.snapshot(api.conversationId)].sort((a, b) => a - b);
-			// The yield: the wholly-marked, unprotected groups of the layout — what the marks are actually worth.
+			// The yield: the wholly-marked, unprotected groups of the layout the projection would actually drop — a
+			// group inside a reword's span is replaced by the note, its weight is the reword's (the guard's rule).
 			const markedSet = new Set(marked);
+			const spanned = rewordedEntries(store.rewords(api.conversationId));
 			let markedGroups = 0;
 			let markedEstTokens = 0;
 			if (layout !== undefined) {
 				for (const group of layout.groups) {
 					if (group.protected !== undefined || group.entries.length === 0) continue;
+					if (group.entries.some((entry) => spanned.has(entry))) continue;
 					if (!group.entries.every((entry) => markedSet.has(entry))) continue;
 					markedGroups++;
 					markedEstTokens += group.estTokens;
@@ -1032,15 +1036,18 @@ function projectionBeforeRequest(
 			lines.push(result.refused);
 			return { messages: [...request.messages, ...lines.map(note)] };
 		}
-		// The visibility line's groups and weight: the wholly-marked, unprotected groups of the layout — the
-		// projection's own drops (the entry count comes from the projection's result, the weight from the layout's
-		// estimates, labelled so).
+		// The visibility line's groups and weight: the wholly-marked, unprotected groups of the layout the projection
+		// actually drops (the entry count comes from the projection's result, the weight from the layout's estimates,
+		// labelled so) — a group inside a reword's span is replaced by the note, not dropped, so it is not counted
+		// here either (the guard's rule).
 		let projectedGroups = 0;
 		let projectedEst = 0;
 		const layout = layouts.get(conversationId);
 		if (layout !== undefined) {
+			const spanned = rewordedEntries(marks.rewords(conversationId));
 			for (const group of layout.groups) {
 				if (group.protected !== undefined || group.entries.length === 0) continue;
+				if (group.entries.some((entry) => spanned.has(entry))) continue;
 				if (!group.entries.every((entry) => marked.has(entry))) continue;
 				projectedGroups++;
 				projectedEst += group.estTokens;

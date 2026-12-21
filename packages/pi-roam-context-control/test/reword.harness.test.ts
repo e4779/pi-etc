@@ -1,5 +1,6 @@
 // The plugin-on-a-harness suite for the reword tool: the note standing in for a reworded span in the next request,
-// the gap refusal that changes nothing, the revert, and the switch dropping the tool. It loads the real plugin
+// the gap refusal that changes nothing, the revert, a mark inside a reworded span (moot: the yield and the visibility
+// line do not count it), and the switch dropping the tool. It loads the real plugin
 // through p4's test harness, so it needs `@earendil-works/p4` at runtime (see the README's development note); on a
 // clean checkout there is nothing to resolve it against, so p4 is imported dynamically and the suite skips itself
 // when p4 is absent. The type-only imports are erased at runtime, so this file loads without p4 either way.
@@ -237,6 +238,29 @@ if (p4 && testing && worker && serverApi && contract) {
 			const last = seen().at(-1)!;
 			assert.ok(last.some((m) => m.text.startsWith("Discard set: 0 entries")), "the pair is back in the request");
 			assert.ok(!last.some((m) => m.text.startsWith("[context-control] reworded:")), "no note is left");
+		});
+
+		it("a mark inside a reworded span is moot: the yield and the line do not count it", async () => {
+			const resultId = await closedExchange();
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(REWORD_TOOL, { entries: [resultId], summary: "settled" })], { stopReason: "toolUse", timestamp: 3_000 }),
+				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [resultId], discard: true })], { stopReason: "toolUse", timestamp: 4_000 }),
+				fauxAssistantMessage([fauxText("done")], { stopReason: "stop", timestamp: 5_000 }),
+			]);
+			const second = await h.ask("again", context);
+			assert.equal(second.status, "done", `the second run settled: ${JSON.stringify(second)}`);
+			assert.deepEqual([...h.errors], [], "no host errors");
+			// The mark answer: the group is inside the reworded span — its weight is the note's, not a fresh drop.
+			const marks = h.results().filter((r) => r.tool === MARK_TOOL);
+			const answer = marks[marks.length - 1]!;
+			assert.ok(!answer.isError, `the mark call succeeded: ${answer.text}`);
+			assert.ok(answer.text.includes("in 0 groups"), `the yield counts no group: ${answer.text}`);
+			// The next request: the note replaces the span; the visibility line carries no drops clause.
+			const last = seen().at(-1)!;
+			const texts = last.map((m) => m.text);
+			assert.ok(!texts.some((text) => text.startsWith("[context-control] projected:")), `no drops clause: ${JSON.stringify(texts)}`);
+			const line = last.find((m) => /reworded: 1 span \(/.test(m.text));
+			assert.ok(line !== undefined, `the visibility line says reworded: ${JSON.stringify(texts)}`);
 		});
 
 		it("drops the tool when the switch is off", async () => {

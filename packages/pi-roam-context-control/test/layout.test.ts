@@ -316,3 +316,15 @@ it("flags reworded groups and summarizes them beside the discard set", () => {
 	assert.deepEqual([...out.reworded], [2, 3]);
 	assert.equal(formatInspect(layout, new Set(), {}).text.includes("Reworded:"), false, "no rewords, no line");
 });
+
+it("does not count a marked group inside a reword span in the discard set", () => {
+	const layout = layoutOf(g([1]), g([2, 3]), g([4]));
+	const rewords = [{ entries: [2, 3], summary: "done", version: 1 }];
+	// The group [2,3] is wholly marked but inside the span: the projection replaces it by the note, never drops it,
+	// so the discard set's yield does not count it — the guard's rule, the weight is the reword's.
+	const withSpan = formatInspect(layout, new Set([2, 3]), {}, rewords);
+	assert.ok(withSpan.text.includes("Discard set: 0 entries in 0 groups, ≈0 of it."), withSpan.text);
+	// Without the reword the same marks count: the skip is the reword's, not the marks'.
+	const plain = formatInspect(layout, new Set([2, 3]), {});
+	assert.ok(plain.text.includes("Discard set: 2 entries in 1 groups, ≈200 of it."), plain.text);
+});

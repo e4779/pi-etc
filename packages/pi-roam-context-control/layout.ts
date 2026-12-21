@@ -154,16 +154,22 @@ function fullyMarked(group: GroupView, marked: ReadonlySet<number>): boolean {
 	return group.entries.length > 0 && group.entries.every((entry) => marked.has(entry));
 }
 
-/** The discard-set summary over a layout: the wholly-marked groups, their weight, and the layout's own total. */
+const NO_SPANNED: ReadonlySet<number> = new Set();
+
+/** The discard-set summary over a layout: the wholly-marked groups, their weight, and the layout's own total. A
+ *  group whose entries intersect `spanned` — a reword's span — is not counted: the projection replaces it by the
+ *  note, never drops it, so its weight is the reword's (the guard's rule, `compaction-guard.ts`). */
 export function layoutSummary(
 	layout: Layout,
 	marked: ReadonlySet<number>,
+	spanned: ReadonlySet<number> = NO_SPANNED,
 ): { groups: number; estTokens: number; markedGroups: number; markedEstTokens: number; markedEntries: number } {
 	let markedGroups = 0;
 	let markedEstTokens = 0;
 	let markedEntries = 0;
 	for (const group of layout.groups) {
 		if (!fullyMarked(group, marked)) continue;
+		if (group.entries.some((entry) => spanned.has(entry))) continue;
 		markedGroups++;
 		markedEstTokens += group.estTokens;
 		markedEntries += group.entries.length;
@@ -240,8 +246,8 @@ export function formatInspect(
 	args: { from?: number; to?: number; top?: number },
 	rewords: readonly Reword[] = [],
 ): { text: string; groups: GroupView[]; discardEstTokens: number; reworded: ReadonlySet<number> } {
-	const summary = layoutSummary(layout, marked);
 	const reworded = rewordedEntries(rewords);
+	const summary = layoutSummary(layout, marked, reworded);
 	let chosen: readonly GroupView[];
 	let truncated = false;
 	if (args.from !== undefined || args.to !== undefined) {
