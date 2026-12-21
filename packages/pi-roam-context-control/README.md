@@ -1,8 +1,9 @@
 # Context control
 
 `@earendil-works/pi-roam-context-control` — a Pi Roam plugin that shows the model its own context usage and lets it
-curate what its requests see: prune its own context at a task boundary it names, mark entries for discard and have
-them projected out of its requests, or call `context_usage` for the exact numbers on demand.
+curate what its requests see: inspect the conversation as the provider sees it, mark whole groups for discard and have
+them projected out of its requests with the yield reported, prune its own context at a task boundary it names, or call
+`context_usage` for the exact numbers on demand.
 
 Usage stays out of the way while the window is free. The advisory appears only once the window
 crosses a configured threshold (default 65%):
@@ -110,21 +111,54 @@ The tool's description carries the protocol:
 The tool is direct and model-only (`callers: ["model"]`), like the built-in
 `handoff`: a script never calls it, because a nested call's control is dropped.
 
+## The inspect tool
+
+`e4779__context_control__tools__inspect` — the conversation as the provider sees it, group by group, each group with
+its estimated weight. No arguments for the ten heaviest groups, `from`/`to` for a range (truncated at 60 groups),
+`top` (at most 50) to widen the default view. It is the model's way to find dead zones — heavy and old — and then
+mark whole groups. It is direct and model-only, behind the kind's version-5 `inspect` switch; a switched-off inspect
+is not offered.
+
+```
+layout as of entry 42 (entries after it are not in the layout yet): 12 groups, ≈84.2k by estimate; measured at the last reply: 61.3k of 128.0k (47.9%).
+Discard set: 0 entries in 0 groups, ≈0 of it.
+#3–#4 assistant+results ≈21.4k (read, bash) "the first text of the group…"
+#9 user ≈18.3k "a long pasted log…"
+```
+
+The layout is built per request from the exact message list the provider receives, through the same protection
+predicate the projection uses, so an inspect group and a projection group are the same group; the weight is the
+estimation rule (`≈`), an estimate, not a measurement.
+
 ## Marks and projection
 
 `e4779__context_control__tools__mark` — the model marks entry ids (as the conversation's search and read tools hand
 them out) for discard, or unmarks them again. From the next request on, a `beforeRequest` hook projects the marked
-entries out of what the model sees, tail-appending a visibility line:
+entries out of what the model sees, tail-appending a visibility line that names the groups, the entries and the weight
+they project out:
 
 ```
-[context-control] projected: 6 entries out of the request; the transcript stays intact and recallable — search and
-read still return them.
+[context-control] projected: 2 groups (6 entries, ≈18.3k tokens) out of the request; the transcript stays intact and
+recallable — search and read still return them.
 ```
 
 Nothing is ever deleted or rewritten: the transcript stays intact and recallable — search and read return the
 projected entries whether or not they are marked. The line rides the request only, is absent when nothing is
-projected, and its count comes from the messages actually projected — fact, not the mark set, which may carry stale
+projected, and its counts come from the messages actually projected — fact, not the mark set, which may carry stale
 or refused marks.
+
+**Whole-group marking and the yield.** A mark names one id of a group and marks the whole group: an assistant message
+with its tool results, a text-only assistant message, or a single user message. The answer says what the marks are
+worth by estimate, names each expansion, and tells the model where the real numbers come from:
+
+```
+Discard set: 3 entries in 1 groups, ≈12.1k tokens by estimate — they leave your requests from the next request on;
+call context_usage after your next reply for the real numbers. Expanded 7 → [7, 8]. Transcript intact; unmark with
+{ "discard": false }.
+```
+
+The estimate is the layout's own weight (`≈`), not a measurement: the model is taught to *measure, don't predict* —
+never to conclude the tool did or did not help before the `context_usage` reading after the next reply.
 
 **Whole-group drops.** A projection drops whole message groups — an assistant message with its tool results, a
 text-only assistant message, or a single user message — so the projected list stays provider-well-formed. A mark
@@ -153,18 +187,36 @@ hooks, so projection does not defer it: the meter (real usage of the projected r
 strategy. A cut takes the whole log: marked entries below a later cut fall out with it anyway; marks above the cut
 stay projected.
 
+## The restart line
+
+After a context restart — a compaction wrote a new head marker, or a handoff/prune wrote a `pi.reset` — the usage
+number in the model's prompt was read from the context the restart replaced. The first request after the restart
+tail-appends the restart line, and the meter publishes no reading until a reply lands:
+
+```
+[context-control] the context restarted (a compaction or a handoff) since the usage number in your prompt was read:
+that number is stale, ignore it. Marks are cleared. Call context_usage after your next reply.
+```
+
+`context_usage` answers the restart wording while the reading is unknown (`usage unknown (the context restarted since
+the last reading); …`), and numbers again once the next reply publishes. The restart flag is cleared only by a defined
+reading — an `undefined` publication (no reply after the head marker) leaves it set. Marks go with the restart: the
+new context starts clean.
+
 ## The switches
 
 The tools live in their own agent-tools kind (`e4779.context-control.tools`),
 seeded in Pi, so every session has them unless a place hides it or a nearer one
-overrides it. One switch per tool, `prune` and `mark` (both default on), beside
-the kind's `manage`: Settings shows the kind under "Agent tools", one row per
+overrides it. One switch per tool — `prune`, `mark` and `inspect` (all default on),
+beside the kind's `manage`: Settings shows the kind under "Agent tools", one row per
 switch; a flip applies
 from the next request, and a call the model emitted before the harness dropped a
 switched-off tool is refused. `context_usage` has no switch of its own — it rides
-the kind unconditionally, and the switches gate only `prune` and `mark`. The
+the kind unconditionally, and the switches gate `prune`, `mark` and `inspect`. The
 version-3 meter threshold (`meterThreshold`, set through `setMeterThreshold`)
-lives beside the switches and is not switch-gated either.
+lives beside the switches and is not switch-gated either. The `inspect` switch
+arrived with the kind's version 5; things made before version 5 read no `inspect`
+in their disabled list and are answered the switches they know.
 
 ## The compaction door
 
@@ -184,6 +236,26 @@ and when the window is unknown or non-positive the fallback is `16384` — Durab
 The worker contributes the whole compaction settings object to the harness: this reserve beside Durable's
 other fields copied verbatim — `enabled: true`, `keepRecentTokens: 20000`, `backgroundTokens: 32768`.
 They are never derived, never tuned.
+
+## The compaction guard
+
+A threshold compaction is declined once when the marks made since the measured reply would bring the context a whole
+background zone below the background threshold — the model has just marked the dead zones that were filling the
+window, so the compaction would cut material the model is actively projecting out. The decline is pure arithmetic the
+harness can reproduce (`decideDecline`): with the reading's basis (`totalTokens`, else `tokens + output`), the new
+marks' estimated weight, and `room = contextWindow - reserveTokens - 2 * backgroundTokens` (the two-zone slack), it
+declines when `basis - newEst <= room`. The request after a decline tail-appends the decline line, once:
+
+```
+[context-control] a threshold compaction was declined: marks made since the last reply leave ≈50.0k out of the
+request. If usage stays high, mark more, or prune at a boundary.
+```
+
+The guard never declines for `reason: "manual"` — a person asked — nor for `"overflow"` — the provider already
+refused the request; those two proceed always. Nor twice for the same mark-set version: the worker records the version
+it declined at, and a second threshold compaction for that version proceeds. Nor without a reading, without new marks
+(stamps not newer than the reading's), or with fewer marks than one whole group; protected groups are excluded from
+the new marks' weight.
 
 ## Install
 

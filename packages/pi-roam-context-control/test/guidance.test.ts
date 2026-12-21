@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { formatUsageAnswer, pedagogyText, usageLine } from "../guidance.ts";
-import { CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL } from "../tool-names.ts";
+import { CONTEXT_USAGE_TOOL, INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL } from "../tool-names.ts";
 
 // --- usageLine: the gated advisory ---
 
@@ -37,6 +37,23 @@ it("teaches the plugin, adapted to the tools offered", () => {
 	assert.ok(usageOnly.includes("context_usage"));
 	assert.ok(!usageOnly.includes("projects marked entries") && !usageOnly.includes("hands the run"));
 	assert.ok(!usageOnly.includes("When the usage line appears, act"), "the closing line needs mark or prune");
+});
+
+it("teaches the inspect loop and the measure-don't-predict rule", () => {
+	const all = pedagogyText([INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(all !== undefined);
+	assert.ok(
+		all.includes("`inspect`: your conversation as the provider sees it"),
+		`the inspect paragraph names what it shows: ${all}`,
+	);
+	assert.ok(all.includes("Measure, don't predict"), `the mark loop's rule: ${all}`);
+	// The inspect switch off removes its paragraph, as the other tools' switches do; the mark paragraph's rule stays.
+	const noInspect = pedagogyText([MARK_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(!noInspect.includes("your conversation as the provider sees it"), "the inspect paragraph is gone");
+	assert.ok(noInspect.includes("Measure, don't predict"), "the mark loop stays without inspect");
+	// Inspect alone (no mark/prune) still teaches it: its paragraph is present while its tool is offered.
+	const inspectOnly = pedagogyText([INSPECT_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(inspectOnly.includes("`inspect`: your conversation as the provider sees it"));
 });
 
 // --- formatUsageAnswer: the context_usage tool's text ---

@@ -5,7 +5,7 @@
 // tool's paragraph is present only while its tool is offered, so an off switch is never mentioned.
 import { fmt } from "./fmt.ts";
 import type { MeterReading } from "./meter.ts";
-import { CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL } from "./tool-names.ts";
+import { CONTEXT_USAGE_TOOL, INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL } from "./tool-names.ts";
 
 /**
  * The gated usage line, or `undefined` below the threshold: silence by design while the window is free. At or above
@@ -28,6 +28,7 @@ export function usageLine(reading: MeterReading, threshold: number): string | un
  */
 export function pedagogyText(toolNames: readonly string[]): string | undefined {
 	const hasUsage = toolNames.includes(CONTEXT_USAGE_TOOL);
+	const hasInspect = toolNames.includes(INSPECT_TOOL);
 	const hasMark = toolNames.includes(MARK_TOOL);
 	const hasPrune = toolNames.includes(PRUNE_TOOL);
 	if (!hasUsage && !hasMark && !hasPrune) return undefined;
@@ -39,13 +40,22 @@ export function pedagogyText(toolNames: readonly string[]): string | undefined {
 				"threshold (default 65%); below it, silence is intentional — you are not missing anything.",
 		);
 	}
+	if (hasInspect) {
+		lines.push(
+			"- `inspect`: your conversation as the provider sees it, group by group, with an estimated weight per " +
+				"group — no arguments for the ten heaviest, `from`/`to` for a range. Dead zones are heavy and old: " +
+				"find them here, then mark whole groups.",
+		);
+	}
 	if (hasMark) {
 		lines.push(
 			"- `mark`: projects marked entries out of your requests. Reversible: the transcript stays intact, and " +
 				"marked entries remain searchable — when you need something you no longer see, search the transcript " +
 				"(`pi__context__tools` search/read) before re-deriving it; searching is cheap and models underuse it " +
 				"by default. Use mark on dead zones as they form, whole groups (both ids of a pair); protected " +
-				"entries are never dropped.",
+				"entries are never dropped. The answer says what the marks are worth by estimate; `context_usage` " +
+				"after the next reply gives the real numbers. Measure, don't predict: never conclude the tool did or " +
+				"did not help before that reading.",
 		);
 	}
 	if (hasPrune) {
