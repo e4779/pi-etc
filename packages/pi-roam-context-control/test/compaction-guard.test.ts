@@ -39,6 +39,9 @@ const base = {
 	reading,
 	layout,
 	stamps,
+	// The store's version now, passed by the worker (`store.version(id)`) both when deciding and when recording the
+	// decline — an unmark or a clear bumps the version without touching the stamps, so the two must not diverge.
+	currentVersion: 4,
 	declinedVersion: undefined,
 	contextWindow,
 	reserveTokens,
@@ -62,12 +65,27 @@ it("does not decline for manual or overflow", () => {
 });
 
 it("does not decline twice for the same version", () => {
-	// The marks' version now is 4 (the stamps of the last change); a decline already spent on it declines again nowhere.
+	// The version now is 4; a decline already spent on it declines again nowhere, and a decline spent on an older
+	// version declines again.
 	assert.deepEqual(decideDecline({ ...base, marked: new Set([200]), declinedVersion: 4 }), { decline: false });
 	assert.deepEqual(decideDecline({ ...base, marked: new Set([200]), declinedVersion: 3 }), {
 		decline: true,
 		estTokens: 50_000,
 	});
+});
+
+it("takes the version from the input, not from the stamps", () => {
+	// An unmark after the mark bumps the store's version without adding a stamp: the guard compares the version the
+	// worker passes, so a decline recorded against the newer version is not spent twice even though the stamps' max
+	// never moved.
+	assert.deepEqual(
+		decideDecline({ ...base, marked: new Set([200]), currentVersion: 5, declinedVersion: 5 }),
+		{ decline: false },
+	);
+	assert.deepEqual(
+		decideDecline({ ...base, marked: new Set([200]), currentVersion: 5, declinedVersion: 4 }),
+		{ decline: true, estTokens: 50_000 },
+	);
 });
 
 it("does not decline without new marks or without a reading", () => {
@@ -104,8 +122,8 @@ it("uses totalTokens when the provider reports it", () => {
 	const reported: MeterReading = { ...reading, totalTokens: 296_000 };
 	assert.deepEqual(decideDecline({ ...base, reading: reported, marked: new Set([200]) }), { decline: false });
 	assert.deepEqual(decideDecline({ ...base, reading: reported, marked: new Set([100]) }), { decline: false });
-	// A total the provider did not report (0) falls back to tokens + output.
-	const zero: MeterReading = { ...reading, totalTokens: undefined };
+	// A reported total of 0 (the provider reported none) falls back to tokens + output, the spec's `||` rule.
+	const zero: MeterReading = { ...reading, totalTokens: 0 };
 	assert.deepEqual(decideDecline({ ...base, reading: zero, marked: new Set([200]) }), {
 		decline: true,
 		estTokens: 50_000,

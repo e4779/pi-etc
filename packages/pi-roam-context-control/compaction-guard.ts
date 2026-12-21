@@ -24,8 +24,10 @@ export type CompactionReason = "manual" | "threshold" | "overflow";
  *
  * `basis - newEst <= contextWindow - reserveTokens - DECLINE_SLACK_ZONES * backgroundTokens`
  *
- * `newEst` sums the weights of the groups whose entries are all new marks, protected groups excluded. The decision
- * is a pure function of its arguments: whether the marks store moves between hooks changes nothing it reads.
+ * `newEst` sums the weights of the groups whose entries are all new marks, protected groups excluded. `currentVersion`
+ * is the store's version now, passed by the worker (`store.version(id)`) both when deciding and when recording a
+ * decline — never derived from the stamps, which an unmark or a clear leaves behind the version. The decision is a
+ * pure function of its arguments: whether the marks store moves between hooks changes nothing it reads.
  */
 export function decideDecline(input: {
 	readonly reason: CompactionReason;
@@ -33,17 +35,17 @@ export function decideDecline(input: {
 	readonly layout: Layout;
 	readonly marked: ReadonlySet<number>;
 	readonly stamps: ReadonlyMap<number, number>;
+	readonly currentVersion: number;
 	readonly declinedVersion: number | undefined;
 	readonly contextWindow: number;
 	readonly reserveTokens: number;
 	readonly backgroundTokens: number;
 }): { decline: false } | { decline: true; estTokens: number } {
-	const { reason, reading, layout, marked, stamps, declinedVersion } = input;
+	const { reason, reading, layout, marked, stamps, currentVersion, declinedVersion } = input;
 	if (reason !== "threshold") return { decline: false };
 	if (reading === undefined) return { decline: false };
-	// One decline per state of the marks: the version now is the newest stamp the store carries (the marks the last
-	// change added); a decline already spent on it declines again nowhere.
-	const currentVersion = stamps.size === 0 ? 0 : Math.max(...stamps.values());
+	// One decline per state of the marks: the version the worker reports now, the same one it records a decline
+	// against — a decline already spent on it declines again nowhere.
 	if (declinedVersion === currentVersion) return { decline: false };
 	// The new marks: whole, unprotected groups whose entries are all marked and at least one of which was added
 	// after the reading was published.
@@ -58,7 +60,9 @@ export function decideDecline(input: {
 		newEst += group.estTokens;
 	}
 	if (newGroups === 0) return { decline: false };
-	const basis = reading.totalTokens ?? reading.tokens + reading.output;
+	// The spec's rule verbatim (`calculateContextTokens`): a reported total of 0 — the provider reported none —
+	// falls back to tokens + output.
+	const basis = reading.totalTokens || reading.tokens + reading.output;
 	const room = input.contextWindow - input.reserveTokens - DECLINE_SLACK_ZONES * input.backgroundTokens;
 	if (basis - newEst > room) return { decline: false };
 	return { decline: true, estTokens: newEst };
