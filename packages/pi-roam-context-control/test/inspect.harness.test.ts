@@ -161,6 +161,36 @@ if (p4 && testing && worker && serverApi && contract) {
 			assert.ok(!marks[marks.length - 1]!.isError, `the mark call succeeded: ${marks.at(-1)?.text}`);
 		});
 
+		it("answers a live from/to range with exactly the groups inside it", async () => {
+			// Round 1 builds the groups; round 2 inspects a range around the first ask's user entry — the single-entry
+			// group whose resolution is stable across requests (see the [marked] test above) — and the answer lists
+			// exactly that one group.
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: staleHeavy, discard: true })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage([fauxToolCall(INSPECT_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
+			]);
+			let result = await h.ask("go", context);
+			assert.equal(result.status, "done", `the first run settled: ${JSON.stringify(result)}`);
+			const first = inspectAnswers(h);
+			assert.equal(first.length, 1);
+			const userLine = /#(\d+) user /.exec(first[0]!.text);
+			assert.ok(userLine !== null, `the first inspect lists the user group: ${first[0]!.text}`);
+			const wanted = Number(userLine![1]);
+			h.respond([fauxAssistantMessage([fauxToolCall(INSPECT_TOOL, { from: wanted, to: wanted })], { stopReason: "toolUse" }), fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			result = await h.ask("range", context);
+			assert.equal(result.status, "done", `the second run settled: ${JSON.stringify(result)}`);
+			// `results()` accumulates across asks: the range inspect is the last one.
+			const all = inspectAnswers(h);
+			const ranged = all[all.length - 1]!;
+			assert.ok(!ranged.isError, `the range call succeeded: ${ranged.text}`);
+			const lines = ranged.text.split("\n").filter((line) => line.startsWith("#"));
+			assert.equal(lines.length, 1, `the range lists exactly one group: ${ranged.text}`);
+			assert.ok(lines[0]!.startsWith(`#${wanted} `), `the listed group is the one asked for: ${ranged.text}`);
+		});
+
 		it("refuses malformed arguments with the tool's message", async () => {
 			h.respond([
 				fauxAssistantMessage([fauxToolCall(INSPECT_TOOL, { top: 0 })], { stopReason: "toolUse" }),
