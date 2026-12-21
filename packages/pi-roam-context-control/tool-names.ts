@@ -21,3 +21,10 @@ export const PRUNE_TOOL = "e4779__context_control__tools__prune";
  * (`defineTool`) in `worker.ts` (Task 4 of the meter-guidance plan); no switch gates it.
  */
 export const CONTEXT_USAGE_TOOL = "e4779__context_control__tools__context_usage";
+
+/**
+ * The inspect tool's name: the kind's agent name plus the verb `inspect` — the conversation as the provider sees it,
+ * group by group, with an estimated weight per group. Registered by `inspectTool` (`defineTool`) in `worker.ts`;
+ * behind the kind's version-5 switch `inspect`.
+ */
+export const INSPECT_TOOL = "e4779__context_control__tools__inspect";

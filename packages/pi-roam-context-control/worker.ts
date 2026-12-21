@@ -10,6 +10,8 @@ import {
 	type NativeWatchable,
 	obj,
 	num,
+	opt,
+	str,
 	union,
 	nul,
 	type Static,
@@ -44,10 +46,12 @@ import {
 	DEFAULT_COMPACTION_OVERRIDES,
 } from "./contract.ts";
 import { formatUsageAnswer, pedagogyText, usageLine } from "./guidance.ts";
+import { buildLayout, formatInspect, type Layout } from "./layout.ts";
 import { createMarksStore, formatMarked, MARK_DESCRIPTION, MARK_TOOL, type MarksStore } from "./marks.ts";
-import { createUsageState, DEFAULT_METER_THRESHOLD, meterBeforeRequest, type UsageState } from "./meter.ts";
+import { createUsageState, DEFAULT_METER_THRESHOLD, meterBeforeRequest, type MeterReading, type UsageState } from "./meter.ts";
 import { contextControlPlugin } from "./plugin.ts";
 import { buildKeyMap, projectMessages } from "./projection.ts";
+import { INSPECT_TOOL } from "./tool-names.ts";
 import { PRUNE_TOOL } from "./prune.ts";
 import { pruneTool } from "./prune-tool.ts";
 import { buildVisibilityLine } from "./visibility.ts";
@@ -170,6 +174,10 @@ export default defineFacet((host, self) => {
 	// The entries scans the projection hook works from, one per conversation: tail-cached, and reset when the
 	// conversation's view head changes (a reset or handoff — see `projectionBeforeRequest`).
 	const scans = new Map<ConversationId, Scan>();
+	// The published layouts, one per conversation: what the provider saw in the conversation's latest request, built
+	// by the projection hook before it projects and read by the inspect tool — tools cannot read entries, so the
+	// layout rides the facet's memory beside the scans.
+	const layouts = new Map<ConversationId, Layout>();
 	// The published usage: both `beforeRequest` handlers write it, the sections and the usage tool read it. The
 	// threshold mirrors the held thing's `meterThreshold`, and `offered` whether the held thing offers the usage
 	// tools — both written on every give of the Use part below.
@@ -196,7 +204,7 @@ export default defineFacet((host, self) => {
 				// The projection handler runs before the meter handler: the meter reads the projected list, and both
 				// lines coexist in one request.
 				hook(GenerationTask, {
-					beforeRequest: projectionBeforeRequest(marks, scans, usage),
+					beforeRequest: projectionBeforeRequest(marks, scans, layouts, usage),
 				}),
 				hook(GenerationTask, {
 					beforeRequest: meterBeforeRequest(usage),
@@ -208,9 +216,9 @@ export default defineFacet((host, self) => {
 	switchesTools(self, ContextToolsKind, {
 		description:
 			"Context control tools: a prune it calls at a task boundary to cut its context with a handoff note, a " +
-			"mark it uses to curate which entries leave its requests, and a context_usage it calls for exact usage " +
-			"numbers; a system-prompt section teaches the plugin, and a usage line appears at/above the configured " +
-			"threshold.",
+			"mark it uses to curate which entries leave its requests, an inspect it reads to see its conversation as " +
+			"the provider sees it, and a context_usage it calls for exact usage numbers; a system-prompt section " +
+			"teaches the plugin, and a usage line appears at/above the configured threshold.",
 		names: CONTEXT_TOOLS_SWITCHES,
 		seed: "Context control",
 	});
@@ -248,6 +256,7 @@ export default defineFacet((host, self) => {
 		const tools: readonly HarnessTool[] = [
 			...(off.includes("prune") ? [] : [pruneTool()]),
 			...(off.includes("mark") ? [] : [markTool(marks)]),
+			...(off.includes("inspect") ? [] : [inspectTool({ layouts, marks })]),
 			// No switch gates the usage tool and no threshold gates its offering: it rides the kind while Use is held,
 			// offered below the threshold like mark and prune. The threshold gates the usage line, never the tools.
 			usageTool(usage),
@@ -355,6 +364,106 @@ function markTool(store: MarksStore) {
 			return {
 				output: [{ type: "text", text: formatMarked(marked) }],
 				structuredOutput: { marked },
+			};
+		},
+	});
+}
+
+/** The inspect tool's parameters: a range of entry ids (`from`/`to`) or the number of heaviest groups (`top`), all optional. */
+const InspectArgs = obj({
+	from: opt(int({ min: 1 })),
+	to: opt(int({ min: 1 })),
+	top: opt(int({ min: 1, max: 50 })),
+});
+
+/** One group of the inspect answer's structured output: the same numbers the text line carries. */
+const InspectGroupOut = obj({
+	entries: arr(int()),
+	roles: str(),
+	estTokens: int(),
+	preview: str(),
+	toolNames: union([arr(str()), nul()]),
+	marked: bool(),
+	protected: union([str(), nul()]),
+});
+
+/** The inspect tool's structured output: the layout as it was, the measured reading, the listed groups, the discard weight. */
+const InspectOut = obj({
+	asOf: union([int(), nul()]),
+	measured: union([obj({ tokens: int(), contextWindow: int() }), nul()]),
+	groups: arr(InspectGroupOut),
+	discardEstTokens: int(),
+});
+
+/**
+ * `inspect`: the conversation as the provider sees it — message groups with an estimated weight, a preview, the
+ * tools called, the mark state and the protection reason. No arguments: the ten heaviest; a range (`from`/`to`,
+ * entry ids): those groups; `top`: more of the heaviest (at most 50). The answer and the structured output carry
+ * the same numbers, as the other tools' do. Behind the kind's `inspect` switch, direct and `callers: ["model"]`:
+ * the model reads its own context, a script never does.
+ */
+function inspectTool({ layouts, marks }: { layouts: Map<ConversationId, Layout>; marks: MarksStore }) {
+	return defineTool({
+		name: INSPECT_TOOL,
+		direct: true,
+		callers: ["model"],
+		description:
+			"Inspect your own conversation as the provider sees it, group by group: each group's entry ids, its " +
+			"estimated weight, a preview of its first text, the tools it called, and whether it is marked or " +
+			"protected. No arguments for the ten heaviest groups; `from`/`to` (entry ids) for a range; `top` (at " +
+			"most 50) for more of the heaviest. Weights are estimates; the answer names the entry the layout is as " +
+			"of and the measured usage of the last reply.",
+		parameters: InspectArgs,
+		structuredOutputSchema: InspectOut,
+		// Check before Durable's coercion: a scalar such as null must not become the whole argument object.
+		prepareArguments(args) {
+			if (checkValue(InspectArgs, args) !== undefined)
+				throw new Error(
+					"Pass { from?, to?, top? }: entry ids for a range, or how many of the heaviest groups (at most 50).",
+				);
+			const typed = args as Static<typeof InspectArgs>;
+			if (typed.from !== undefined && typed.to !== undefined && typed.from > typed.to)
+				throw new Error("`from` must not be above `to`.");
+			return typed;
+		},
+		// Reading published state, no write: an interrupted call may rerun on recovery and answer the same layout.
+		replay: "safe",
+		execute: async (args, api) => {
+			const layout = layouts.get(api.conversationId);
+			if (layout === undefined) {
+				// Fail open: no request has run through the projection hook yet (a cold conversation); say so
+				// rather than answer a layout that does not exist.
+				return {
+					output: [
+						{
+							type: "text",
+							text: "no layout yet: the conversation has not had a request through the context hook; ask again after your next reply.",
+						},
+					],
+					structuredOutput: { asOf: null, measured: null, groups: [], discardEstTokens: 0 },
+				};
+			}
+			const marked = marks.snapshot(api.conversationId);
+			const { text, groups, discardEstTokens } = formatInspect(layout, marked, args);
+			return {
+				output: [{ type: "text", text }],
+				structuredOutput: {
+					asOf: layout.asOf ?? null,
+					measured:
+						layout.measured === undefined
+							? null
+							: { tokens: layout.measured.tokens, contextWindow: layout.measured.contextWindow },
+					groups: groups.map((group) => ({
+						entries: group.entries,
+						roles: group.roles,
+						estTokens: group.estTokens,
+						preview: group.preview,
+						toolNames: group.toolNames === undefined ? null : [...group.toolNames],
+						marked: group.entries.length > 0 && group.entries.every((entry) => marked.has(entry)),
+						protected: group.protected ?? null,
+					})),
+					discardEstTokens,
+				},
 			};
 		},
 	});
@@ -552,6 +661,22 @@ function note(text: string): Message {
 }
 
 /**
+ * The layout of one request: the message list the provider gets, through the conversation's key map and entry kinds,
+ * with the reading the last request published as the measured line. Built by the projection hook before it projects
+ * — the unprojected list is "what the model sees now" — and published to the facet's `layouts` map; the inspect tool
+ * reads the published layout (tools cannot read entries, and a `beforeRequest` publication is one request old by the
+ * time the model calls the tool in the next round — the published layout is that request's own).
+ */
+function layoutOf(
+	messages: readonly Message[],
+	keyMap: ReadonlyMap<string, number>,
+	entryKinds: ReadonlyMap<number, string>,
+	measured: MeterReading,
+): Layout {
+	return buildLayout(messages, keyMap, entryKinds, measured);
+}
+
+/**
  * The projection `beforeRequest` handler: resolves the conversation's marks out of the request's messages and hands
  * on the projected list with the visibility line tail-appended — or the unchanged list with a refusal diagnostic
  * when the marks cut a group (whole refusal, never partial). The key map and the entry kinds come from one cached
@@ -567,6 +692,7 @@ function note(text: string): Message {
 function projectionBeforeRequest(
 	marks: MarksStore,
 	scans: Map<ConversationId, Scan>,
+	layouts: Map<ConversationId, Layout>,
 	usage: UsageState,
 ): (
 	request: { readonly messages: readonly Message[] },
@@ -591,6 +717,13 @@ function projectionBeforeRequest(
 		// The view head changed since the last request: a reset or a handoff wrote a new head marker, and the new
 		// context starts clean — the old conversation's marks go with the context they curated.
 		if (seen !== undefined && seenHead !== scan.headId) marks.clear(conversationId);
+		// The layout of the request the provider is about to get, built before any drop and published for the
+		// inspect tool: the unprojected list is "what the model sees now", and the reading it rides is the one the
+		// last request published.
+		layouts.set(
+			conversationId,
+			layoutOf(request.messages, scan.keyMap, scan.entryKinds, usage.readings.get(conversationId)),
+		);
 		const result = projectMessages(request, scan.keyMap, marks.snapshot(conversationId), scan.entryKinds);
 		// The projected-out count, published for the usage state's readers (the usage tool): zero on a refusal,
 		// where nothing is projected. The only addition to this handler — the projection itself is unchanged.

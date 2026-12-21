@@ -7,7 +7,8 @@
 // switches it knows alone. Version 3 added the threshold: a thing made before it never started the threshold's value
 // and reads its empty (the default); version 1/2 holders read and are answered the members they know alone. Version 4
 // added the compaction fields: a thing made before them never started their values and reads the default fraction and
-// no overrides.
+// no overrides. Version 5 added the switch `inspect`: a version-4 holder's list simply never held it, and it reads
+// and is answered the switches it knows alone.
 
 import { type Ctx, defineFacet, type P4Principal, type ThingId } from "@earendil-works/p4/v1";
 import { MANAGE, switchesValue } from "@earendil-works/p4/v1/harness";
@@ -17,6 +18,7 @@ import {
 	COMPACTION_KEEP_FRACTION,
 	CONTEXT_TOOLS_SWITCHES,
 	CONTEXT_TOOLS_SWITCHES_V1,
+	CONTEXT_TOOLS_SWITCHES_V4,
 	ContextToolsKind,
 	type ContextToolsInput,
 	DEFAULT_COMPACTION_OVERRIDES,
@@ -26,14 +28,14 @@ import {
 import { DEFAULT_KEEP_FRACTION } from "./compaction.ts";
 import { contextControlPlugin } from "./plugin.ts";
 
-/** The kind's switches, a value per thing (`switchesValue`: every switch on until written), version 2 knowing `mark`. */
+/** The kind's switches, a value per thing (`switchesValue`: every switch on until written), version 3 knowing `inspect`. */
 const ContextSwitches = contextControlPlugin.thingValue(
 	ContextToolsKind,
 	"switches",
 	switchesValue(CONTEXT_TOOLS_SWITCHES, {
-		version: 2,
-		// Version 1's switches (prune alone) are all switches of version 2: its value, a list of them, is version 2's
-		// as it is.
+		version: 3,
+		// The switches are in the schema, so a new one changes the stored value's fingerprint: version 2's value, a
+		// list of names, is version 3's as it is — a version-4 holder's list simply never held `inspect`.
 		migrate: (old) => old as string[],
 	}),
 );
@@ -77,6 +79,19 @@ export default defineFacet((host) => {
 					switchTool: {
 						args: <A>(old: A) => old,
 						result: (off: readonly string[]) => off.filter((name) => CONTEXT_TOOLS_SWITCHES_V1.includes(name as never)),
+					},
+				},
+			},
+			4: {
+				// A version-4 holder knows `prune` and `mark` alone: its reads and answers carry the switches it knows,
+			// `inspect` filtered out (its list could never have held it — the filter keeps the answer well-formed).
+				state: {
+					disabled: (off: readonly string[]) => off.filter((name) => CONTEXT_TOOLS_SWITCHES_V4.includes(name as never)),
+				},
+				methods: {
+					switchTool: {
+						args: <A>(old: A) => old,
+						result: (off: readonly string[]) => off.filter((name) => CONTEXT_TOOLS_SWITCHES_V4.includes(name as never)),
 					},
 				},
 			},

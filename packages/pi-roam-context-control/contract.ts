@@ -7,7 +7,9 @@
 // method `setMeterThreshold`; version 1/2 holders keep their switches and are answered the members they know. Version
 // 4 added the compaction fields: the states `compactionKeepFraction` (validated 0..0.5, default 0.05) and
 // `compactionReserveOverrides` (a string-keyed record of absolute token counts), and the method `setCompaction`;
-// things made before it read the defaults (`server.ts` serves them).
+// things made before it read the defaults (`server.ts` serves them). Version 5 added the switch `inspect`: things
+// made before it keep their switches (their lists simply never held it), and version-4 holders read and are answered
+// the switches they know alone (`server.ts` maps them).
 
 import type { IdOf, InputOf } from "@earendil-works/p4/v1";
 import { bool, int, map, num, obj, opt } from "@earendil-works/p4/v1";
@@ -21,8 +23,11 @@ import { contextControlPlugin } from "./plugin.ts";
 /** The context-control tools' switches of version 1: the history's base (`ContextToolsKind`). */
 export const CONTEXT_TOOLS_SWITCHES_V1 = ["prune"] as const;
 
+/** The context-control tools' switches of version 4: `prune` and `mark`, the list version-2–4 things were made with. */
+export const CONTEXT_TOOLS_SWITCHES_V4 = ["prune", "mark"] as const;
+
 /** The context-control tools' switches, in the order Settings shows them: each the last part of its tool's name. */
-export const CONTEXT_TOOLS_SWITCHES = ["prune", "mark"] as const;
+export const CONTEXT_TOOLS_SWITCHES = ["prune", "mark", "inspect"] as const;
 
 /**
  * The context-control tools (`e4779.context-control.tools`), version 1: whether the session's agents get the prune
@@ -30,8 +35,8 @@ export const CONTEXT_TOOLS_SWITCHES = ["prune", "mark"] as const;
  */
 export const ContextToolsKindV1 = contextControlPlugin.thing("tools", toolSwitches(CONTEXT_TOOLS_SWITCHES_V1, "Context control"));
 
-/** One context-control tool switch and the switches off, of the current version. */
-const { Tool: ContextToolSwitch, Disabled: ContextToolsOff } = switchSchemas(CONTEXT_TOOLS_SWITCHES);
+/** One context-control tool switch and the switches off, of versions 2–4 (`prune` and `mark`). */
+const { Tool: ContextToolSwitchV4, Disabled: ContextToolsOffV4 } = switchSchemas(CONTEXT_TOOLS_SWITCHES_V4);
 
 /**
  * The context-control tools, version 2: the switch `mark` (the marking tool `e4779__context_control__tools__mark`).
@@ -41,9 +46,9 @@ const { Tool: ContextToolSwitch, Disabled: ContextToolsOff } = switchSchemas(CON
 export const ContextToolsKindV2 = ContextToolsKindV1.evolve(
 	(e) =>
 		e
-			.state("disabled", ContextToolsOff)
-			.method("switchTool", obj({ tool: ContextToolSwitch, on: bool() }), ContextToolsOff),
-	{ input: obj({ disabled: ContextToolsOff }) },
+			.state("disabled", ContextToolsOffV4)
+			.method("switchTool", obj({ tool: ContextToolSwitchV4, on: bool() }), ContextToolsOffV4),
+	{ input: obj({ disabled: ContextToolsOffV4 }) },
 );
 
 /** The meter fill threshold: a fraction of the context window, 0..1. */
@@ -70,7 +75,7 @@ export const ContextToolsKindV3 = ContextToolsKindV2.evolve(
 			.changeTick("read", { gives: ["disabled", "meterThreshold"] })
 			.changeTick("edit", { gives: ["read", "switchTool", "setMeterThreshold"] }),
 	{
-		input: obj({ disabled: ContextToolsOff, meterThreshold: opt(MeterThreshold) }),
+		input: obj({ disabled: ContextToolsOffV4, meterThreshold: opt(MeterThreshold) }),
 		seed: { name: "Context control", input: { disabled: [], meterThreshold: DEFAULT_METER_THRESHOLD } },
 	},
 );
@@ -99,7 +104,7 @@ const CompactionState = obj({ fraction: COMPACTION_KEEP_FRACTION, overrides: Com
  * before this version never started the fields' values and reads the default fraction and no overrides;
  * version 1/2/3 holders read and are answered the members they know alone (`server.ts` maps them).
  */
-export const ContextToolsKind = ContextToolsKindV3.evolve(
+export const ContextToolsKindV4 = ContextToolsKindV3.evolve(
 	(e) =>
 		e
 			.addState("compactionKeepFraction", COMPACTION_KEEP_FRACTION)
@@ -113,7 +118,7 @@ export const ContextToolsKind = ContextToolsKindV3.evolve(
 			.changeTick("edit", { gives: ["read", "switchTool", "setMeterThreshold", "setCompaction"] }),
 	{
 		input: obj({
-			disabled: ContextToolsOff,
+			disabled: ContextToolsOffV4,
 			meterThreshold: opt(MeterThreshold),
 			compactionKeepFraction: opt(COMPACTION_KEEP_FRACTION),
 			compactionReserveOverrides: COMPACTION_RESERVE_OVERRIDES,
@@ -129,6 +134,31 @@ export const ContextToolsKind = ContextToolsKindV3.evolve(
 		},
 	},
 );
+
+/** One context-control tool switch and the switches off, of the current version (version 5 added `inspect`). */
+const { Tool: ContextToolSwitchV5, Disabled: ContextToolsOffV5 } = switchSchemas(CONTEXT_TOOLS_SWITCHES);
+
+/**
+ * The context-control tools, version 5: the switch `inspect` (the inspect tool `e4779__context_control__tools__inspect`,
+ * the conversation as the provider sees it). Things made before it keep their switches — a version-4 holder's list
+ * simply never held `inspect` — and read and are answered the switches they know alone (`server.ts` maps them).
+ */
+export const ContextToolsKindV5 = ContextToolsKindV4.evolve(
+	(e) =>
+		e
+			.state("disabled", ContextToolsOffV5)
+			.method("switchTool", obj({ tool: ContextToolSwitchV5, on: bool() }), ContextToolsOffV5),
+	{
+		input: obj({
+			disabled: ContextToolsOffV5,
+			meterThreshold: opt(MeterThreshold),
+			compactionKeepFraction: opt(COMPACTION_KEEP_FRACTION),
+			compactionReserveOverrides: COMPACTION_RESERVE_OVERRIDES,
+		}),
+	},
+);
+
+export const ContextToolsKind = ContextToolsKindV5;
 
 /** A context-control tools thing's make input, of the kind's current version. */
 export type ContextToolsInput = InputOf<typeof ContextToolsKind>;

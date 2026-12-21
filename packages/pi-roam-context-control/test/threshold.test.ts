@@ -30,7 +30,7 @@ if (p4 && testing && plugin && contract && server) {
 	const { BACKGROUND_CONTEXT: context, until } = p4;
 	const { kindServer, refused, within } = testing;
 	const { contextControlPlugin } = plugin;
-	const { ContextToolsKind, DEFAULT_METER_THRESHOLD } = contract;
+	const { ContextToolsKind, ContextToolsKindV4, DEFAULT_METER_THRESHOLD } = contract;
 
 	describe("the threshold field on the tools kind", () => {
 		let s: KindServer<typeof ContextToolsKind>;
@@ -100,6 +100,83 @@ if (p4 && testing && plugin && contract && server) {
 					ref.meterThreshold!,
 					(value) => value === DEFAULT_METER_THRESHOLD,
 					within("the untouched threshold", ctx),
+				);
+			});
+		});
+
+		it("a v5 thing defaults the inspect switch on and can switch it off", async () => {
+			const thing = await s.thingIn(where, "ctx", { disabled: [] });
+			await s.holding(ann, where, thing, async (ref, ctx) => {
+				await until(
+					ref.disabled!,
+					(off) => off.length === 0,
+					within("the defaults-off list", ctx),
+				);
+				await ref.switchTool!({ tool: "inspect", on: false }, ctx);
+				await until(
+					ref.disabled!,
+					(off) => off.includes("inspect"),
+					within("the flipped inspect switch", ctx),
+				);
+				// The read tick gives it: the holder's Use read answers the switched-off set.
+				await until(
+					ref.disabled!,
+					(off) => off.includes("inspect") && !off.includes("mark"),
+					within("the read tick's switches", ctx),
+				);
+			});
+		});
+
+		it("a v4 holder reads and is answered the switches it knows", async () => {
+			// A thing made at version 4 (its contract knows `prune` and `mark` alone), read through the same server:
+			// its disabled list carries the switches it knows, and the switch method answers them — `inspect` is not
+			// among them, and a call naming it is refused by the version-4 contract's own schema.
+			const s4 = await kindServer(
+				{ name: contextControlPlugin.name, root: ROOT, server: server.default },
+				ContextToolsKindV4,
+				context,
+			);
+			try {
+				// The version-4 server is its own instance: its own place and person, not the suite's.
+				const where4 = await s4.workspace(`case-v4-${++n}` as SessionId);
+				const ann4 = await s4.person("Ann", where4);
+				const thing = await s4.thingIn(where4, "ctx-v4", { disabled: [] });
+				await s4.holding(ann4, where4, thing, async (ref, ctx) => {
+					await until(
+						ref.disabled!,
+						(off) => off.length === 0,
+						within("the v4 holder's defaults", ctx),
+					);
+					await ref.switchTool!({ tool: "mark", on: false }, ctx);
+					await until(
+						ref.disabled!,
+						(off) => off.includes("mark") && !(off as readonly string[]).includes("inspect"),
+						within("the v4 holder's flipped switch", ctx),
+					);
+					await refused(
+						ref.switchTool!({ tool: "inspect" as never, on: false }, ctx),
+						"invalid",
+					);
+				});
+			} finally {
+				s4.close();
+			}
+		});
+
+		it("a thing made before v5 reads no inspect in its disabled list", async () => {
+			// The default seed's shape: a made thing with no switches off reads an empty list — which never carries
+			// `inspect`, the switch a version-4 thing could not have written — and the default threshold.
+			const thing = await s.thingIn(where, "ctx-old", { disabled: [] });
+			await s.holding(ann, where, thing, async (ref, ctx) => {
+				await until(
+					ref.disabled!,
+					(off) => off.length === 0 && !off.includes("inspect"),
+					within("the pre-v5 disabled list", ctx),
+				);
+				await until(
+					ref.meterThreshold!,
+					(value) => value === DEFAULT_METER_THRESHOLD,
+					within("the default threshold", ctx),
 				);
 			});
 		});
