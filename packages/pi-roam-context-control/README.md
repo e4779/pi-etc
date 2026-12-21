@@ -230,7 +230,7 @@ structured output carries the records unchanged.
 
 **The revert.** `{ entries: [...], revert: true }` lifts every reword whose span holds any of the entries — the
 groups return to the view, and the removed records' entries are not re-marked. A revert of an id no span holds
-answers `Nothing to revert: no reword holds #197.` — not an error.
+answers `Nothing to revert: no reword holds 197.` — not an error.
 
 **The request side.** From the next request on the span's messages leave the request and one note stands in their
 place; the visibility line gains a reword clause (`reworded: 3 spans (33 entries, ≈48.0k tokens replaced by notes of
