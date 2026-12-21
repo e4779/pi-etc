@@ -46,7 +46,9 @@ export function pedagogyText(toolNames: readonly string[]): string | undefined {
 		lines.push(
 			"- `inspect`: your conversation as the provider sees it, group by group, with an estimated weight per " +
 				"group — no arguments for the ten heaviest, `from`/`to` for a range. Dead zones are heavy and old: " +
-				"find them here, then mark whole groups.",
+				(hasReword
+					? "find them here, then mark whole groups — or reword a settled stretch under its conclusion."
+					: "find them here, then mark whole groups."),
 		);
 	}
 	if (hasMark) {

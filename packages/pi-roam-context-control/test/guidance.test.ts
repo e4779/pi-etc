@@ -54,6 +54,13 @@ it("teaches the inspect loop and the measure-don't-predict rule", () => {
 	// Inspect alone (no mark/prune) still teaches it: its paragraph is present while its tool is offered.
 	const inspectOnly = pedagogyText([INSPECT_TOOL, CONTEXT_USAGE_TOOL])!;
 	assert.ok(inspectOnly.includes("`inspect`: your conversation as the provider sees it"));
+	// The inspect paragraph points at the levers: mark whole groups, and — while reword is offered — reword a settled stretch.
+	const withReword = pedagogyText([INSPECT_TOOL, MARK_TOOL, REWORD_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(
+		withReword.includes("reword a settled stretch"),
+		`inspect names reword while it is offered: ${withReword}`,
+	);
+	assert.ok(!all.includes("reword"), `inspect does not name reword while it is off: ${all}`);
 });
 
 it("the reword paragraph appears only while the tool is offered, and the act-now line names it", () => {
