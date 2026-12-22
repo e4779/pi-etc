@@ -154,4 +154,41 @@ describe("appendInjectionLog", () => {
 			"the newest record did not survive the rotation",
 		);
 	});
+
+	it("survives two sessions rotating past the cap at once (Review Focus 5)", async () => {
+		const file = join(dir, "concurrent.jsonl");
+		// Pre-grow past the cap so both writers take the rotation path together.
+		const line = JSON.stringify(record("grow")) + "\n";
+		const count = Math.ceil((LOG_CAP_BYTES + 1000) / line.length);
+		await writeFile(file, line.repeat(count), "utf8");
+		const results = await Promise.allSettled([
+			appendInjectionLog(file, record("writer-one")),
+			appendInjectionLog(file, record("writer-two")),
+		]);
+		for (const [i, result] of results.entries()) {
+			assert.equal(
+				result.status,
+				"fulfilled",
+				`writer ${i + 1} rejected — a concurrent rotation must not break the appender: ${
+					result.status === "rejected" ? String(result.reason) : ""
+				}`,
+			);
+		}
+		// Nothing lost: every line across the live file and the aside parses, and both markers
+		// survive — each marker sits at the end of what its writer appended, inside any kept tail.
+		const texts = [await readFile(file, "utf8")];
+		try {
+			texts.push(await readFile(`${file}.old`, "utf8"));
+		} catch {
+			// No aside: both records stayed in the live file under the cap — also fine.
+		}
+		const samples = new Set<string>();
+		for (const text of texts) {
+			for (const l of text.split("\n").filter((l) => l !== "")) {
+				samples.add(JSON.parse(l).querySample);
+			}
+		}
+		assert.ok(samples.has("query writer-one"), "writer one's record vanished in the race");
+		assert.ok(samples.has("query writer-two"), "writer two's record vanished in the race");
+	});
 });

@@ -69,21 +69,34 @@ export const LOG_KEEP_BYTES = 500_000;
  * logging to the same store — Review Focus 5) lands in the aside or the fresh file, never
  * overwritten: an in-place truncate would cut a concurrent append, and a plain temp-rename would
  * unlink the inode its open file descriptor still writes to.
+ *
+ * Two writers that cross the cap at once also race their renames: the loser's stat/readFile/
+ * rename then hits ENOENT on a file the winner already moved aside. That is tolerated, not an
+ * error — this writer's record was appended before any of the rotation started, so it already
+ * sits in the aside or the fresh file, and the winner completes the rotation. The first
+ * appendFile stays outside the guard: a genuinely broken path (missing directory) still
+ * surfaces there, on every call.
  */
 export async function appendInjectionLog(file: string, record: InjectionRecord): Promise<void> {
 	const line = JSON.stringify(record) + "\n";
 	await appendFile(file, line, "utf8");
-	const { size } = await stat(file);
-	if (size <= LOG_CAP_BYTES) return;
-	const raw = await readFile(file, "utf8");
-	// The tail slice: the newest LOG_KEEP_BYTES, advanced to the next line start so the first
-	// kept line is whole (a mid-line cut would poison every reader's JSON.parse).
-	const from = Math.max(0, raw.length - LOG_KEEP_BYTES);
-	let start = from;
-	if (start > 0 && raw[start - 1] !== "\n") {
-		const newline = raw.indexOf("\n", start);
-		start = newline === -1 ? raw.length : newline + 1;
+	try {
+		const { size } = await stat(file);
+		if (size <= LOG_CAP_BYTES) return;
+		const raw = await readFile(file, "utf8");
+		// The tail slice: the newest LOG_KEEP_BYTES, advanced to the next line start so the first
+		// kept line is whole (a mid-line cut would poison every reader's JSON.parse).
+		const from = Math.max(0, raw.length - LOG_KEEP_BYTES);
+		let start = from;
+		if (start > 0 && raw[start - 1] !== "\n") {
+			const newline = raw.indexOf("\n", start);
+			start = newline === -1 ? raw.length : newline + 1;
+		}
+		await rename(file, `${file}.old`);
+		await appendFile(file, raw.slice(start), "utf8");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		// A concurrent writer rotated the file away mid-rotation (Review Focus 5): nothing left
+		// for this caller — its record is already durable in the aside or the fresh file.
 	}
-	await rename(file, `${file}.old`);
-	await appendFile(file, raw.slice(start), "utf8");
 }
