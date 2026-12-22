@@ -414,14 +414,15 @@ function windowEffect(
  * are and reported unknown), `discard: false` unmarks exactly as given. The answer carries the discard set after the
  * call with what it is worth by estimate — the loop closes: `context_usage` after the next reply gives the real
  * numbers. Facet memory is not observable from outside the worker, so the answer is the observation channel, its
- * text and its structured output both. Like `prune`, direct and `callers: ["model"]`: marking is the model's own
- * decision, not a script's.
+ * text and its structured output both. Direct and two-surfaced: `callers: ["model", "tools"]` — the model curates
+ * at the door, a script curates in code (2026-12-22). Unlike `prune`, whose nested control Durable drops, marking
+ * works from a nested call.
  */
 function markTool(store: MarksStore, layouts: Map<ConversationId, Layout>) {
 	return defineTool({
 		name: MARK_TOOL,
 		direct: true,
-		callers: ["model"],
+		callers: ["model", "tools"],
 		description: MARK_DESCRIPTION,
 		parameters: MarkArgs,
 		structuredOutputSchema: Marked,
@@ -502,13 +503,14 @@ function markTool(store: MarksStore, layouts: Map<ConversationId, Layout>) {
  * `reword`: the model's own line under a settled stretch — one contiguous span of whole groups, addressed by entry ids
  * or by a range, replaced by the one note the model writes for it. The answer carries the span, both weights by
  * estimate and the loop-closing line; a call-time refusal is a normal answer, not an error, and changes nothing.
- * Like `mark`, direct and `callers: ["model"]`: rewording is the model's own decision, not a script's.
+ * Like `mark`, direct and two-surfaced: `callers: ["model", "tools"]` — the model's line under a settled stretch,
+ * or a script's.
  */
 function rewordTool(store: MarksStore, layouts: Map<ConversationId, Layout>) {
 	return defineTool({
 		name: REWORD_TOOL,
 		direct: true,
-		callers: ["model"],
+		callers: ["model", "tools"],
 		description: REWORD_DESCRIPTION,
 		parameters: RewordArgs,
 		structuredOutputSchema: Rewords,
@@ -616,14 +618,15 @@ const InspectOut = obj({
  * `inspect`: the conversation as the provider sees it — message groups with an estimated weight, a preview, the
  * tools called, the mark state and the protection reason. No arguments: the ten heaviest; a range (`from`/`to`,
  * entry ids): those groups; `top`: more of the heaviest (at most 50). The answer and the structured output carry
- * the same numbers, as the other tools' do. Behind the kind's `inspect` switch, direct and `callers: ["model"]`:
- * the model reads its own context, a script never does.
+ * the same numbers, as the other tools' do. Behind the kind's `inspect` switch, direct and two-surfaced:
+ * `callers: ["model", "tools"]` — the model reads its own context, and a script reads it too: a script curating
+ * needs to see.
  */
 function inspectTool({ layouts, marks }: { layouts: Map<ConversationId, Layout>; marks: MarksStore }) {
 	return defineTool({
 		name: INSPECT_TOOL,
 		direct: true,
-		callers: ["model"],
+		callers: ["model", "tools"],
 		description:
 			"Inspect your conversation as the provider sees it, group by group: entry ids, estimated weight, a " +
 			"preview of the first text, the tools it called, marked or protected. No arguments for the ten " +
@@ -711,14 +714,15 @@ const UsageNumbers = obj({
  * `context_usage`: the on-demand readout of the same numbers the gated usage line renders, from the usage state both
  * `beforeRequest` handlers publish — tokens in view (from the last reply, the newest committed reading), the window,
  * the fraction, the projected-out count, the configured threshold, and whether the usage line is shown for this
- * reading. No arguments, no switch, never gated on the threshold: like `mark`, direct and `callers: ["model"]`, and
- * the model's own door to the numbers while the line stays silent.
+ * reading. No arguments, no switch, never gated on the threshold: like `mark`, direct and two-surfaced
+ * (`callers: ["model", "tools"]`), and the door to the numbers while the line stays silent — for the model and
+ * for a script alike.
  */
 function usageTool(usage: UsageState) {
 	return defineTool({
 		name: CONTEXT_USAGE_TOOL,
 		direct: true,
-		callers: ["model"],
+		callers: ["model", "tools"],
 		description:
 			"Exact context-usage numbers on demand: tokens in view (last reply), window size, percent full, " +
 			"projected-out count, threshold, whether the usage line shows. No arguments.",

@@ -6,12 +6,16 @@ them projected out of its requests with the yield reported, replace a settled st
 the model writes, prune its own context at a task boundary it names, or call `context_usage` for the exact numbers on
 demand.
 
+Curation is scriptable. `mark`, `reword`, `inspect` and `context_usage` sit in both surfaces — the model's tool
+list and a codemode script's `tools` (`callers: ["model", "tools"]`) — so a script can see the layout, curate and
+read the numbers in one run; a tool's signatures live behind `api("<tool>")`. `prune` alone stays model-only
+(its section below).
+
 Usage stays out of the way while the window is free. The advisory appears only once the window
 crosses a configured threshold (default 65%):
 
 ```
-[context-control] usage at 71.2% of the window (142.4k / 200.0k tokens): consider mark on dead zones now, or prune
-at the next boundary; call context_usage for exact numbers.
+[context-control] 71.2% full (142.4k / 200.0k).
 ```
 
 Below the threshold the silence is deliberate — the model sees no usage numbers in its request,
@@ -117,8 +121,8 @@ The tool is direct and model-only (`callers: ["model"]`), like the built-in
 `e4779__context_control__tools__inspect` — the conversation as the provider sees it, group by group, each group with
 its estimated weight. No arguments for the ten heaviest groups, `from`/`to` for a range (truncated at 60 groups),
 `top` (at most 50) to widen the default view. It is the model's way to find dead zones — heavy and old — and then
-mark whole groups. It is direct and model-only, behind the kind's version-5 `inspect` switch; a switched-off inspect
-is not offered.
+mark whole groups. It is direct and two-surfaced (`callers: ["model", "tools"]`), behind the kind's version-5
+`inspect` switch; a switched-off inspect is not offered.
 
 ```
 layout as of entry 42 (entries after it are not in the layout yet): 12 groups, ≈84.2k by estimate; measured at the last reply: 61.3k of 128.0k (47.9%).
@@ -244,7 +248,8 @@ legitimate.
 restart loses them and the reworded groups return — the marks' own semantics; a durable store for both is a named
 following increment.
 
-It is direct and model-only, behind the kind's version-6 `reword` switch; a switched-off reword is not offered.
+It is direct and two-surfaced (`callers: ["model", "tools"]`), behind the kind's version-6 `reword` switch; a
+switched-off reword is not offered.
 
 ### mark, reword or prune — when which
 
