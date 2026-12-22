@@ -6,7 +6,7 @@
 	"scripts": {
 		"lint:skills": "for f in packages/skills/*/SKILL.md packages/*/skills/*/SKILL.md; do [ -e \"$f\" ] || continue; npx -y skills-ref@0.1.5 validate \"$f\" || exit 1; done && sh scripts/lint-skills-data.sh",
 		"gate": "sh tools/gate.sh",
-		"typecheck": "tsc --noEmit && tsc --noEmit -p packages/pi-recall/tsconfig.json && tsc --noEmit -p packages/continuity/tsconfig.json && tsc --noEmit -p apps/riff/tsconfig.json && if [ -e packages/pi-roam-context-control/node_modules/@earendil-works/p4 ]; then tsc --noEmit -p packages/pi-roam-context-control/tsconfig.json; else echo 'skipping packages/pi-roam-context-control typecheck: @earendil-works/p4 is not linked'; fi && if [ -e packages/pi-roam-memory-door/node_modules/@earendil-works/p4 ]; then tsc --noEmit -p packages/pi-roam-memory-door/tsconfig.json; else echo 'skipping packages/pi-roam-memory-door typecheck: @earendil-works/p4 is not linked'; fi",
+		"typecheck": "tsc --noEmit && tsc --noEmit -p packages/pi-recall/tsconfig.json && tsc --noEmit -p packages/continuity/tsconfig.json && tsc --noEmit -p apps/riff/tsconfig.json && tsc --noEmit -p packages/pi-roam-context-control/tsconfig.json && tsc --noEmit -p packages/pi-roam-memory-door/tsconfig.json",
 		"test": "bun test && sh packages/continuity/tests/run.sh",
 		"postinstall": "node tools/install-hooks.mjs"
 	},

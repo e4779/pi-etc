@@ -339,21 +339,20 @@ Turn it off with `pi-roam plugin off e4779.context-control`.
 
 ## Development note
 
-`@earendil-works/p4` is not published on npm yet. During development, link the
-installed Pi Roam release's `@earendil-works` packages into this package's
-`node_modules` (gitignored) so `tsc` and the tests resolve them; re-link after
-any root `npm install` prunes the link. When p4 lands on npm, drop the optional
-peer meta and use a real devDependency.
+`@earendil-works/pi-roam` is published on npm: the root `npm install` resolves it
+(a peer dependency, with a dev dependency pinned to the version the plugin runs
+on), so `tsc` and the tests resolve it from `node_modules` like any other
+package.
 
 Tests:
 
 ```sh
 node --disable-warning=ExperimentalWarning \
-  --import @earendil-works/p4/v1/testing/register \
+  --import @earendil-works/pi-roam/v1/testing/register \
   --test "test/*.test.ts"
 ```
 
 The unit suites (`prune.test.ts`, `meter.test.ts`, `marks.test.ts`, `projection.test.ts`,
-`guidance.test.ts`) need no p4 at runtime and run on a clean checkout; the harness suites
-(`*.harness.test.ts`) and the kind-server suite (`threshold.test.ts`) skip themselves when p4 is
-not linked.
+`guidance.test.ts`) need no pi-roam at runtime and run on a clean checkout; the harness suites
+(`*.harness.test.ts`) and the kind-server suite (`threshold.test.ts`) skip themselves when pi-roam is
+not installed.
