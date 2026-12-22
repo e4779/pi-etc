@@ -1,5 +1,6 @@
 // The injection log units (door injection precision v1): the record schema and the size-capped
-// append. Temp files under ~/.cache/door-precision/ — never /tmp (the machine wipes it at boot).
+// append. Temp dirs under os.tmpdir() — the sibling harness test's convention; the after() hook
+// removes them. The host's never-/tmp rule is about persistent scratch, not ephemeral test dirs.
 // node:test, no pi-roam.
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -18,7 +19,7 @@ import {
 let dir: string;
 
 before(async () => {
-	dir = await mkdtemp(join(os.homedir(), ".cache", "door-precision", "log-test-"));
+	dir = await mkdtemp(join(os.tmpdir(), "door-log-"));
 });
 
 after(async () => {
