@@ -108,9 +108,9 @@ it("publishes the reading and appends nothing usage-related below the threshold"
 });
 
 it("appends the advisory at/above the threshold", async () => {
-	// Exactly at the threshold (the boundary is inclusive): one appended user message naming both levers and the
-	// percent. Compaction is off so the red-zone warning stays out of the way. Offered as a worker that holds a
-	// thing of the kind would mirror it.
+	// Exactly at the threshold (the boundary is inclusive): one appended user message carrying the percent — numbers
+	// only; the instructions live in the pedagogy section. Compaction is off so the red-zone warning stays out of
+	// the way. Offered as a worker that holds a thing of the kind would mirror it.
 	const usage = createUsageState();
 	usage.offered = true;
 	const hook = meterBeforeRequest(usage);
@@ -120,9 +120,11 @@ it("appends the advisory at/above the threshold", async () => {
 	const result = await hook({ messages: baseMessages }, api, ctx);
 	assert.equal(result.messages.length, baseMessages.length + 1, "one message appended");
 	const text = lastText(result.messages);
-	assert.ok(text.includes("mark"), `the advisory names mark: ${text}`);
-	assert.ok(text.includes("prune"), `the advisory names prune: ${text}`);
 	assert.ok(text.includes("65.0%"), `the advisory carries the percent: ${text}`);
+	assert.ok(
+		!text.includes("Not a deadline") && !text.includes("context_usage"),
+		`the advisory is numbers only, no instructions: ${text}`,
+	);
 	assert.ok(!text.includes("from the last reply"), `the old always-on format is gone: ${text}`);
 	assert.ok(!text.includes("[context]"), `the advisory is transcript-safe: ${text}`);
 });

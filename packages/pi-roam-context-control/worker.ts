@@ -288,11 +288,10 @@ export default defineFacet((host, self) => {
 	// The kind's own tools (make, config, switch) for the agents at Admin, where its thing is in effect.
 	switchesTools(self, ContextToolsKind, {
 		description:
-			"Context control tools: a prune it calls at a task boundary to cut its context with a handoff note, a " +
-			"mark it uses to curate which entries leave its requests, a reword it uses to replace a settled span of " +
-			"groups with one note it writes, an inspect it reads to see its conversation as " +
-			"the provider sees it, and a context_usage it calls for exact usage numbers; a system-prompt section " +
-			"teaches the plugin, and a usage line appears at/above the configured threshold.",
+			"Context control tools: prune — cut your context at a task boundary with a handoff note; mark — curate " +
+			"which entries leave your requests; reword — replace a settled span with one note you write; inspect — " +
+			"see your conversation as the provider sees it; context_usage — exact usage numbers. A system-prompt " +
+			"section teaches the plugin; a usage line appears at/above the threshold.",
 		names: CONTEXT_TOOLS_SWITCHES,
 		seed: "Context control",
 	});
@@ -626,11 +625,10 @@ function inspectTool({ layouts, marks }: { layouts: Map<ConversationId, Layout>;
 		direct: true,
 		callers: ["model"],
 		description:
-			"Inspect your own conversation as the provider sees it, group by group: each group's entry ids, its " +
-			"estimated weight, a preview of its first text, the tools it called, and whether it is marked or " +
-			"protected. No arguments for the ten heaviest groups; `from`/`to` (entry ids) for a range; `top` (at " +
-			"most 50) for more of the heaviest. Weights are estimates; the answer names the entry the layout is as " +
-			"of and the measured usage of the last reply.",
+			"Inspect your conversation as the provider sees it, group by group: entry ids, estimated weight, a " +
+			"preview of the first text, the tools it called, marked or protected. No arguments for the ten " +
+			"heaviest; `from`/`to` (entry ids) for a range; `top` (at most 50) for more. Weights are estimates; " +
+			"the answer names the entry the layout is as of and the last reply's measured usage.",
 		parameters: InspectArgs,
 		structuredOutputSchema: InspectOut,
 		// Check before Durable's coercion: a scalar such as null must not become the whole argument object.
@@ -722,8 +720,8 @@ function usageTool(usage: UsageState) {
 		direct: true,
 		callers: ["model"],
 		description:
-			"Exact context-usage numbers on demand: tokens in view (from the last reply), window size, percent full, " +
-			"projected-out count, the configured threshold, and whether the usage line is shown. Takes no arguments.",
+			"Exact context-usage numbers on demand: tokens in view (last reply), window size, percent full, " +
+			"projected-out count, threshold, whether the usage line shows. No arguments.",
 		parameters: UsageArgs,
 		structuredOutputSchema: UsageNumbers,
 		// Check before Durable's coercion: a scalar such as null must not become the whole argument list.

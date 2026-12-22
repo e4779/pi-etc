@@ -17,7 +17,7 @@ export function usageLine(reading: MeterReading, threshold: number): string | un
 	const fraction = reading.tokens / reading.contextWindow;
 	if (fraction < threshold) return undefined;
 	const percent = (fraction * 100).toFixed(1);
-	return `[context-control] ${percent}% full (${fmt(reading.tokens)} / ${fmt(reading.contextWindow)}). Not a deadline — keep working. Reword settled spans, mark dead zones, prune at a boundary you name. context_usage: exact numbers.`;
+	return `[context-control] ${percent}% full (${fmt(reading.tokens)} / ${fmt(reading.contextWindow)}).`;
 }
 
 /**

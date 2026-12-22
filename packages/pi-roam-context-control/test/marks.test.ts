@@ -91,28 +91,27 @@ it("answers an unmark as the set it left", () => {
 
 it("the description carries the protocol: ids from search and read, what marking does, reversibility", () => {
 	// Entries are addressed by id, as the conversation's search and read tools hand them out.
-	assert.match(MARK_DESCRIPTION, /entry id/);
-	assert.match(MARK_DESCRIPTION, /search and read/);
+	assert.match(MARK_DESCRIPTION, /ids from search\/read/);
 	// What marking does: the marked entries leave the requests, the transcript stays intact and recallable.
-	assert.match(MARK_DESCRIPTION, /projected out of what you see/);
+	assert.match(MARK_DESCRIPTION, /leave your requests/);
 	assert.match(MARK_DESCRIPTION, /transcript stays intact and recallable/);
-	// Reversibility: unmarking restores; nothing is deleted.
+	// Reversibility: unmarking restores; nothing is deleted or rewritten.
 	assert.match(MARK_DESCRIPTION, /discard: false/);
 	assert.match(MARK_DESCRIPTION, /restoring them to your view/);
-	assert.match(MARK_DESCRIPTION, /nothing is ever deleted/);
+	assert.match(MARK_DESCRIPTION, /Nothing is deleted or rewritten/);
 	// The guards: protected entries are ignored, never fatal.
-	assert.match(MARK_DESCRIPTION, /never projected/);
+	assert.match(MARK_DESCRIPTION, /Never projected/);
 	assert.match(MARK_DESCRIPTION, /ignored, never fatal/);
-	// The tail guard: a mark that would end the request on an assistant or system message is declined at the call.
-	assert.match(MARK_DESCRIPTION, /declined at the call/);
+	// The tail guard: a mark that would end the request on an assistant message is declined.
+	assert.match(MARK_DESCRIPTION, /is declined; nothing is marked/);
 	// Complements prune, never replaces it: the hard cut stays the prune tool's.
-	assert.match(MARK_DESCRIPTION, /prune tool instead/);
-	// Whole-group marking and the yield: any id of a group marks the group, the answer says what the marks are
-	// worth by estimate, and the loop closes with context_usage after the next reply.
+	assert.match(MARK_DESCRIPTION, /for the hard cut at a task boundary, prune/);
+	// Whole-group marking and the yield: any id of a group marks it, the answer estimates the marks' worth, and the
+	// loop closes with context_usage after the next reply.
 	assert.match(MARK_DESCRIPTION, /marks whole groups/);
-	assert.match(MARK_DESCRIPTION, /any entry id of a group marks the group/);
-	assert.match(MARK_DESCRIPTION, /what the marks are worth by estimate/);
-	assert.match(MARK_DESCRIPTION, /`context_usage` after your next reply gives the real numbers/);
+	assert.match(MARK_DESCRIPTION, /any id of a group marks it/);
+	assert.match(MARK_DESCRIPTION, /estimates the marks' worth/);
+	assert.match(MARK_DESCRIPTION, /`context_usage` after your next reply gives real numbers/);
 });
 
 it("reword adds a record stamped with the new version and lifts the span's entries out of the marks", () => {

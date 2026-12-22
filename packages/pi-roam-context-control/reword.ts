@@ -186,13 +186,12 @@ export function rewordArgsError(args: {
  * `MARK_DESCRIPTION`'s shape (one paragraph, the rules in order), naming this tool's own contract.
  */
 export const REWORD_DESCRIPTION =
-	"Replace a contiguous span of whole groups of your own conversation with one note you write: select the span by " +
-	"entry ids (`entries`, any id of a group takes the group) or by a range (`from`/`to`, the groups with an entry " +
-	"inside, as the inspect tool lists them), and give its conclusion in `summary` (1..4000 characters). From the next " +
-	"request on, the span's messages leave your request and one note stands in their place, while the transcript stays " +
-	"intact and recallable — search and read still return them. The answer names the span, its weight and the note's " +
-	"by estimate; context_usage after your next reply gives the real numbers. A group inside the span that is not " +
-	"selected, a protected group (the system message, the context's head, the last user message, the current turn), or " +
-	"a span already reworded is refused by name; nothing is changed. Revert with { entries: [...], revert: true }: the " +
-	"groups return. Use it to draw the line under a settled stretch — the conclusion in place of the investigation; to " +
-	"drop dead weight outright, mark; for the hard cut at a task boundary, prune.";
+	"Replace a contiguous span of whole groups of your conversation with one note you write. Select by entry ids " +
+	"(`entries`, any id of a group takes the group) or a range (`from`/`to`, as inspect lists them); give the " +
+	"conclusion in `summary` (1..4000 characters). From the next request on, the span's messages leave your request " +
+	"and one note stands in their place; the transcript stays intact and recallable — search and read still return " +
+	"them. The answer names the span, its weight and the note's, by estimate; context_usage gives real numbers. A " +
+	"group not selected, a protected group (system message, head, last user message, current turn), or a span " +
+	"already reworded is refused by name; nothing changes. Revert with { entries: [...], revert: true }. Draw the " +
+	"line under a settled stretch — the conclusion in place of the investigation; to drop dead weight, mark; for " +
+	"the hard cut at a boundary, prune.";

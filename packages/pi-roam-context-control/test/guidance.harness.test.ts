@@ -233,7 +233,7 @@ if (roam && testing && worker && serverApi && contract) {
 			await h.ask("three", context);
 			const text = await transcriptText(h);
 			assert.ok(
-				text.includes("[context-control] usage at"),
+				text.includes("[context-control]") && text.includes("% full"),
 				`the advisory is in the transcript; pedagogy present: ${text.includes("Context control")}`,
 			);
 			assert.ok(
@@ -268,7 +268,7 @@ if (roam && testing && worker && serverApi && contract) {
 			await h.ask("four", context);
 			const shown = (await h.sections()).get("context-control-usage");
 			assert.ok(
-				shown !== undefined && shown.includes("usage at"),
+				shown !== undefined && shown.includes("% full"),
 				`the advisory appears after the threshold drops; section: ${shown}`,
 			);
 

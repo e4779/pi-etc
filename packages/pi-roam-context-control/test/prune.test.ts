@@ -43,7 +43,7 @@ it("the description carries the protocol: boundaries, the note's contents, the r
 	assert.match(PRUNE_DESCRIPTION, /transcript stays intact/);
 	// The resume: the three control questions from search and read.
 	assert.match(PRUNE_DESCRIPTION, /three control questions \(big picture \/ right now \/ exhaustive\)/);
-	assert.match(PRUNE_DESCRIPTION, /search and read of your own conversation/);
+	assert.match(PRUNE_DESCRIPTION, /from search and read before continuing/);
 	// Direct, not from a script.
 	assert.match(PRUNE_DESCRIPTION, /directly, not from a Code Mode script/);
 });

@@ -25,18 +25,15 @@ export { MARK_TOOL } from "./tool-names.ts";
  * naming this tool's own contract.
  */
 export const MARK_DESCRIPTION =
-	"Mark or unmark entries of your own conversation for discard: `entries` are entry ids, as the conversation's " +
-	"search and read tools hand them out. `discard: true` marks whole groups: any entry id of a group marks the " +
-	"group, and the answer says which ids it expanded to — from the next request on, the marked entries are " +
-	"projected out of what you see, while the transcript stays intact and recallable, so search and read still " +
-	"return them. The answer says what the marks are worth by estimate; `context_usage` after your next reply gives " +
-	"the real numbers. `discard: false` removes them, exactly as given (an unmark is never expanded), restoring them " +
-	"to your view; nothing is ever deleted or rewritten, and marks are per conversation. Some entries are never " +
-	"projected — system messages, the context's head and handoff note, the last user message, and the current turn's " +
-	"trailing group: marks on them are ignored, never fatal. A mark that would leave the request ending on an " +
-	"assistant message is declined at the call; nothing is marked. Use this to curate what your requests " +
-	"see, inside a run or between boundaries; for the hard cut at a task boundary, with a continuity note, call the " +
-	"prune tool instead.";
+	"Mark or unmark your conversation's entries for discard. `entries`: ids from search/read. `discard: true` " +
+	"marks whole groups — any id of a group marks it; the answer says which ids it expanded to. Marked entries " +
+	"leave your requests from the next reply; the transcript stays intact and recallable, so search and read " +
+	"still return them. The answer estimates the marks' worth; `context_usage` after your next reply gives real " +
+	"numbers. `discard: false` unmarks exactly as given (never expanded), restoring them to your view. Nothing is " +
+	"deleted or rewritten; marks are per conversation. Never projected: system messages, the context's head and " +
+	"handoff note, the last user message, the current turn's trailing group — marks there are ignored, never " +
+	"fatal. A mark that would leave the request ending on an assistant message is declined; nothing is marked. " +
+	"Curate what your requests see mid-run or between boundaries; for the hard cut at a task boundary, prune.";
 
 /**
  * One reworded span: the entry ids the span's groups hold (ascending, unique), the note the model wrote for them,

@@ -15,7 +15,11 @@ it("says nothing below the threshold", () => {
 it("shows the advisory at the threshold and above", () => {
 	const at = usageLine({ tokens: 650, contextWindow: 1000, output: 0, totalTokens: 650, stamp: 0 }, 0.65); // boundary is inclusive
 	assert.ok(at !== undefined, "the line appears at the threshold");
-	assert.ok(at.includes("mark") && at.includes("prune"), "the advisory names both levers");
+	assert.ok(at.includes("65.0%"), "the line carries the percent");
+	assert.ok(
+		!at.includes("Not a deadline") && !at.includes("context_usage"),
+		`numbers only, no instructions — the pedagogy section carries those: ${at}`,
+	);
 	assert.ok(!at.includes("[context]"), `transcript-safe substring: ${at}`);
 	const above = usageLine({ tokens: 900, contextWindow: 1000, output: 0, totalTokens: 900, stamp: 0 }, 0.65);
 	assert.ok(above !== undefined && above.includes("90.0%"), "the percent has one decimal");

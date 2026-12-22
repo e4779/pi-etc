@@ -30,11 +30,11 @@ export function buildHandoff(note: string): string {
  * rules in order), naming this tool's own contract.
  */
 export const PRUNE_DESCRIPTION =
-	"Prune your own context at a task boundary: hand this run off to a fresh context in the same conversation. " +
-	"Call it only at a boundary you name — a task finished or paused — never mid-task, and a long context is no " +
-	"reason (automatic compaction handles that). The note is what survives the cut: decisions with their reasons, " +
-	"open blockers, the next step, and rejected approaches — a pointer, not a transcript; details the next step needs " +
-	"are recovered after the cut, not crammed into the note. After this tool round the run continues with your note " +
-	"as its first message and the earlier messages out of context; the transcript stays intact and recallable. Your " +
-	"note carries the resume protocol: answer its three control questions (big picture / right now / exhaustive) from " +
-	"search and read of your own conversation before continuing. Call this tool directly, not from a Code Mode script.";
+	"Prune your own context at a task boundary: hand this run to a fresh context in the same conversation. Call it " +
+	"only at a boundary you name — a task finished or paused — never mid-task; a long context is no reason " +
+	"(automatic compaction handles that). The note is what survives the cut: decisions with their reasons, open " +
+	"blockers, the next step, rejected approaches — a pointer, not a transcript; details are recovered after the " +
+	"cut, not crammed in. After this round the run continues with your note as its first message, earlier messages " +
+	"out of context; the transcript stays intact and recallable. Your note carries the resume protocol: answer its " +
+	"three control questions (big picture / right now / exhaustive) from search and read before continuing. Call " +
+	"this tool directly, not from a Code Mode script.";
