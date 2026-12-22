@@ -43,7 +43,7 @@ import { recordInjections } from "./vendor/continuity/counters.ts";
 import { currentSnapshot } from "./vendor/continuity/journal.ts";
 import type { JournalSnapshot } from "./vendor/continuity/types.ts";
 import { buildContinuityBlock } from "./continuity-view.ts";
-import { senderKindOf } from "./inject-shape.ts";
+import { buildInjectionMessage, senderKindOf } from "./inject-shape.ts";
 import { memoryDoorPlugin } from "./plugin.ts";
 import { buildTopicInjection } from "./topics-pull.ts";
 import { kbTools } from "./kb-tools.ts";
@@ -159,12 +159,6 @@ async function newestInputEntry(
 	return undefined;
 }
 
-/** A request-only user message carrying `text` — the shape the meter line and the pointer block
- *  ride on: tail-appended, never committed. */
-function note(text: string): Message {
-	return { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
-}
-
 export interface DoorDeps {
 	readonly gated: (conversationId: ConversationId) => boolean;
 	readonly snapshot: () => Promise<JournalSnapshot>;
@@ -226,7 +220,7 @@ export function buildDoor(deps: DoorDeps): DoorParts {
 			// The same run (same newest input entry): re-emit the cached block, no recompute.
 			if (run.text === undefined) return undefined;
 			deps.probe?.injections.push(run.text);
-			return { messages: [...request.messages, note(run.text)] };
+			return { messages: [...request.messages, buildInjectionMessage(run.text)] };
 		}
 		// A new input entry: record the continuity ids the section last rendered — once per entry,
 		// not per render (the two surfaces share `lastBlock` for exactly this).
@@ -242,7 +236,7 @@ export function buildDoor(deps: DoorDeps): DoorParts {
 		pullCache.set(cid, { entryId: entry.id, text });
 		if (text === undefined) return undefined;
 		deps.probe?.injections.push(text);
-		return { messages: [...request.messages, note(text)] };
+		return { messages: [...request.messages, buildInjectionMessage(text)] };
 	};
 
 	return { section, beforeRequest };

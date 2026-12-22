@@ -4,6 +4,7 @@
 // echo is dead code under the per-run cache, and a session set starves follow-up turns because
 // pointers are request-only). B5's hook caches the computed block per newest-user-entry and
 // re-emits it on every request of that run.
+import { frameInjection } from "./inject-shape.ts";
 import type { Config } from "./vendor/config.ts";
 import { type DigestInput, assemblePointer } from "./vendor/digest.ts";
 import type { TopicDoc } from "./vendor/okf.ts";
@@ -52,5 +53,7 @@ export function buildTopicInjection(opts: TopicInjectionOpts): TopicInjection {
 		perTopicBudget: opts.cfg.perTopicBudget,
 		totalBudget: opts.cfg.totalBudget,
 	});
-	return { text: result.text === "" ? undefined : result.text, slugs: result.included };
+	// Framed door-side (precision v1): the vendor's Chinese header is stripped and the plugin's
+	// framing line leads — the empty case stays undefined, never a framed empty block.
+	return { text: result.text === "" ? undefined : frameInjection(result.text), slugs: result.included };
 }

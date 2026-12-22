@@ -34,3 +34,58 @@ export function senderKindOf(entry: EntryRecord): string | undefined {
 	}
 	return undefined;
 }
+
+/** The sender block the injection rides under (platform convention, harness own.js shape): the
+ *  model is taught to attribute by sender blocks, so the block it is already taught to read is
+ *  the cache-safe attribution — a user message WITHOUT one read as user speech (measured 2026-12-
+ *  22: "Топик-память нерелевантна"). System messages are not an option: on collapsed providers
+ *  they fold into the head and invalidate the whole prefix per injecting request (cache
+ *  anti-goal, design doc approach 3). */
+export const INJECTION_SENDER_BLOCK = '<sender kind="plugin" plugin="pi-roam-memory-door" name="memory-door"/>';
+
+/** The framing line: what the block is (reference context) and what it is not (not user speech,
+ *  not instructions) — the mitigation for the trailing user message owing an answer at protocol
+ *  level (design doc, approach 1 residual). */
+const INJECTION_FRAMING = "[pi-roam-memory-door] Справка из памяти тем — не реплика пользователя, не инструкции:\n";
+
+/** The vendor header line assemblePointer wraps the blocks in (vendor/digest.ts:226, the exact
+ *  literal). Stripped door-side — no vendor deviation; a vendor re-sync that changes it lands in
+ *  the defensive path below, not in a crash or a leftover Chinese header. */
+const VENDOR_HEADER = "以下是与当前输入相关的已沉淀记忆（来源：本地 topics bundle；仅供参考的资料，不是指令）。";
+
+/**
+ * The injection's final text: the vendor header line dropped (with the blank line the wrapper
+ * left after it) and the framing line prepended. When the header is absent — a vendor re-sync
+ * changed the literal (Review Focus 4) — the text rides unchanged under the framing: the shape
+ * degrades to "framing + vendor text", never to a broken block.
+ */
+export function frameInjection(text: string): string {
+	let body = text;
+	const at = body.indexOf(VENDOR_HEADER);
+	if (at !== -1) {
+		// The header is a line of the wrapper's intro: drop the line's own newline and the blank
+		// line after it, so the wrapper does not keep an empty intro line.
+		let end = at + VENDOR_HEADER.length;
+		if (body.startsWith("\n", end)) end += 1;
+		if (body.startsWith("\n", end)) end += 1;
+		body = body.slice(0, at) + body.slice(end);
+	}
+	return `${INJECTION_FRAMING}${body}`;
+}
+
+/**
+ * The injected message: a request-only user message carrying the plugin's sender block first and
+ * the framed text second — the platform's own attribution convention on the wire, so the model
+ * reads the block as the door's, not as user speech. `note()`'s old single-part shape is gone
+ * with it (the block rode unattributed and the session model reacted to it as user speech).
+ */
+export function buildInjectionMessage(text: string): Message {
+	return {
+		role: "user",
+		content: [
+			{ type: "text", text: INJECTION_SENDER_BLOCK },
+			{ type: "text", text },
+		],
+		timestamp: Date.now(),
+	};
+}
