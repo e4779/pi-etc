@@ -104,10 +104,10 @@ npm run typecheck
 ```
 
 The harness suites (`test/*.harness.test.ts`) stage the real plugin on a test harness and run
-under node — bun cannot load p4's `testing`/`worker` subpaths:
+under node — bun cannot load pi-roam's `testing`/`worker` subpaths:
 
 ```bash
 node --disable-warning=ExperimentalWarning \
-  --import @earendil-works/p4/v1/testing/register \
+  --import @earendil-works/pi-roam/v1/testing/register \
   --test test/door.harness.test.ts
 ```

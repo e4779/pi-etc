@@ -1,4 +1,4 @@
-// Unit tests only: compaction.ts is pure arithmetic with no p4 import at runtime, so this suite runs
+// Unit tests only: compaction.ts is pure arithmetic with no pi-roam import at runtime, so this suite runs
 // on a clean checkout, as meter.test.ts and projection.test.ts do.
 import assert from "node:assert/strict";
 import { it } from "node:test";

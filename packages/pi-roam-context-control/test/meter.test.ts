@@ -1,9 +1,9 @@
-// Unit tests only: the hook is exercised through a fake api, so nothing here needs `@earendil-works/p4`
-// at runtime and the suite runs on a clean checkout. The plugin-on-a-harness suite, which does need p4,
-// lives in `meter.harness.test.ts` and skips itself when p4 is not linked.
+// Unit tests only: the hook is exercised through a fake api, so nothing here needs `@earendil-works/pi-roam`
+// at runtime and the suite runs on a clean checkout. The plugin-on-a-harness suite, which does need pi-roam,
+// lives in `meter.harness.test.ts` and skips itself when pi-roam is not linked.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { AssistantMessage } from "@earendil-works/p4/v1/worker";
+import type { AssistantMessage } from "@earendil-works/pi-roam/v1/worker";
 import { formatUsageAnswer } from "../guidance.ts";
 import {
 	buildWarningNote,

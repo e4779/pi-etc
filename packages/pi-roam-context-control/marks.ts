@@ -2,18 +2,18 @@
 // which spans it reworded into notes, both keyed by entry id. Worker-facet memory by design — the same facet that later projects the marks out of the requests, so the
 // tool that marks and the hook that projects share one closure — with no persistence: a restart loses the marks and
 // projection fails open (everything visible again, the visibility line gone with them). Pure data and a plain map: no
-// runtime imports of p4 (type-only at most), so the unit tests over these run on a clean checkout, as `meter.ts`'s
+// runtime imports of pi-roam (type-only at most), so the unit tests over these run on a clean checkout, as `meter.ts`'s
 // and `prune.ts`'s do.
 
-import type { ConversationId } from "@earendil-works/p4/v1/worker";
+import type { ConversationId } from "@earendil-works/pi-roam/v1/worker";
 
 /**
- * What keys one conversation's marks: p4's `ConversationId` (a branded number — what the apis hand the tool and the
+ * What keys one conversation's marks: pi-roam's `ConversationId` (a branded number — what the apis hand the tool and the
  * hook) or any string (what the unit tests key by). At runtime either is a plain `Map` key.
  */
 export type ConversationKey = ConversationId | string;
 
-// The mark tool's name lives in the shared p4-free `tool-names.ts`; re-exported here so importers of the marks store
+// The mark tool's name lives in the shared pi-roam-free `tool-names.ts`; re-exported here so importers of the marks store
 // keep finding it beside it.
 export { MARK_TOOL } from "./tool-names.ts";
 

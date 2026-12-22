@@ -2,9 +2,9 @@
 // weight it projects out), that a threshold compaction was declined, and that the context restarted — plus the reword
 // note the projection rides in the middle of the list, at the span's first position. Request-only like the meter's
 // line, never a prompt section (a changing section would drop the prompt cache), and never written to the
-// transcript. Pure data, no p4 at runtime (type-only at most).
+// transcript. Pure data, no pi-roam at runtime (type-only at most).
 
-import type { Message } from "@earendil-works/p4/v1/worker";
+import type { Message } from "@earendil-works/pi-roam/v1/worker";
 import { fmt } from "./fmt.ts";
 
 /**

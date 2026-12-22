@@ -1,5 +1,5 @@
 // B6: the kb tools' handlers — pure over the vendored BundleStore against a fixture git repo.
-// node:test, no p4: the defineTool wrappers in kb-tools.ts are typechecked only, their live check
+// node:test, no pi-roam: the defineTool wrappers in kb-tools.ts are typechecked only, their live check
 // is C1 smoke. Cases (a)-(g) per plan B6 Step 1. Every fixture is a fresh tmpdir repo with one
 // commit, so `gitDisabled: false` write-through commits for real.
 import assert from "node:assert/strict";

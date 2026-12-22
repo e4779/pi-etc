@@ -1,5 +1,5 @@
 // Unit tests of the reword tool's pure half: the addressing (ids and range to whole groups), the refusals with
-// their pinned texts, the two answers and the argument checks. Pure data, no p4 at runtime.
+// their pinned texts, the two answers and the argument checks. Pure data, no pi-roam at runtime.
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { GroupView, Layout } from "../layout.ts";

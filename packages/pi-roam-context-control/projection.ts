@@ -1,10 +1,10 @@
 // The pure projection function: given the request's messages, a structural key map built from the conversation's
 // entries (`role:timestamp` → entry id), and the conversation's discard marks, it drops the marked entries' messages
 // out of the request — whole groups only, the spec's hard guards honored, malformed ranges refused whole — and then
-// replaces each reword's span of groups with the one note the model wrote for it. Pure data: no p4 at runtime
+// replaces each reword's span of groups with the one note the model wrote for it. Pure data: no pi-roam at runtime
 // (type-only imports, as `marks.ts`'s are), so the unit tests run on a clean checkout.
 
-import type { Message } from "@earendil-works/p4/v1/worker";
+import type { Message } from "@earendil-works/pi-roam/v1/worker";
 import { estimateMessageTokens } from "./estimate.ts";
 import type { Reword } from "./marks.ts";
 import { buildRewordNote, type RewordedView } from "./visibility.ts";

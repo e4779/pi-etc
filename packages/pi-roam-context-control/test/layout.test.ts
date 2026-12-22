@@ -3,7 +3,7 @@
 // `projection.test.ts`'s are.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { AssistantMessage, Message, SystemMessage, ToolResultMessage, UserMessage } from "@earendil-works/p4/v1/worker";
+import type { AssistantMessage, Message, SystemMessage, ToolResultMessage, UserMessage } from "@earendil-works/pi-roam/v1/worker";
 import { buildKeyMap } from "../projection.ts";
 import type { MeterReading } from "../meter.ts";
 import {

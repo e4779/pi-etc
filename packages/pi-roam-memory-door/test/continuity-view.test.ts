@@ -1,5 +1,5 @@
 // B3: the continuity section view is pure — select → render, cert cleared so the block is
-// byte-identical between content changes, ids for recordInjections. node:test, no p4.
+// byte-identical between content changes, ids for recordInjections. node:test, no pi-roam.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 

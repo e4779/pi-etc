@@ -31,7 +31,7 @@ Why vendored, not imported: the door's worker is a plugin script, and Chord's pl
 **forbids dynamic `import()`** ("a plugin script has no dynamic import"). The continuity package's
 `src/` uses `.js` relative specifiers that resolve under bun (production — pib runs pi on bun with
 a node→bun shim) but **not under node**, and the harness test runs under node (B1 verdict quirk 2:
-bun cannot load p4's testing/worker subpaths). A static import of the package therefore fails at
+bun cannot load pi-roam's testing/worker subpaths). A static import of the package therefore fails at
 node runtime, and a lazy import is illegal in the build. Vendoring the closure — static `.ts`
 specifiers — is node-OK and plugin-legal, the same resolution B2 applied to the pi-topic core.
 

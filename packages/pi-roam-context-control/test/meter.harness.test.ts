@@ -1,29 +1,29 @@
-// The plugin-on-a-harness suite: it loads the real plugin through p4's test harness, so it needs
-// `@earendil-works/p4` at runtime. p4 is not published on npm yet (see the README's development
-// note), so on a clean checkout there is nothing to resolve it against: p4 is imported dynamically
+// The plugin-on-a-harness suite: it loads the real plugin through pi-roam's test harness, so it needs
+// `@earendil-works/pi-roam` at runtime. pi-roam is not published on npm yet (see the README's development
+// note), so on a clean checkout there is nothing to resolve it against: pi-roam is imported dynamically
 // and, when it is absent, the suite is skipped instead of the file failing to load. The type-only
-// imports are erased at runtime, so this file loads without p4 either way.
+// imports are erased at runtime, so this file loads without pi-roam either way.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { TestHarness, TestServer } from "@earendil-works/p4/v1/testing";
+import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-let p4: typeof import("@earendil-works/p4/v1") | null = null;
-let testing: typeof import("@earendil-works/p4/v1/testing") | null = null;
-let worker: typeof import("@earendil-works/p4/v1/worker") | null = null;
+let roam: typeof import("@earendil-works/pi-roam/v1") | null = null;
+let testing: typeof import("@earendil-works/pi-roam/v1/testing") | null = null;
+let worker: typeof import("@earendil-works/pi-roam/v1/worker") | null = null;
 try {
-	p4 = await import("@earendil-works/p4/v1");
-	testing = await import("@earendil-works/p4/v1/testing");
-	worker = await import("@earendil-works/p4/v1/worker");
+	roam = await import("@earendil-works/pi-roam/v1");
+	testing = await import("@earendil-works/pi-roam/v1/testing");
+	worker = await import("@earendil-works/pi-roam/v1/worker");
 } catch {
-	p4 = testing = worker = null;
+	roam = testing = worker = null;
 }
 
-if (p4 && testing && worker) {
+if (roam && testing && worker) {
 	// Bound as consts so the suite body keeps the names the tests were written with.
-	const { BACKGROUND_CONTEXT: context } = p4;
+	const { BACKGROUND_CONTEXT: context } = roam;
 	const { TEST_MODEL_PROVIDER, testHarness, testServer } = testing;
 	const { fauxAssistantMessage, fauxText } = worker;
 
@@ -63,5 +63,5 @@ if (p4 && testing && worker) {
 		});
 	});
 } else {
-	console.log("skipping the plugin harness tests: @earendil-works/p4 is not linked");
+	console.log("skipping the plugin harness tests: @earendil-works/pi-roam is not linked");
 }

@@ -1,4 +1,4 @@
-// Unit tests only: `guidance.ts` is pure data over plain values, so nothing here needs `@earendil-works/p4`
+// Unit tests only: `guidance.ts` is pure data over plain values, so nothing here needs `@earendil-works/pi-roam`
 // at runtime and the suite runs on a clean checkout, as `meter.test.ts`'s does.
 import assert from "node:assert/strict";
 import { it } from "node:test";

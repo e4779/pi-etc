@@ -1,11 +1,11 @@
 // B5: the door's worker on a real harness — the continuity section, the topics pull hook, the
 // gating verdict, per-run re-injection, the query source, transcript cleanliness and the
 // fold-error rethrow (plan B5 Step 4, cases a–f), plus the pure units the worker exports.
-// Needs `@earendil-works/p4` at runtime (not published on npm yet): p4 is imported dynamically
+// Needs `@earendil-works/pi-roam` at runtime (not published on npm yet): pi-roam is imported dynamically
 // and, when it is absent, the suite is skipped instead of the file failing to load. Run under
 // node (the testing/worker subpaths need node's `module.findPackageJSON`; bun cannot load them —
 // B1 verdict quirk 2):
-//   node --disable-warning=ExperimentalWarning --import @earendil-works/p4/v1/testing/register --test test/door.harness.test.ts
+//   node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test test/door.harness.test.ts
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -14,8 +14,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, afterEach, beforeEach, describe, it } from "node:test";
 
-import type { TestHarness, TestServer } from "@earendil-works/p4/v1/testing";
-import type { ConversationId, EntryRecord } from "@earendil-works/p4/v1/worker";
+import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
+import type { ConversationId, EntryRecord } from "@earendil-works/pi-roam/v1/worker";
 import type { HarnessItem, JournalSnapshot } from "@e4779/pi-continuity/src/types.js";
 import type { DoorProbe, DoorSeam } from "../worker.ts";
 
@@ -47,7 +47,7 @@ Body text.
 /** The fixture plugin's manifest. Its name sorts BEFORE e4779.memory-door (plugin order is by
  *  name, compose.ts:10), so its beforeRequest hook chains ahead of the door's. Generated into a
  *  tmpdir at runtime (the guard spy's pattern): a plugin folder may not lie inside another plugin's
- *  folder, and the harness resolves p4 from a tmpdir plugin too. */
+ *  folder, and the harness resolves pi-roam from a tmpdir plugin too. */
 const FIXTURE_MANIFEST = JSON.stringify(
 	{
 		$schema: "https://pi.dev/schemas/pi-roam-plugin.schema.json",
@@ -66,9 +66,9 @@ const FIXTURE_MANIFEST = JSON.stringify(
  *  offers a trivial echo tool (two requests of one run — the r2 CRITICAL per-run re-injection
  *  regression). The appended counter rides globalThis (the harness stages the plugin — its own
  *  module instance; the test creates the object first and the staged worker's `??=` shares it). */
-const FIXTURE_WORKER = `import { defineFacet, obj, plugin, str } from "@earendil-works/p4/v1";
-import { defineExtension, GenerationTask, hook } from "@earendil-works/p4/v1/worker";
-import { defineTool, HarnessPlugins } from "@earendil-works/p4/v1/worker/harness";
+const FIXTURE_WORKER = `import { defineFacet, obj, plugin, str } from "@earendil-works/pi-roam/v1";
+import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-roam/v1/worker";
+import { defineTool, HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
 
 const fixturePlugin = plugin("aaa.door-fixture");
 
@@ -105,24 +105,24 @@ export default defineFacet((_host, self) => {
 });
 `;
 
-let p4: typeof import("@earendil-works/p4/v1") | null = null;
-let testing: typeof import("@earendil-works/p4/v1/testing") | null = null;
-let workerApi: typeof import("@earendil-works/p4/v1/worker") | null = null;
+let roam: typeof import("@earendil-works/pi-roam/v1") | null = null;
+let testing: typeof import("@earendil-works/pi-roam/v1/testing") | null = null;
+let workerApi: typeof import("@earendil-works/pi-roam/v1/worker") | null = null;
 let door: typeof import("../worker.ts") | null = null;
 try {
-	p4 = await import("@earendil-works/p4/v1");
-	testing = await import("@earendil-works/p4/v1/testing");
-	workerApi = await import("@earendil-works/p4/v1/worker");
+	roam = await import("@earendil-works/pi-roam/v1");
+	testing = await import("@earendil-works/pi-roam/v1/testing");
+	workerApi = await import("@earendil-works/pi-roam/v1/worker");
 	door = await import("../worker.ts");
 } catch {
-	p4 = testing = workerApi = door = null;
+	roam = testing = workerApi = door = null;
 }
 
-if (p4 && testing && workerApi && door) {
-	const { BACKGROUND_CONTEXT: context } = p4;
+if (roam && testing && workerApi && door) {
+	const { BACKGROUND_CONTEXT: context } = roam;
 	const { TEST_MODEL_PROVIDER, testHarness, testServer } = testing;
 	const { fauxAssistantMessage, fauxText, fauxToolCall } = workerApi;
-	const { conversationKey, INPUT_ENTRY } = await import("@earendil-works/p4/v1/harness");
+	const { conversationKey, INPUT_ENTRY } = await import("@earendil-works/pi-roam/v1/harness");
 	/** The fixture's echo tool — hardcoded (the generated fixture module is not importable). */
 	const ECHO_TOOL = "door_fixture_echo";
 
@@ -386,5 +386,5 @@ if (p4 && testing && workerApi && door) {
 		});
 	});
 } else {
-	console.log("skipping the door harness tests: @earendil-works/p4 is not linked");
+	console.log("skipping the door harness tests: @earendil-works/pi-roam is not linked");
 }

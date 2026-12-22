@@ -12,9 +12,9 @@
 // version 3's value read as it is — a version-5 holder's list simply never held `reword` — and a holder of version 5
 // reads and is answered the switches it knows alone.
 
-import { type Ctx, defineFacet, type P4Principal, type ThingId } from "@earendil-works/p4/v1";
-import { MANAGE, switchesValue } from "@earendil-works/p4/v1/harness";
-import { type ThingImplementArgs, type ThingImplementation, thingServer } from "@earendil-works/p4/v1/server";
+import { type Ctx, defineFacet, type PiRoamPrincipal, type ThingId } from "@earendil-works/pi-roam/v1";
+import { MANAGE, switchSchemas } from "@earendil-works/pi-roam/v1/harness";
+import { type ThingImplementArgs, type ThingImplementation, thingServer } from "@earendil-works/pi-roam/v1/server";
 import {
 	CompactionReserveOverrides,
 	COMPACTION_KEEP_FRACTION,
@@ -31,17 +31,15 @@ import {
 import { DEFAULT_KEEP_FRACTION } from "./compaction.ts";
 import { contextControlPlugin } from "./plugin.ts";
 
-/** The kind's switches, a value per thing (`switchesValue`: every switch on until written), version 4 knowing `reword`. */
-const ContextSwitches = contextControlPlugin.thingValue(
-	ContextToolsKind,
-	"switches",
-	switchesValue(CONTEXT_TOOLS_SWITCHES, {
-		version: 4,
-		// The switches are in the schema, so a new one changes the stored value's fingerprint: version 3's value, a
-		// list of names, is version 4's as it is — a version-5 holder's list simply never held `reword`.
-		migrate: (old) => old as string[],
-	}),
-);
+/** The kind's switches, a value per thing (every switch on until written), version 4 knowing `reword`. */
+const ContextSwitches = contextControlPlugin.thingValue(ContextToolsKind, "switches", {
+	version: 4,
+	// The switches are in the schema, so a new one changes the stored value's fingerprint: version 3's value, a
+	// list of names, is version 4's as it is — a version-5 holder's list simply never held `reword`.
+	schema: switchSchemas(CONTEXT_TOOLS_SWITCHES).Disabled,
+	empty: [],
+	migrate: (old) => old as string[],
+});
 
 /** The kind's meter thresholds, a value per thing: the fill threshold, the default until written. */
 const Thresholds = contextControlPlugin.thingValue(ContextToolsKind, "thresholds", {
@@ -120,7 +118,7 @@ export default defineFacet((host) => {
 			const reserveOverrides = ReserveOverrides.at(self, thing as never);
 			return {
 				disabled: () => self.derive([switches.value], ([off]) => inOrder(off)),
-				switchTool: async ({ tool, on }: { tool: string; on: boolean }, ctx: Ctx<P4Principal>) => {
+				switchTool: async ({ tool, on }: { tool: string; on: boolean }, ctx: Ctx<PiRoamPrincipal>) => {
 					// The switches as this flip wrote them, the others as the value held them then.
 					let written: string[] = [];
 					await switches.update((off) => {
@@ -130,7 +128,7 @@ export default defineFacet((host) => {
 					return written;
 				},
 				meterThreshold: () => thresholds.value,
-				setMeterThreshold: async ({ threshold }: { threshold: number }, ctx: Ctx<P4Principal>) => {
+				setMeterThreshold: async ({ threshold }: { threshold: number }, ctx: Ctx<PiRoamPrincipal>) => {
 					let written = threshold;
 					await thresholds.update(() => {
 						written = threshold;
@@ -142,7 +140,7 @@ export default defineFacet((host) => {
 				compactionReserveOverrides: () => reserveOverrides.value,
 				setCompaction: async (
 					{ fraction, overrides }: { fraction?: number; overrides?: Record<string, number> },
-					ctx: Ctx<P4Principal>,
+					ctx: Ctx<PiRoamPrincipal>,
 				) => {
 					// Either field alone, or both in one call: each written field lands in its own value's transaction;
 					// a field the call leaves out keeps what is stored, and the result answers both as they stand.
@@ -156,7 +154,7 @@ export default defineFacet((host) => {
 				},
 			};
 		},
-		making: async ({ thing, input }: { thing: ThingId; input: ContextToolsInput }, ctx: Ctx<P4Principal>) => {
+		making: async ({ thing, input }: { thing: ThingId; input: ContextToolsInput }, ctx: Ctx<PiRoamPrincipal>) => {
 			await ContextSwitches.start(thing as never, inOrder(input.disabled), ctx);
 			await Thresholds.start(thing as never, input.meterThreshold ?? DEFAULT_METER_THRESHOLD, ctx);
 			await KeepFractions.start(thing as never, input.compactionKeepFraction ?? DEFAULT_KEEP_FRACTION, ctx);

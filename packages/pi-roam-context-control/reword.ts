@@ -1,6 +1,6 @@
 // The reword tool's pure half: the addressing (entry ids and a range to whole groups over the layout), the refusals
 // with their pinned texts, the two answers, and the argument-shape checks the tool's `prepareArguments` runs before
-// Durable's coercion. Pure data: type-only imports of p4 at most (none at all here), so the unit tests run on a
+// Durable's coercion. Pure data: type-only imports of pi-roam at most (none at all here), so the unit tests run on a
 // clean checkout, as `marks.ts`'s and `projection.ts`'s do.
 
 import { fmt } from "./fmt.ts";

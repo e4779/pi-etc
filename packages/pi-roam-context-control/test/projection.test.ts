@@ -1,9 +1,9 @@
 // Unit tests of the pure projection function: whole-group drops inside a run, the spec's hard guards (head marker,
 // reset note, system messages, the last user message, the trailing group, tool-set signals), stale keys ignored, and
-// malformed ranges refused whole. Pure data, no p4 at runtime — type-only imports, as `marks.test.ts`'s are.
+// malformed ranges refused whole. Pure data, no pi-roam at runtime — type-only imports, as `marks.test.ts`'s are.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { AssistantMessage, Message, ToolResultMessage, UserMessage } from "@earendil-works/p4/v1/worker";
+import type { AssistantMessage, Message, ToolResultMessage, UserMessage } from "@earendil-works/pi-roam/v1/worker";
 import { estimateMessageTokens } from "../estimate.ts";
 import { buildKeyMap, projectMessages } from "../projection.ts";
 

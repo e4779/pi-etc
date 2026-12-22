@@ -7,12 +7,10 @@
 		"node": ">=26.3.1"
 	},
 	"peerDependencies": {
-		"@earendil-works/p4": "^1.10.0"
+		"@earendil-works/pi-roam": "^1.10.0"
 	},
-	"peerDependenciesMeta": {
-		"@earendil-works/p4": {
-			"optional": true
-		}
+	"devDependencies": {
+		"@earendil-works/pi-roam": "1.11.0"
 	},
 	"dependencies": {
 		"@e4779/pi-continuity": "*"

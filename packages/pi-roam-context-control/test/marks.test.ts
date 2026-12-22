@@ -1,6 +1,6 @@
 // Unit tests only: the store and the tool's pure data (its name, its description, its answer line), so nothing here
-// needs `@earendil-works/p4` at runtime and the suite runs on a clean checkout (as `meter.test.ts`'s and
-// `prune.test.ts`'s do). The plugin-on-a-harness suite lives in `mark.harness.test.ts` and skips itself when p4 is
+// needs `@earendil-works/pi-roam` at runtime and the suite runs on a clean checkout (as `meter.test.ts`'s and
+// `prune.test.ts`'s do). The plugin-on-a-harness suite lives in `mark.harness.test.ts` and skips itself when pi-roam is
 // not linked.
 import assert from "node:assert/strict";
 import { it } from "node:test";

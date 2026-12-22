@@ -1,6 +1,6 @@
-// Unit tests only: the protocol is pure data, so nothing here needs `@earendil-works/p4` at runtime and the suite
+// Unit tests only: the protocol is pure data, so nothing here needs `@earendil-works/pi-roam` at runtime and the suite
 // runs on a clean checkout (as `meter.test.ts`'s do). The plugin-on-a-harness suite lives in
-// `prune.harness.test.ts` and skips itself when p4 is not linked.
+// `prune.harness.test.ts` and skips itself when pi-roam is not linked.
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { buildHandoff, PRUNE_DESCRIPTION, PRUNE_TOOL, RESUME_PROTOCOL } from "../prune.ts";

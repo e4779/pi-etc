@@ -4,8 +4,8 @@
 // 2026-12-20 confirmed the seam from a third-party tool). `callers: ["model"]` keeps a script from calling it: a
 // nested call's control is dropped, and a prune must be the model's own decision at a boundary it names.
 
-import { checkValue, obj, type Static, str } from "@earendil-works/p4/v1";
-import { defineTool } from "@earendil-works/p4/v1/worker/harness";
+import { checkValue, obj, type Static, str } from "@earendil-works/pi-roam/v1";
+import { defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { buildHandoff, PRUNE_DESCRIPTION, PRUNE_TOOL } from "./prune.ts";
 
 const NoteArgs = obj({ note: str({ min: 1, max: 100_000, pattern: "\\S" }) });

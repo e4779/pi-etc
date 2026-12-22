@@ -1,33 +1,33 @@
 // The threshold field on the tools kind, on a kind server: a thing that never wrote one reads the default, the method
 // writes and re-reads, invalid values are refused by the schema, and the switches keep working beside it. This suite
-// loads the real plugin through `kindServer`, so it needs `@earendil-works/p4` at runtime (see the README's
-// development note); on a clean checkout p4 is imported dynamically and the suite skips itself when p4 is absent.
+// loads the real plugin through `kindServer`, so it needs `@earendil-works/pi-roam` at runtime (see the README's
+// development note); on a clean checkout pi-roam is imported dynamically and the suite skips itself when pi-roam is absent.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { SessionId, WorkspaceId } from "@earendil-works/p4/v1";
-import type { KindServer } from "@earendil-works/p4/v1/testing";
+import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { KindServer } from "@earendil-works/pi-roam/v1/testing";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-let p4: typeof import("@earendil-works/p4/v1") | null = null;
-let testing: typeof import("@earendil-works/p4/v1/testing") | null = null;
+let roam: typeof import("@earendil-works/pi-roam/v1") | null = null;
+let testing: typeof import("@earendil-works/pi-roam/v1/testing") | null = null;
 let plugin: typeof import("../plugin.ts") | null = null;
 let contract: typeof import("../contract.ts") | null = null;
 let server: typeof import("../server.ts") | null = null;
 try {
-	p4 = await import("@earendil-works/p4/v1");
-	testing = await import("@earendil-works/p4/v1/testing");
+	roam = await import("@earendil-works/pi-roam/v1");
+	testing = await import("@earendil-works/pi-roam/v1/testing");
 	plugin = await import("../plugin.ts");
 	contract = await import("../contract.ts");
 	server = await import("../server.ts");
 } catch {
-	p4 = testing = plugin = contract = server = null;
+	roam = testing = plugin = contract = server = null;
 }
 
-if (p4 && testing && plugin && contract && server) {
+if (roam && testing && plugin && contract && server) {
 	// Bound as consts so the suite body keeps the names the tests were written with.
-	const { BACKGROUND_CONTEXT: context, until } = p4;
+	const { BACKGROUND_CONTEXT: context, until } = roam;
 	const { kindServer, refused, within } = testing;
 	const { contextControlPlugin } = plugin;
 	const { ContextToolsKind, ContextToolsKindV4, ContextToolsKindV5, DEFAULT_METER_THRESHOLD } = contract;
@@ -223,5 +223,5 @@ if (p4 && testing && plugin && contract && server) {
 		});
 	});
 } else {
-	console.log("threshold.test.ts: skipped — @earendil-works/p4 is not linked");
+	console.log("threshold.test.ts: skipped — @earendil-works/pi-roam is not linked");
 }

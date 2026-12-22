@@ -1,4 +1,4 @@
-// The kb tools' protocol (B6): pure handlers over the vendored BundleStore — no p4, no plugin
+// The kb tools' protocol (B6): pure handlers over the vendored BundleStore — no pi-roam, no plugin
 // runtime, testable under node against a fixture git repo (test/kb-tools.test.ts). kb-tools.ts
 // wraps these in defineTool; this file knows nothing of either.
 //

@@ -1,12 +1,12 @@
 // Durable's own estimation rule, re-stated as a pure function: the plugin never depends on
-// `@earendil-works/pi-ai` (p4 re-exports it, the plugin does not list it), so the rule is copied here — from
+// `@earendil-works/pi-ai` (pi-roam re-exports it, the plugin does not list it), so the rule is copied here — from
 // `pi-ai/dist/utils/estimate.js` (`estimateMessageTokens`, `estimateTextTokens`, `estimateToolsTokens`,
 // `getSystemMessageText` in `pi-ai/dist/utils/text.js`) — with the same constants and the same arithmetic, and every
-// number it produces is an estimate, never a measurement. Type-only p4 import, as `projection.ts`'s are: no p4 at
+// number it produces is an estimate, never a measurement. Type-only pi-roam import, as `projection.ts`'s are: no pi-roam at
 // runtime, so the unit tests over this run on a clean checkout. `test/estimate.test.ts` pins the copy against the
 // installed runtime's own function.
 
-import type { Message } from "@earendil-works/p4/v1/worker";
+import type { Message } from "@earendil-works/pi-roam/v1/worker";
 
 /** The characters-per-token divisor Durable estimates at (`CHARS_PER_TOKEN`). */
 const CHARS_PER_TOKEN = 3.5;

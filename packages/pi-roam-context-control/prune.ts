@@ -1,8 +1,8 @@
 // The prune tool's protocol as pure data: the tool's installed name, the note's resume protocol, the handoff text the
-// tool builds, and the tool's description. No runtime imports of p4 (type-only at most), so the unit tests over these
+// tool builds, and the tool's description. No runtime imports of pi-roam (type-only at most), so the unit tests over these
 // functions run on a clean checkout, as `meter.ts`'s do.
 
-// The prune tool's name lives in the shared p4-free `tool-names.ts`; re-exported here so importers of the prune
+// The prune tool's name lives in the shared pi-roam-free `tool-names.ts`; re-exported here so importers of the prune
 // protocol keep finding it beside it.
 export { PRUNE_TOOL } from "./tool-names.ts";
 

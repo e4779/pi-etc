@@ -1,9 +1,9 @@
 // The context-control plugin on the page: its tools kind's page (`switchesPage`: its switches in Settings and its
 // make form) and its texts.
 
-import { defineFacet, Translations } from "@earendil-works/p4/v1";
-import { CheckRow, DescriptionIcon } from "@earendil-works/p4/v1/web";
-import { switchesPage } from "@earendil-works/p4/v1/web/harness";
+import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
+import { CheckRow, DescriptionIcon } from "@earendil-works/pi-roam/v1/web";
+import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { CONTEXT_TOOLS_SWITCHES, ContextToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 

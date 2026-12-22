@@ -1,10 +1,10 @@
 // The plugin-on-a-harness suite for the restart line: when a compaction (or handoff) wrote a new head marker since
 // the last request, the next request carries the restart line tail-appended, the meter's reading is unknown, the
 // usage tool answers the restart wording, and after the next reply the tool answers numbers and the line is gone.
-// It loads the real plugin through p4's test harness, so it needs `@earendil-works/p4` at runtime (see the README's
-// development note); on a clean checkout there is nothing to resolve it against, so p4 is imported dynamically and
-// the suite skips itself when p4 is absent. The type-only imports are erased at runtime, so this file loads without
-// p4 either way.
+// It loads the real plugin through pi-roam's test harness, so it needs `@earendil-works/pi-roam` at runtime (see the README's
+// development note); on a clean checkout there is nothing to resolve it against, so pi-roam is imported dynamically and
+// the suite skips itself when pi-roam is absent. The type-only imports are erased at runtime, so this file loads without
+// pi-roam either way.
 //
 // The restart is a committed `pi.compaction` entry with a head, placed between asks through the harness's
 // conversation API — the same shape a real compaction places. The model's view of the request comes from a spy
@@ -15,24 +15,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { TestHarness, TestServer } from "@earendil-works/p4/v1/testing";
+import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { CONTEXT_USAGE_TOOL } from "../tool-names.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-let p4: typeof import("@earendil-works/p4/v1") | null = null;
-let testing: typeof import("@earendil-works/p4/v1/testing") | null = null;
-let worker: typeof import("@earendil-works/p4/v1/worker") | null = null;
-let serverApi: typeof import("@earendil-works/p4/v1/server") | null = null;
+let roam: typeof import("@earendil-works/pi-roam/v1") | null = null;
+let testing: typeof import("@earendil-works/pi-roam/v1/testing") | null = null;
+let worker: typeof import("@earendil-works/pi-roam/v1/worker") | null = null;
+let serverApi: typeof import("@earendil-works/pi-roam/v1/server") | null = null;
 let contract: typeof import("../contract.ts") | null = null;
 try {
-	p4 = await import("@earendil-works/p4/v1");
-	testing = await import("@earendil-works/p4/v1/testing");
-	worker = await import("@earendil-works/p4/v1/worker");
-	serverApi = await import("@earendil-works/p4/v1/server");
+	roam = await import("@earendil-works/pi-roam/v1");
+	testing = await import("@earendil-works/pi-roam/v1/testing");
+	worker = await import("@earendil-works/pi-roam/v1/worker");
+	serverApi = await import("@earendil-works/pi-roam/v1/server");
 	contract = await import("../contract.ts");
 } catch {
-	p4 = testing = worker = serverApi = contract = null;
+	roam = testing = worker = serverApi = contract = null;
 }
 
 /** The spy plugin's manifest: a name of its own, no kind, nothing served — the worker facet alone is enough. */
@@ -51,9 +51,9 @@ const SPY_MANIFEST = JSON.stringify(
 
 /** The spy plugin's worker facet: records every request's messages (last in the chain, so after every other hook's
  *  replacement) and replaces nothing. */
-const SPY_WORKER = `import { defineFacet, plugin } from "@earendil-works/p4/v1";
-import { defineExtension, GenerationTask, hook } from "@earendil-works/p4/v1/worker";
-import { HarnessPlugins } from "@earendil-works/p4/v1/worker/harness";
+const SPY_WORKER = `import { defineFacet, plugin } from "@earendil-works/pi-roam/v1";
+import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-roam/v1/worker";
+import { HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
 
 const spyPlugin = plugin("test.restart-spy");
 
@@ -75,9 +75,9 @@ export default defineFacet((_host, self) => {
 });
 `;
 
-if (p4 && testing && worker && serverApi && contract) {
+if (roam && testing && worker && serverApi && contract) {
 	// Bound as consts so the suite body keeps the names the tests were written with.
-	const { BACKGROUND_CONTEXT: context } = p4;
+	const { BACKGROUND_CONTEXT: context } = roam;
 	const { TEST_MODEL_PROVIDER, testHarness, testServer } = testing;
 	const { fauxAssistantMessage, fauxText, fauxToolCall } = worker;
 
@@ -228,5 +228,5 @@ if (p4 && testing && worker && serverApi && contract) {
 		});
 	});
 } else {
-	console.log("skipping the restart harness tests: @earendil-works/p4 is not linked");
+	console.log("skipping the restart harness tests: @earendil-works/pi-roam is not linked");
 }

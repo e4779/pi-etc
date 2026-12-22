@@ -2,7 +2,7 @@
 // and the fresh rewords' nets — would bring the context a whole background zone below the background threshold, so
 // the projection gets the next request to prove itself; a compaction that comes back proceeds. Marks and rewords are
 // one rule: a group inside a reword's span is the reword's weight, never the marks'. Pure arithmetic — nothing from
-// p4 at runtime — so the unit tests run on a clean checkout, as `layout.ts`'s do. The basis is the harness's own
+// pi-roam at runtime — so the unit tests run on a clean checkout, as `layout.ts`'s do. The basis is the harness's own
 // (`calculateContextTokens`' rule: `totalTokens || tokens + output`), and the room carries a deliberate two-zone
 // slack: the layout cannot see a re-appended system entry or the round's tool results, and the estimate rule is not
 // the provider, so a decline spent on marks that cannot save the context costs a request and the marks — the guard
@@ -17,7 +17,7 @@ import { buildRewordNote } from "./visibility.ts";
 /** The slack in background zones the room carries: the decline needs `2 * backgroundTokens` of marks to be worth it. */
 export const DECLINE_SLACK_ZONES = 2;
 
-/** The compaction reasons the guard's input names: Durable's `CompactionReason`, re-stated to stay p4-free. */
+/** The compaction reasons the guard's input names: Durable's `CompactionReason`, re-stated to stay pi-roam-free. */
 export type CompactionReason = "manual" | "threshold" | "overflow";
 
 /**

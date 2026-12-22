@@ -1,6 +1,6 @@
 // B4: the topics pull view is pure — sanitize → search → assemblePointer. The query string is
 // pre-extracted by B5 (saidParts from the newest committed input entry); B4 is string-in/string-out.
-// No suppress param, no session-level set, no echo suppression (skeptic r3). node:test, no p4.
+// No suppress param, no session-level set, no echo suppression (skeptic r3). node:test, no pi-roam.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 

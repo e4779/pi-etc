@@ -2,9 +2,9 @@
 // a preview, the tools it called and its protection reason — over the exact list the provider gets. Pure data: the
 // weights come from `estimate.ts` (Durable's own rule) and the protection from `projection.ts`'s shared predicate,
 // so what the layout calls protected is exactly what the projection refuses to drop; every weight is an estimate and
-// says so. Type-only p4 import, as `projection.ts`'s are: no p4 at runtime, so the unit tests run on a clean checkout.
+// says so. Type-only pi-roam import, as `projection.ts`'s are: no pi-roam at runtime, so the unit tests run on a clean checkout.
 
-import type { Message } from "@earendil-works/p4/v1/worker";
+import type { Message } from "@earendil-works/pi-roam/v1/worker";
 import { estimateMessageTokens } from "./estimate.ts";
 import { fmt } from "./fmt.ts";
 import type { MeterReading } from "./meter.ts";

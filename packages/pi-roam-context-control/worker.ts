@@ -17,11 +17,11 @@ import {
 	type Static,
 	until,
 	withTicks,
-} from "@earendil-works/p4/v1";
-import { MANAGE, switchOf } from "@earendil-works/p4/v1/harness";
-import { type ModelId, type ProviderId, SessionModels } from "@earendil-works/p4/v1/providers";
-import type { ConversationId, Cursor, EntryId, HookApi, Message } from "@earendil-works/p4/v1/worker";
-import { chord, CompactionTask, defineExtension, GenerationTask, hold, hook, section } from "@earendil-works/p4/v1/worker";
+} from "@earendil-works/pi-roam/v1";
+import { MANAGE, switchOf } from "@earendil-works/pi-roam/v1/harness";
+import { type ModelId, type ProviderId, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import type { ConversationId, Cursor, EntryId, HookApi, Message } from "@earendil-works/pi-roam/v1/worker";
+import { chord, CompactionTask, defineExtension, GenerationTask, hold, hook, section } from "@earendil-works/pi-roam/v1/worker";
 import {
 	againAll,
 	againWhen,
@@ -37,7 +37,7 @@ import {
 	SessionSettings,
 	switchesTools,
 	thingHarness,
-} from "@earendil-works/p4/v1/worker/harness";
+} from "@earendil-works/pi-roam/v1/worker/harness";
 import { compactionSettings, DEFAULT_KEEP_FRACTION } from "./compaction.ts";
 import { decideDecline } from "./compaction-guard.ts";
 import { estimateMessageTokens } from "./estimate.ts";

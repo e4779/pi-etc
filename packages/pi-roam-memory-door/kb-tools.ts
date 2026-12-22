@@ -1,12 +1,12 @@
-// The kb tools (B6): p4 defineTool wrappers over the pure handlers in kb-protocol.ts. All four are
+// The kb tools (B6): pi-roam defineTool wrappers over the pure handlers in kb-protocol.ts. All four are
 // direct (offered to the model, never behind code mode) and `scope: "main"` — the harness refuses
 // them in a subagent's conversation whoever calls it (B1's gate verdict is the request-side
 // mechanism; this is the tool-side one). Names keep underscores: a dash is not an identifier a
 // code-mode script can call as it is, and the harness refuses such a tool outright. Unnamespaced
 // on purpose: a direct tool on an extension is checked under free naming (only the identifier
 // fixed point), so `kb_save` installs as it is — no `<extension-id>__` prefix needed.
-import { arr, checkValue, described, obj, opt, str, type Static } from "@earendil-works/p4/v1";
-import { defineTool } from "@earendil-works/p4/v1/worker/harness";
+import { arr, checkValue, described, obj, opt, str, type Static } from "@earendil-works/pi-roam/v1";
+import { defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { kbHandlers, type KbHandlers, type KbResult } from "./kb-protocol.ts";
 
 /** One handler set per store root: the BundleStore's write queue serializes the worker's kb

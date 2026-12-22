@@ -1,36 +1,36 @@
-// The plugin-on-a-harness suite for the guidance sections: it loads the real plugin through p4's test harness, so it
-// needs `@earendil-works/p4` at runtime (see the README's development note); on a clean checkout there is nothing to
-// resolve it against, so p4 is imported dynamically and the suite skips itself when p4 is absent. The type-only
-// imports are erased at runtime, so this file loads without p4 either way.
+// The plugin-on-a-harness suite for the guidance sections: it loads the real plugin through pi-roam's test harness, so it
+// needs `@earendil-works/pi-roam` at runtime (see the README's development note); on a clean checkout there is nothing to
+// resolve it against, so pi-roam is imported dynamically and the suite skips itself when pi-roam is absent. The type-only
+// imports are erased at runtime, so this file loads without pi-roam either way.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { ThingId } from "@earendil-works/p4/v1";
-import type { TestHarness, TestServer } from "@earendil-works/p4/v1/testing";
-// The tool names as pure string data (the same p4-free home `guidance.test.ts` reads): the suite's own names for the
+import type { ThingId } from "@earendil-works/pi-roam/v1";
+import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
+// The tool names as pure string data (the same pi-roam-free home `guidance.test.ts` reads): the suite's own names for the
 // three tools, so a drift from the installed names fails these tests.
 import { CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL } from "../tool-names.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-let p4: typeof import("@earendil-works/p4/v1") | null = null;
-let testing: typeof import("@earendil-works/p4/v1/testing") | null = null;
-let worker: typeof import("@earendil-works/p4/v1/worker") | null = null;
-let serverApi: typeof import("@earendil-works/p4/v1/server") | null = null;
+let roam: typeof import("@earendil-works/pi-roam/v1") | null = null;
+let testing: typeof import("@earendil-works/pi-roam/v1/testing") | null = null;
+let worker: typeof import("@earendil-works/pi-roam/v1/worker") | null = null;
+let serverApi: typeof import("@earendil-works/pi-roam/v1/server") | null = null;
 let contract: typeof import("../contract.ts") | null = null;
 try {
-	p4 = await import("@earendil-works/p4/v1");
-	testing = await import("@earendil-works/p4/v1/testing");
-	worker = await import("@earendil-works/p4/v1/worker");
-	serverApi = await import("@earendil-works/p4/v1/server");
+	roam = await import("@earendil-works/pi-roam/v1");
+	testing = await import("@earendil-works/pi-roam/v1/testing");
+	worker = await import("@earendil-works/pi-roam/v1/worker");
+	serverApi = await import("@earendil-works/pi-roam/v1/server");
 	contract = await import("../contract.ts");
 } catch {
-	p4 = testing = worker = serverApi = contract = null;
+	roam = testing = worker = serverApi = contract = null;
 }
 
-if (p4 && testing && worker && serverApi && contract) {
+if (roam && testing && worker && serverApi && contract) {
 	// Bound as consts so the suite body keeps the names the tests were written with.
-	const { BACKGROUND_CONTEXT: context } = p4;
+	const { BACKGROUND_CONTEXT: context } = roam;
 	const { TEST_MODEL_PROVIDER, owner, testHarness, testServer } = testing;
 	const { fauxAssistantMessage, fauxText, fauxToolCall } = worker;
 	const { Things, makeThing } = serverApi;
@@ -157,7 +157,7 @@ if (p4 && testing && worker && serverApi && contract) {
 			assert.equal(answers.length, 1, `the usage tool answered once; results: ${JSON.stringify(h.results())}`);
 			assert.ok(!answers[0]!.isError, `the call succeeded: ${answers[0]!.text}`);
 			// The plan's structured-output facts (threshold 0.65, lineShown false, projectedOut 0, tokens null) are
-			// asserted through the text: p4 drops a model-issued call's structuredOutput before the model sees it
+			// asserted through the text: pi-roam drops a model-issued call's structuredOutput before the model sees it
 			// ("the model never sees structured output"), so the harness has no other observation channel — and the
 			// text carries the same numbers. Schema conformance of the structured output is the typecheck's job.
 			// No reading yet: the first ask's request hook published `undefined` (nothing committed to read), and the
@@ -283,5 +283,5 @@ if (p4 && testing && worker && serverApi && contract) {
 		});
 	});
 } else {
-	console.log("skipping the guidance harness tests: @earendil-works/p4 is not linked");
+	console.log("skipping the guidance harness tests: @earendil-works/pi-roam is not linked");
 }

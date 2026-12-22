@@ -1,6 +1,6 @@
-// The vendored pi-topic core, tested without p4: a fixture store in a tmpdir, the
+// The vendored pi-topic core, tested without pi-roam: a fixture store in a tmpdir, the
 // real BundleStore/listTopics/brokenTopics/searchTopics/loadConfigSync. node:test +
-// node:assert only — this suite runs on a clean checkout (no p4 link needed).
+// node:assert only — this suite runs on a clean checkout (no pi-roam link needed).
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

@@ -1,6 +1,6 @@
-// The kind's three tool names as pure string data, in one p4-free module: `guidance.ts` and its unit tests need the
-// names, but the modules that define the tools themselves import p4 at runtime (the contract's schema builders, the
-// tool definitions), so a shared home for the literals keeps the guidance builders and their tests p4-free.
+// The kind's three tool names as pure string data, in one pi-roam-free module: `guidance.ts` and its unit tests need the
+// names, but the modules that define the tools themselves import pi-roam at runtime (the contract's schema builders, the
+// tool definitions), so a shared home for the literals keeps the guidance builders and their tests pi-roam-free.
 // `marks.ts`, `prune.ts` and `contract.ts` re-export their name from here; the tools' own code imports it from there.
 
 /**

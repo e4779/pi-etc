@@ -1,5 +1,5 @@
 // The plugin's own words, as pure data: the pedagogy section's text and the gated usage line, adapted to the tools
-// the kind actually offers, plus the `context_usage` tool's text answer. No p4 imports at runtime (type-only at
+// the kind actually offers, plus the `context_usage` tool's text answer. No pi-roam imports at runtime (type-only at
 // most), so the unit tests over these run on a clean checkout, as `marks.ts`'s and `meter.ts`'s do. The base text
 // is the spec appendix draft (2026-12-20-context-control-meter-guidance-design.md), paragraph by paragraph: a
 // tool's paragraph is present only while its tool is offered, so an off switch is never mentioned.

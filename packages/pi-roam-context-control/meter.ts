@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { AssistantMessage, Cursor, HookApi, Message } from "@earendil-works/p4/v1/worker";
+import type { AssistantMessage, Cursor, HookApi, Message } from "@earendil-works/pi-roam/v1/worker";
 import { fmt } from "./fmt.ts";
 import { usageLine } from "./guidance.ts";
 import type { ConversationKey } from "./marks.ts";
@@ -32,7 +32,7 @@ const DEFAULT_RESERVE_TOKENS = 16_384;
 export const WARN_MARGIN_TOKENS = 65_536;
 
 /**
- * The threshold a thing reads until it writes one: the usage line appears at/above it. It lives here — the p4-free
+ * The threshold a thing reads until it writes one: the usage line appears at/above it. It lives here — the pi-roam-free
  * module the meter's own tests run against — and `contract.ts` re-exports it beside the threshold's schema.
  */
 export const DEFAULT_METER_THRESHOLD = 0.65;

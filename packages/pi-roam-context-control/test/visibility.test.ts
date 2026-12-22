@@ -1,4 +1,4 @@
-// Unit tests only: `visibility.ts` is pure data over plain numbers, so nothing here needs `@earendil-works/p4`
+// Unit tests only: `visibility.ts` is pure data over plain numbers, so nothing here needs `@earendil-works/pi-roam`
 // at runtime and the suite runs on a clean checkout, as `guidance.test.ts`'s and `meter.test.ts`'s do. The strings
 // pinned below are the spec's exact wording (the design doc's "The visibility line" and "The compaction guard"
 // sections); the only liberty is the rendered number — the spec's examples show "≈18k" where `fmt` renders

@@ -4,7 +4,7 @@
 // imports `@earendil-works/pi-ai` dynamically and skips itself when it is not linked, like the harness suites.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { AssistantMessage, Message, SystemMessage, ToolResultMessage, UserMessage } from "@earendil-works/p4/v1/worker";
+import type { AssistantMessage, Message, SystemMessage, ToolResultMessage, UserMessage } from "@earendil-works/pi-roam/v1/worker";
 import { estimateMessageTokens } from "../estimate.ts";
 
 /** A text assistant fixture, zero usage as the projection fixtures carry. */
@@ -95,7 +95,7 @@ it("counts a system message's text and tool sets", () => {
 	assert.equal(estimateMessageTokens(message), 34);
 });
 
-// The copy check: the installed runtime's own `estimateMessageTokens` (pi-ai re-exported through p4), pinned against
+// The copy check: the installed runtime's own `estimateMessageTokens` (pi-ai re-exported through pi-roam), pinned against
 // this package's copy on three fixtures. Imported dynamically so the file loads without the runtime linked, and the
 // case skips with a printed reason when it is not.
 let runtime: { estimateMessageTokens: (message: Message) => number } | null = null;

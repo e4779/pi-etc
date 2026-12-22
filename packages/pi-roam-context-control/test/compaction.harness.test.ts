@@ -1,36 +1,36 @@
-// The plugin-on-a-harness suite for the compaction contribution: it loads the real plugin through p4's test harness, so
-// it needs `@earendil-works/p4` at runtime (see the README's development note); on a clean checkout there is nothing to
-// resolve it against, so p4 is imported dynamically and the suite skips itself when p4 is absent. The type-only imports
-// are erased at runtime, so this file loads without p4 either way.
+// The plugin-on-a-harness suite for the compaction contribution: it loads the real plugin through pi-roam's test harness, so
+// it needs `@earendil-works/pi-roam` at runtime (see the README's development note); on a clean checkout there is nothing to
+// resolve it against, so pi-roam is imported dynamically and the suite skips itself when pi-roam is absent. The type-only imports
+// are erased at runtime, so this file loads without pi-roam either way.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { TestHarness, TestServer } from "@earendil-works/p4/v1/testing";
+import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { BACKGROUND_TOKENS, KEEP_RECENT_TOKENS, modelKey } from "../compaction.ts";
 import type { ContextToolsInput } from "../contract.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-let p4: typeof import("@earendil-works/p4/v1") | null = null;
-let testing: typeof import("@earendil-works/p4/v1/testing") | null = null;
-let worker: typeof import("@earendil-works/p4/v1/worker") | null = null;
-let serverApi: typeof import("@earendil-works/p4/v1/server") | null = null;
-let harnessApi: typeof import("@earendil-works/p4/v1/worker/harness") | null = null;
+let roam: typeof import("@earendil-works/pi-roam/v1") | null = null;
+let testing: typeof import("@earendil-works/pi-roam/v1/testing") | null = null;
+let worker: typeof import("@earendil-works/pi-roam/v1/worker") | null = null;
+let serverApi: typeof import("@earendil-works/pi-roam/v1/server") | null = null;
+let harnessApi: typeof import("@earendil-works/pi-roam/v1/worker/harness") | null = null;
 let contract: typeof import("../contract.ts") | null = null;
 try {
-	p4 = await import("@earendil-works/p4/v1");
-	testing = await import("@earendil-works/p4/v1/testing");
-	worker = await import("@earendil-works/p4/v1/worker");
-	serverApi = await import("@earendil-works/p4/v1/server");
-	harnessApi = await import("@earendil-works/p4/v1/worker/harness");
+	roam = await import("@earendil-works/pi-roam/v1");
+	testing = await import("@earendil-works/pi-roam/v1/testing");
+	worker = await import("@earendil-works/pi-roam/v1/worker");
+	serverApi = await import("@earendil-works/pi-roam/v1/server");
+	harnessApi = await import("@earendil-works/pi-roam/v1/worker/harness");
 	contract = await import("../contract.ts");
 } catch {
-	p4 = testing = worker = serverApi = harnessApi = contract = null;
+	roam = testing = worker = serverApi = harnessApi = contract = null;
 }
 
-if (p4 && testing && worker && serverApi && harnessApi && contract) {
+if (roam && testing && worker && serverApi && harnessApi && contract) {
 	// Bound as consts so the suite body keeps the names the tests were written with.
-	const { BACKGROUND_CONTEXT: context } = p4;
+	const { BACKGROUND_CONTEXT: context } = roam;
 	const { TEST_MODEL_PROVIDER, owner, testHarness, testServer } = testing;
 	const { Things, makeThing } = serverApi;
 	const { ContextToolsKind } = contract;
@@ -156,5 +156,5 @@ if (p4 && testing && worker && serverApi && harnessApi && contract) {
 		});
 	});
 } else {
-	console.log("skipping the compaction harness tests: @earendil-works/p4 is not linked");
+	console.log("skipping the compaction harness tests: @earendil-works/pi-roam is not linked");
 }

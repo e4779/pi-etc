@@ -22,8 +22,8 @@
 // so a module-level array would be a different object in the test's import (B1 verdict quirk 1).
 import os from "node:os";
 import path from "node:path";
-import { contribute, defineFacet, type RegistryValue } from "@earendil-works/p4/v1";
-import { INPUT_ENTRY, conversationKey, saidParts } from "@earendil-works/p4/v1/harness";
+import { contribute, defineFacet, type RegistryValue } from "@earendil-works/pi-roam/v1";
+import { INPUT_ENTRY, conversationKey, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import {
 	defineExtension,
 	GenerationTask,
@@ -36,9 +36,9 @@ import {
 	type HookApi,
 	type Message,
 	type PromptSection,
-} from "@earendil-works/p4/v1/worker";
-import { HarnessPlugins, SessionSettings } from "@earendil-works/p4/v1/worker/harness";
-import type { Context } from "@earendil-works/p4/v1";
+} from "@earendil-works/pi-roam/v1/worker";
+import { HarnessPlugins, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
+import type { Context } from "@earendil-works/pi-roam/v1";
 import { recordInjections } from "./vendor/continuity/counters.ts";
 import { currentSnapshot } from "./vendor/continuity/journal.ts";
 import type { JournalSnapshot } from "./vendor/continuity/types.ts";

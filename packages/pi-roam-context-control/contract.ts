@@ -13,10 +13,10 @@
 // keep their switches (their lists simply never held it), and version-5 holders read and are answered the switches
 // they know alone (`server.ts` maps them).
 
-import type { IdOf, InputOf } from "@earendil-works/p4/v1";
-import { bool, int, map, num, obj, opt } from "@earendil-works/p4/v1";
-import { switchSchemas, toolSwitches } from "@earendil-works/p4/v1/harness";
-// The defaults and bounds live in the p4-free modules and are imported here for the schemas below; the threshold's
+import type { IdOf, InputOf } from "@earendil-works/pi-roam/v1";
+import { bool, int, map, num, obj, opt } from "@earendil-works/pi-roam/v1";
+import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+// The defaults and bounds live in the pi-roam-free modules and are imported here for the schemas below; the threshold's
 // is re-exported (comment there), the compaction's importers take from `compaction.ts` itself.
 import { DEFAULT_KEEP_FRACTION, KEEP_FRACTION_MAX } from "./compaction.ts";
 import { DEFAULT_METER_THRESHOLD } from "./meter.ts";
@@ -59,12 +59,12 @@ export const ContextToolsKindV2 = ContextToolsKindV1.evolve(
 /** The meter fill threshold: a fraction of the context window, 0..1. */
 export const MeterThreshold = num({ min: 0, max: 1 });
 
-// The threshold's default lives in the p4-free `meter.ts` (the meter's own state starts from it); re-exported here
+// The threshold's default lives in the pi-roam-free `meter.ts` (the meter's own state starts from it); re-exported here
 // so importers of the contract keep finding it beside the schema.
 export { DEFAULT_METER_THRESHOLD };
 
-// The on-demand usage tool's name lives in the shared p4-free `tool-names.ts`; re-exported here so importers of the
-// contract keep finding it beside it (this module imports p4 at runtime; the name must not force that on them).
+// The on-demand usage tool's name lives in the shared pi-roam-free `tool-names.ts`; re-exported here so importers of the
+// contract keep finding it beside it (this module imports pi-roam at runtime; the name must not force that on them).
 export { CONTEXT_USAGE_TOOL } from "./tool-names.ts";
 
 /**

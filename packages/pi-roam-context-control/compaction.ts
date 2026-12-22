@@ -1,4 +1,4 @@
-import type { CompactionSettings } from "@earendil-works/p4/v1/worker";
+import type { CompactionSettings } from "@earendil-works/pi-roam/v1/worker";
 
 /** The fraction of the context window the reserve takes by default; the kind's default and the spec's number. */
 export const DEFAULT_KEEP_FRACTION = 0.05;
@@ -31,7 +31,7 @@ export function modelKey(provider: string, modelId: string): string {
  * The reserve for one request's model, decided in this order and no other: a listed `"provider/modelId"` key in
  * `overrides` wins verbatim (before any clamping); an unknown — absent, zero or negative — window falls back to
  * `DURABLE_RESERVE_TOKENS`, never a guess; otherwise `window * fraction`, clamped to `RESERVE_FLOOR` below and
- * `round(window * KEEP_FRACTION_MAX)` above. Pure arithmetic; no p4 at runtime.
+ * `round(window * KEEP_FRACTION_MAX)` above. Pure arithmetic; no pi-roam at runtime.
  */
 export function reserveTokens(input: {
 	provider?: string;
