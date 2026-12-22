@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, afterEach, beforeEach, describe, it } from "node:test";
 
+import type { PersonId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationId, EntryRecord } from "@earendil-works/pi-roam/v1/worker";
@@ -43,6 +44,23 @@ const BROKEN_TOPIC = `---
 ---
 
 Body text.
+`;
+
+/** The second fixture topic (precision v1, the steer case): the podman query never hits it and
+ *  the steer's query hits it — so a mid-run steer's own topic is never in the dedup ring and
+ *  nothing self-suppresses. */
+const ZFS_TOPIC = `---
+type: topic
+title: ZFS pool recovery
+description: How to recover a degraded zfs pool on the homelab.
+tags: [zfs, storage]
+triggers: ["zfs pool", "pool recovery"]
+depends: []
+---
+
+# Conclusion
+
+Use \`zpool status\` and \`zpool online\` to recover a degraded pool.
 `;
 
 /** The fixture plugin's manifest. Its name sorts BEFORE e4779.memory-door (plugin order is by
@@ -135,7 +153,7 @@ if (roam && testing && workerApi && door) {
 		__doorSeam?: DoorSeam;
 		__doorFixture?: { appended: number };
 	};
-	g.__doorProbe ??= { fires: 0, queries: [], injections: [], records: [] };
+	g.__doorProbe ??= { fires: 0, queries: [], injections: [], deduped: [], records: [] };
 	g.__doorFixture ??= { appended: 0 };
 	const probe = g.__doorProbe;
 
@@ -172,6 +190,7 @@ if (roam && testing && workerApi && door) {
 		await mkdir(join(store, "topics"), { recursive: true });
 		await mkdir(join(store, "meta"), { recursive: true });
 		await writeFile(join(store, "topics", "container-debug.md"), CONTAINER_TOPIC);
+		await writeFile(join(store, "topics", "zfs-recovery.md"), ZFS_TOPIC);
 		await writeFile(join(store, "topics", "broken.md"), BROKEN_TOPIC);
 		const git = (...args: string[]) =>
 			execFileSync("git", ["-c", "user.email=door@test", "-c", "user.name=door", ...args], {
@@ -199,6 +218,7 @@ if (roam && testing && workerApi && door) {
 		probe.fires = 0;
 		probe.queries.length = 0;
 		probe.injections.length = 0;
+		probe.deduped.length = 0;
 		probe.records.length = 0;
 		g.__doorFixture!.appended = 0;
 		// Hermetic by default: the fake fold, the no-op record; cases override what they need.
@@ -352,6 +372,68 @@ if (roam && testing && workerApi && door) {
 			assert.equal(probe.fires, 1, "the pull hook did not fire for the subagent entry");
 			assert.equal(probe.injections.length, 0, "a subagent-authored entry injected a block");
 			assert.deepEqual(probe.queries, [], "the subagent's text became the retrieval query");
+		});
+
+		it("(h) suppresses a topic re-injected within the last two turns (window dedup K=2)", async () => {
+			// Precision v1: a matching topic re-injected every turn nagged the session model. The
+			// first turn injects; the same query one turn later is inside the K=2 window — every
+			// hit slug dedupes, so the second turn injects nothing.
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			await h.ask("how do I debug podman pods", context);
+			assert.equal(probe.injections.length, 1, "the first turn did not inject");
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			await h.ask("how do I debug podman pods", context);
+			assert.equal(probe.injections.length, 1, "the second turn re-injected the deduped topic");
+			assert.ok(
+				(probe.deduped.at(-1)?.length ?? 0) > 0,
+				`the second turn deduped nothing: ${JSON.stringify(probe.deduped)}`,
+			);
+			assert.ok(
+				probe.deduped.at(-1)?.includes("container-debug"),
+				"the deduped slugs do not name the fixture topic",
+			);
+		});
+
+		it("(i) a mid-run steer computes against the ring without self-suppression", async () => {
+			// Review Focus 3: a newer input entry mid-run starts a fresh compute with the ring
+			// as-is — the steer's own topic was never injected, so nothing suppresses it. The ring
+			// is keyed by conversation and advanced once per input entry, never per request.
+			// Run 1: a tool round keeps it under way; the steer (a second person entry, a query
+			// hitting the OTHER fixture topic) is queued mid-run and placed at the postTools boundary.
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(ECHO_TOOL, { text: "x" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("done")], { stopReason: "stop" }),
+				fauxAssistantMessage([fauxText("done")], { stopReason: "stop" }),
+			]);
+			const harness = await h.harness(context);
+			const author: InputAuthor = { kind: "person", person: "p-door-steer" as unknown as PersonId, name: "Door" };
+			const id1 = await harness.submit(
+				undefined,
+				{ text: "how do I debug podman pods", requestId: uuidv7(), author },
+				context,
+			);
+			const id2 = await harness.submit(
+				undefined,
+				{ text: "how do I recover a zfs pool", requestId: uuidv7(), author, whenBusy: "steer" },
+				context,
+			);
+			const sub1 = await harness.durable.submission(id1, context);
+			assert.ok(sub1 !== undefined, "the first submission vanished");
+			await sub1.wait(context);
+			const sub2 = await harness.durable.submission(id2, context);
+			assert.ok(sub2 !== undefined, "the steer submission vanished");
+			await sub2.wait(context);
+			// The steer's entry triggered a fresh compute (a second query), not a re-emit of run 1's
+			// block — and its own topic (zfs, never injected) was not self-suppressed.
+			assert.ok(probe.queries.length >= 2, `the steer did not compute: ${JSON.stringify(probe.queries)}`);
+			assert.ok(
+				!(probe.deduped.at(-1) ?? []).includes("zfs-recovery"),
+				`the steer self-suppressed its own topic: ${JSON.stringify(probe.deduped)}`,
+			);
+			assert.ok(
+				probe.injections.some((text) => text.includes("ZFS pool recovery")),
+				"the steer's topic was not injected",
+			);
 		});
 
 		it("gateVerdict gates only a conversation with a named entry (e, unit)", () => {

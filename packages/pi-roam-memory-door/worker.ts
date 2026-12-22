@@ -43,7 +43,13 @@ import { recordInjections } from "./vendor/continuity/counters.ts";
 import { currentSnapshot } from "./vendor/continuity/journal.ts";
 import type { JournalSnapshot } from "./vendor/continuity/types.ts";
 import { buildContinuityBlock } from "./continuity-view.ts";
-import { buildInjectionMessage, senderKindOf } from "./inject-shape.ts";
+import {
+	buildInjectionMessage,
+	historyExclude,
+	pushInjectionHistory,
+	senderKindOf,
+	type InjectionHistoryEntry,
+} from "./inject-shape.ts";
 import { memoryDoorPlugin } from "./plugin.ts";
 import { buildTopicInjection } from "./topics-pull.ts";
 import { kbTools } from "./kb-tools.ts";
@@ -61,6 +67,8 @@ export interface DoorProbe {
 	queries: (string | undefined)[];
 	/** The injected block text, pushed on every request that emitted one. */
 	injections: string[];
+	/** The window-deduped slugs per COMPUTE (a cache miss), in order — parallel to `queries`. */
+	deduped: string[][];
 	/** The continuity ids passed to `record`, one entry per new input entry. */
 	records: string[][];
 }
@@ -74,7 +82,7 @@ export interface DoorSeam {
 }
 
 const g = globalThis as { __doorProbe?: DoorProbe; __doorSeam?: DoorSeam };
-g.__doorProbe ??= { fires: 0, queries: [], injections: [], records: [] };
+g.__doorProbe ??= { fires: 0, queries: [], injections: [], deduped: [], records: [] };
 
 /**
  * The store root, in ONE place (skeptic r4 W2): `PI_TOPICS_HOME` when set, else `~/kn`. A2
@@ -189,6 +197,11 @@ export function buildDoor(deps: DoorDeps): DoorParts {
 	// on every request of the run (request-only — the model must re-see it each request; a session-
 	// level set would starve follow-ups, skeptic r3). No echo suppression, no suppress param.
 	const pullCache = new Map<ConversationId, { entryId: EntryId; text: string | undefined }>();
+	// The window dedup ring (precision v1): per conversation, the newest DEDUP_WINDOW input
+	// entries' injected slugs — keyed by conversation and advanced once per INPUT ENTRY (a re-emit
+	// never touches it; a mid-run steer computes against the ring as-is, Review Focus 3). A restart
+	// loses the ring: worst case one extra injection (design doc).
+	const dedupHistory = new Map<ConversationId, InjectionHistoryEntry[]>();
 
 	const section: PromptSection = {
 		key: "continuity",
@@ -232,7 +245,18 @@ export function buildDoor(deps: DoorDeps): DoorParts {
 		const query = queryOf(entry);
 		deps.probe?.queries.push(query);
 		const { roster, docs, cfg } = await getRoster(deps.storeRoot(), deps.log);
-		const { text } = buildTopicInjection({ query: query ?? "", roster, docs, cfg });
+		const ring = dedupHistory.get(cid) ?? [];
+		const { text, slugs, deduped } = buildTopicInjection({
+			query: query ?? "",
+			roster,
+			docs,
+			cfg,
+			exclude: historyExclude(ring),
+		});
+		deps.probe?.deduped.push(deduped);
+		// The ring advances once per input entry — an entry that injected nothing still occupies a
+		// window slot (empty slugs), so the window expires on quiet turns, not on injection.
+		dedupHistory.set(cid, pushInjectionHistory(ring, String(entry.id), slugs));
 		pullCache.set(cid, { entryId: entry.id, text });
 		if (text === undefined) return undefined;
 		deps.probe?.injections.push(text);

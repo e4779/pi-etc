@@ -22,6 +22,9 @@ export interface TopicInjectionOpts {
 	 */
 	docs: ReadonlyMap<string, TopicDoc>;
 	cfg: Config;
+	/** Slugs injected within the dedup window (precision v1) — dropped BEFORE assembly, so the
+	 *  block contains only kept topics. Undefined = no dedup (the pre-v1 behavior). */
+	exclude?: ReadonlySet<string>;
 }
 
 export interface TopicInjection {
@@ -29,11 +32,13 @@ export interface TopicInjection {
 	text: string | undefined;
 	/** The slugs whose pointers entered the block (assemblePointer's `included`). */
 	slugs: string[];
+	/** The hit slugs dropped by `exclude`, in hit order (the injection log's `deduped`). */
+	deduped: string[];
 }
 
 export function buildTopicInjection(opts: TopicInjectionOpts): TopicInjection {
 	const query = sanitizeQuery(opts.query);
-	if (query === "" || opts.roster.length === 0) return { text: undefined, slugs: [] };
+	if (query === "" || opts.roster.length === 0) return { text: undefined, slugs: [], deduped: [] };
 	const outcome = searchTopics(query, opts.roster, {
 		threshold: opts.cfg.matchThreshold,
 		topK: opts.cfg.topK,
@@ -42,18 +47,31 @@ export function buildTopicInjection(opts: TopicInjectionOpts): TopicInjection {
 		recencyWindowDays: opts.cfg.recencyWindowDays,
 		structuralGate: true,
 	});
-	if (outcome.hits.length === 0) return { text: undefined, slugs: [] };
+	if (outcome.hits.length === 0) return { text: undefined, slugs: [], deduped: [] };
+	// Window dedup (precision v1): excluded slugs drop BEFORE assemblePointer, so the assembled
+	// text carries only kept topics; `deduped` lists what the window suppressed, in hit order.
+	const exclude = opts.exclude;
+	const kept = exclude === undefined ? outcome.hits : outcome.hits.filter((hit) => !exclude.has(hit.slug));
+	const deduped =
+		exclude === undefined
+			? []
+			: outcome.hits.filter((hit) => exclude.has(hit.slug)).map((hit) => hit.slug);
+	if (kept.length === 0) return { text: undefined, slugs: [], deduped };
 	// Hits whose doc was not retained cannot be digested — skip them rather than throw (the
 	// roster and docs are built together in B5, so this is defensive, not a live path).
-	const entries: DigestInput[] = outcome.hits
+	const entries: DigestInput[] = kept
 		.filter((hit) => opts.docs.has(hit.slug))
 		.map((hit) => ({ slug: hit.slug, doc: opts.docs.get(hit.slug) as TopicDoc, hit }));
-	if (entries.length === 0) return { text: undefined, slugs: [] };
+	if (entries.length === 0) return { text: undefined, slugs: [], deduped };
 	const result = assemblePointer(entries, {
 		perTopicBudget: opts.cfg.perTopicBudget,
 		totalBudget: opts.cfg.totalBudget,
 	});
 	// Framed door-side (precision v1): the vendor's Chinese header is stripped and the plugin's
 	// framing line leads — the empty case stays undefined, never a framed empty block.
-	return { text: result.text === "" ? undefined : frameInjection(result.text), slugs: result.included };
+	return {
+		text: result.text === "" ? undefined : frameInjection(result.text),
+		slugs: result.included,
+		deduped,
+	};
 }

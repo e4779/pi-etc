@@ -117,6 +117,45 @@ describe("buildTopicInjection", () => {
 		assert.deepEqual(a.slugs, b.slugs);
 	});
 
+	it("drops excluded (window-deduped) hit slugs before assembly", () => {
+		const roster = [
+			rt("rich", "Podman containers", { description: "debugging pods", triggers: ["podman pods"] }),
+			rt("other", "Other pods", { description: "more podman pods", triggers: ["podman pods"] }),
+		];
+		const docs = new Map([
+			["rich", doc("Podman containers", "debugging pods", "")],
+			["other", doc("Other pods", "more podman pods", "")],
+		]);
+		const { text, slugs, deduped } = buildTopicInjection({
+			query: "podman pods",
+			roster,
+			docs,
+			cfg,
+			exclude: new Set(["rich"]),
+		});
+		assert.ok(text !== undefined, "the kept topic did not inject");
+		assert.ok(!text.includes("Podman containers"), "the excluded topic's pointer is in the block");
+		assert.ok(text.includes("Other pods"), "the kept topic's pointer is missing");
+		assert.ok(!slugs.includes("rich"), "the excluded slug is in the result");
+		assert.ok(slugs.includes("other"), "the kept slug is missing from the result");
+		assert.deepEqual(deduped, ["rich"], "the deduped slugs are not listed");
+	});
+
+	it("without exclude the behavior is unchanged (deduped empty)", () => {
+		const roster = [
+			rt("rich", "Podman containers", { description: "debugging pods", triggers: ["podman pods"] }),
+			rt("other", "Other pods", { description: "more podman pods", triggers: ["podman pods"] }),
+		];
+		const docs = new Map([
+			["rich", doc("Podman containers", "debugging pods", "")],
+			["other", doc("Other pods", "more podman pods", "")],
+		]);
+		const { text, slugs, deduped } = buildTopicInjection({ query: "podman pods", roster, docs, cfg });
+		assert.ok(text !== undefined);
+		assert.ok(slugs.includes("rich") && slugs.includes("other"), "a hit went missing without exclude");
+		assert.deepEqual(deduped, []);
+	});
+
 	it("falls back to the conclusion when the description is empty", () => {
 		const roster = [rt("conc", "Podman containers", { triggers: ["podman pods"] })];
 		const docs = new Map([

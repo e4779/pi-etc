@@ -89,3 +89,36 @@ export function buildInjectionMessage(text: string): Message {
 		timestamp: Date.now(),
 	};
 }
+
+/** One input entry's injection record: the entry the door computed for, and the slugs it put in
+ *  front of the model. The ring is the worker's per-conversation history (keyed by conversation,
+ *  advanced once per input entry — a mid-run steer starts a fresh compute against it as-is).
+ *  `entryId` is the entry's id as a string (the worker's `EntryId` is a branded number; the ring
+ *  is pure data, no platform types ride it). */
+export interface InjectionHistoryEntry {
+	readonly entryId: string;
+	readonly slugs: readonly string[];
+}
+
+/** The sliding window's size (design doc: K=2, a door constant in v1 — not config). Two quiet
+ *  turns expire a slug: a useful topic returns, the skeptic's session-lifetime-set starvation
+ *  objection does not apply (skeptic r3, 2026-12-21). */
+export const DEDUP_WINDOW = 2;
+
+/** Append one entry to the ring, keeping the newest `DEDUP_WINDOW` — a pure append (the caller
+ *  owns the map slot; a restart loses the window, worst case one extra injection). */
+export function pushInjectionHistory(
+	history: readonly InjectionHistoryEntry[],
+	entryId: string,
+	slugs: readonly string[],
+): InjectionHistoryEntry[] {
+	const next = [...history, { entryId, slugs }];
+	return next.length <= DEDUP_WINDOW ? next : next.slice(next.length - DEDUP_WINDOW);
+}
+
+/** The union of the ring's slugs — what `buildTopicInjection` must not re-inject this turn. */
+export function historyExclude(history: readonly InjectionHistoryEntry[]): Set<string> {
+	const exclude = new Set<string>();
+	for (const entry of history) for (const slug of entry.slugs) exclude.add(slug);
+	return exclude;
+}
