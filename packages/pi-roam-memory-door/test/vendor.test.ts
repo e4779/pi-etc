@@ -10,6 +10,7 @@ import { after, before, describe, it } from "node:test";
 import { BundleStore } from "../vendor/store.ts";
 import { CONFIG_DEFAULTS, loadConfigSync } from "../vendor/config.ts";
 import { searchTopics, type RetrievableTopic } from "../vendor/retrieval.ts";
+import { parseYaml } from "../vendor/yaml.ts";
 
 const RICH = `---
 type: topic
@@ -38,6 +39,28 @@ const BROKEN = `---
 ---
 
 Body text.
+`;
+
+// Block-style frontmatter exercising every documented block feature — the
+// regression baseline for the flow-collection fix (must parse byte-identically).
+const BLOCK = `type: topic
+title: Block style
+tags: [podman, containers]
+generated:
+  by: "agent"
+  at: "2026-11-12T02:45:00Z"
+depends: []
+open_questions: []
+sources:
+  - resource: "sessions/01a1cbb1"
+    title: "unsloth"
+  - "id-token: write"
+  - nested:
+      - x
+      - y
+count: 3
+flag: true
+missing: null
 `;
 
 let root: string;
@@ -110,5 +133,78 @@ describe("vendored pi-topic core", () => {
 		assert.equal(cfg.includeSubagents, false);
 		assert.equal(cfg.injectMode, "pointer");
 		assert.equal(cfg.autoInject, true);
+	});
+});
+
+// Flow-style frontmatter: flow mappings and flow sequences wherever values and
+// sequence items appear. Before the fix, `- { k: v }` items silently misparsed
+// (garbage-keyed map) and nested flow became a plain string.
+describe("vendored yaml.ts flow style", () => {
+	it("parses flow mappings as sequence items (list of maps)", () => {
+		const fm = parseYaml(`type: topic
+title: t
+sources:
+  - { resource: "x", title: "y" }
+  - { resource: "z" }
+`);
+		assert.deepEqual(fm.sources, [{ resource: "x", title: "y" }, { resource: "z" }]);
+	});
+
+	it("parses flow sequences as lists of strings, quoted ones intact", () => {
+		const fm = parseYaml('type: topic\ntags: [a, b]\nquoted: ["x: y", "p,q"]\n');
+		assert.deepEqual(fm.tags, ["a", "b"]);
+		assert.deepEqual(fm.quoted, ["x: y", "p,q"]);
+	});
+
+	it("parses nested flow collections recursively", () => {
+		const fm = parseYaml("type: topic\nitems: [{a: 1, b: [2, 3]}, {c: {d: e}}]\nmatrix:\n  - [1, 2]\n  - [3, 4]\n");
+		assert.deepEqual(fm.items, [{ a: 1, b: [2, 3] }, { c: { d: "e" } }]);
+		assert.deepEqual(fm.matrix, [[1, 2], [3, 4]]);
+	});
+
+	it("keeps quoted strings with colons and braces intact inside flow", () => {
+		const fm = parseYaml(`type: topic
+note: {text: "a: b", single: 'c: d', weird: "x]y"}
+sources:
+  - { title: "id-token: write", resource: "r" }
+`);
+		assert.deepEqual(fm.note, { text: "a: b", single: "c: d", weird: "x]y" });
+		assert.deepEqual(fm.sources, [{ title: "id-token: write", resource: "r" }]);
+	});
+
+	it("handles escaped quotes inside flow strings", () => {
+		const fm = parseYaml('type: topic\nq: ["say \\"hi\\"", b]\n');
+		assert.deepEqual(fm.q, ['say "hi"', "b"]);
+	});
+
+	it("parses empty flow collections", () => {
+		const fm = parseYaml("type: topic\nempty_list: []\nempty_map: {}\n");
+		assert.deepEqual(fm.empty_list, []);
+		assert.deepEqual(fm.empty_map, {});
+	});
+
+	it("block-style parsing is unchanged by the flow fix (regression)", () => {
+		const fm = parseYaml(BLOCK);
+		assert.deepEqual(fm, {
+			type: "topic",
+			title: "Block style",
+			tags: ["podman", "containers"],
+			generated: { by: "agent", at: "2026-11-12T02:45:00Z" },
+			depends: [],
+			open_questions: [],
+			sources: [
+				{ resource: "sessions/01a1cbb1", title: "unsloth" },
+				"id-token: write",
+				{ nested: ["x", "y"] },
+			],
+			count: 3,
+			flag: true,
+			missing: null,
+		});
+	});
+
+	it("unbalanced flow text keeps the lenient scalar fallback", () => {
+		const fm = parseYaml("type: topic\ntag: [a, b\n");
+		assert.equal(fm.tag, "[a, b");
 	});
 });

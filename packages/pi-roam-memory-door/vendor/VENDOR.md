@@ -22,6 +22,24 @@ files). No other byte differs — verified by `diff` against the pinned checkout
 at copy time. Re-sync policy: re-apply the same mechanical extension fix after
 any upstream re-sync (security fixes only, per the README).
 
+## Deviation: flow-collection parsing in yaml.ts (functional, local)
+
+`vendor/yaml.ts` no longer matches upstream 87cae58 in one functional way: flow mappings and
+flow sequences now parse recursively wherever values and sequence items appear —
+`- { resource: "x", title: "y" }`, `items: [{a: 1, b: [2, 3]}]`, `- [1, 2]` — with
+quote- and escape-aware splitting inside flow (`splitInlineItems`), a new `isBalancedFlow`
+bracket matcher, and a new recursive `parseFlowValue` replacing `parseInlineMap`. Upstream
+handles only flat inline collections as map values; a flow map as a sequence item silently
+misparsed there (garbage-keyed map), nested flow degraded to a plain string.
+
+Why the deviation, beyond the security-fixes-only re-sync policy: the store this plugin reads
+carried 11 legacy topics with flow-style `sources:` frontmatter. The data was repaired to block
+style (kn@ed3d5389), but the trap is in the parser, not the data — any topic written with flow
+style in future would still silently misparse. The fix is additive: block-style parsing is
+unchanged (regression-tested in test/vendor.test.ts), and unbalanced/malformed flow text keeps
+the old lenient scalar fallback. Re-sync note: when re-syncing yaml.ts from upstream,
+re-apply this deviation; the "vendored yaml.ts flow style" tests are its specification.
+
 ## Continuity closure (7 files) — vendored for the plugin build + node
 
 `vendor/continuity/{types,config,journal,notes,migrate,counters,inject}.ts`, copied from

@@ -2,8 +2,9 @@
  * Minimal YAML subset for OKF frontmatter — parse and serialize, zero deps.
  *
  * Scope is deliberately narrow: exactly what OKF v0.2 frontmatter needs and
- * nothing more. Maps (nested), block sequences, inline sequences `[a, b]`,
- * inline maps `{by: x, at: y}`, plain/quoted scalars, numbers, booleans, null.
+ * nothing more. Maps (nested), block sequences, flow sequences `[a, b]` and
+ * flow maps `{by: x, at: y}` — parsed recursively wherever values and sequence
+ * items appear — plain/quoted scalars, numbers, booleans, null.
  * Comments: full-line only (trailing comments are unsafe — URLs may contain `#`).
  * Block scalars (`|`, `>`) are NOT supported; never emitted by this plugin.
  *
@@ -59,15 +60,32 @@ function scalar(raw: string): unknown {
 }
 
 function splitInlineItems(s: string): string[] {
-	// Split on commas not inside quotes or nested brackets.
+	// Split on commas not inside quotes or nested brackets. Quote semantics mirror
+	// unquote(): inside double quotes a backslash escapes the next character,
+	// inside single quotes '' is a literal '.
 	const items: string[] = []
 	let depth = 0
 	let quote: string | undefined
 	let cur = ""
-	for (const ch of s) {
+	for (let i = 0; i < s.length; i += 1) {
+		const ch = s[i]
 		if (quote !== undefined) {
 			cur += ch
-			if (ch === quote) quote = undefined
+			if (quote === '"' && ch === "\\") {
+				if (i + 1 < s.length) {
+					cur += s[i + 1]
+					i += 1
+				}
+				continue
+			}
+			if (ch === quote) {
+				if (quote === "'" && s[i + 1] === "'") {
+					cur += s[i + 1]
+					i += 1
+					continue
+				}
+				quote = undefined
+			}
 			continue
 		}
 		if (ch === '"' || ch === "'") {
@@ -108,7 +126,7 @@ function parseBlock(lines: Line[], start: number, indent: number): { value: unkn
 	return parseBlockMap(lines, start, indent)
 }
 
-/** Parse a sequence starting at `start`; items are scalars, nested blocks, or inline-key maps. */
+/** Parse a sequence starting at `start`; items are scalars, flow collections, nested blocks, or inline-key maps. */
 function parseBlockArray(lines: Line[], start: number, indent: number): { value: unknown[]; next: number } {
 	const arr: unknown[] = []
 	let i = start
@@ -134,6 +152,12 @@ function parseBlockArray(lines: Line[], start: number, indent: number): { value:
 			i += 1
 			continue
 		}
+		if (isBalancedFlow(raw)) {
+			// Flow collection as the whole item: `- { resource: "x" }`, `- [1, 2]`.
+			arr.push(parseFlowValue(raw))
+			i += 1
+			continue
+		}
 		if (raw.includes(": ") || raw.endsWith(":")) {
 			// Map item: first key inline after "- ", continuation keys at indent+2.
 			const item: Record<string, unknown> = {}
@@ -147,13 +171,8 @@ function parseBlockArray(lines: Line[], start: number, indent: number): { value:
 				} else {
 					item[key] = null
 				}
-			} else if (value.startsWith("[") && value.endsWith("]")) {
-				const inner = value.slice(1, -1).trim()
-				item[key] = inner === "" ? [] : splitInlineItems(inner).map((x) => scalar(x))
-			} else if (value.startsWith("{") && value.endsWith("}")) {
-				item[key] = parseInlineMap(value)
 			} else {
-				item[key] = scalar(value)
+				item[key] = parseFlowValue(value)
 			}
 			while (i < lines.length && lines[i].indent === indent + 2 && !lines[i].text.startsWith("- ")) {
 				const consumed = parseMapEntryInto(item, lines, i)
@@ -168,16 +187,74 @@ function parseBlockArray(lines: Line[], start: number, indent: number): { value:
 	return { value: arr, next: i }
 }
 
-function parseInlineMap(value: string): Record<string, unknown> {
-	const inner = value.slice(1, -1).trim()
-	const item: Record<string, unknown> = {}
-	if (inner !== "") {
-		for (const pair of splitInlineItems(inner)) {
-			const kv = splitKeyValue(pair, 0)
-			item[kv.key] = scalar(kv.value)
+/**
+ * True when s (trimmed) is a balanced flow collection: the opening bracket's
+ * matching close is the last character. Quote- and escape-aware, bracket-kind
+ * matching included. Unbalanced text is NOT a flow collection here — callers
+ * keep the lenient scalar fallback, exactly as before flow support.
+ */
+function isBalancedFlow(s: string): boolean {
+	if (s.length < 2) return false
+	const open = s[0]
+	if (open !== "[" && open !== "{") return false
+	const stack: string[] = []
+	let quote: string | undefined
+	for (let i = 0; i < s.length; i += 1) {
+		const ch = s[i]
+		if (quote !== undefined) {
+			if (quote === '"' && ch === "\\") {
+				i += 1
+				continue
+			}
+			if (ch === quote) {
+				if (quote === "'" && s[i + 1] === "'") {
+					i += 1
+					continue
+				}
+				quote = undefined
+			}
+			continue
+		}
+		if (ch === '"' || ch === "'") {
+			quote = ch
+			continue
+		}
+		if (ch === "[" || ch === "{") {
+			stack.push(ch)
+			continue
+		}
+		if (ch === "]" || ch === "}") {
+			if (stack.pop() !== (ch === "]" ? "[" : "{")) return false
+			if (stack.length === 0) return i === s.length - 1
 		}
 	}
-	return item
+	return false
+}
+
+/**
+ * Parse one flow-style value: a flow sequence `[a, b]`, a flow map `{k: v, ...}`
+ * (both recursive — arbitrary nesting, quoted scalars with colons/commas/braces
+ * and minimal escapes inside), or a plain/quoted scalar. Text that is not a
+ * balanced flow collection falls through to `scalar`, preserving the old
+ * lenient behavior for malformed input.
+ */
+function parseFlowValue(raw: string): unknown {
+	const s = raw.trim()
+	if (isBalancedFlow(s)) {
+		const inner = s.slice(1, -1).trim()
+		if (s.startsWith("[")) {
+			return inner === "" ? [] : splitInlineItems(inner).map((x) => parseFlowValue(x))
+		}
+		const item: Record<string, unknown> = {}
+		if (inner !== "") {
+			for (const pair of splitInlineItems(inner)) {
+				const kv = splitKeyValue(pair, 0)
+				item[kv.key] = parseFlowValue(kv.value)
+			}
+		}
+		return item
+	}
+	return scalar(s)
 }
 
 /** Parse one `key: value` line into `obj`; returns the next line index. */
@@ -192,16 +269,7 @@ function parseMapEntryInto(obj: Record<string, unknown>, lines: Line[], i: numbe
 		obj[key] = null
 		return i + 1
 	}
-	if (value.startsWith("[") && value.endsWith("]")) {
-		const inner = value.slice(1, -1).trim()
-		obj[key] = inner === "" ? [] : splitInlineItems(inner).map((x) => scalar(x))
-		return i + 1
-	}
-	if (value.startsWith("{") && value.endsWith("}")) {
-		obj[key] = parseInlineMap(value)
-		return i + 1
-	}
-	obj[key] = scalar(value)
+	obj[key] = parseFlowValue(value)
 	return i + 1
 }
 
