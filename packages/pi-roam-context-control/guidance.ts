@@ -17,7 +17,7 @@ export function usageLine(reading: MeterReading, threshold: number): string | un
 	const fraction = reading.tokens / reading.contextWindow;
 	if (fraction < threshold) return undefined;
 	const percent = (fraction * 100).toFixed(1);
-	return `[context-control] usage at ${percent}% of the window (${fmt(reading.tokens)} / ${fmt(reading.contextWindow)} tokens): consider mark on dead zones now, or prune at the next boundary; call context_usage for exact numbers.`;
+	return `[context-control] ${percent}% full (${fmt(reading.tokens)} / ${fmt(reading.contextWindow)}). Not a deadline — keep working. Reword settled spans, mark dead zones, prune at a boundary you name. context_usage: exact numbers.`;
 }
 
 /**
@@ -80,11 +80,13 @@ export function pedagogyText(toolNames: readonly string[]): string | undefined {
 	if (hasMark || hasPrune) {
 		lines.push(
 			hasReword
-				? "- When the usage line appears, act: mark dead zones now, reword settled stretches, prune at the " +
-					"next boundary. When in doubt, don't cut; when you need lost ground, search the transcript for it " +
-					"— it is intact."
-				: "- When the usage line appears, act: mark dead zones now, prune at the next boundary. When in " +
-					"doubt, don't cut; when you need lost ground, search the transcript for it — it is intact.",
+				? "- Usage line up? Do not hurry. Not a deadline — never cram your work into fewer calls. " +
+					"Re-orient: what now, what settled, what dead? Reword settled spans, mark dead zones — safe " +
+					"mid-task. Prune at a boundary you name, not a rushed one. In doubt, don't cut. Lost ground? " +
+					"Search the transcript — it stays."
+				: "- Usage line up? Do not hurry. Not a deadline — never cram your work into fewer calls. " +
+					"Re-orient: what now, what dead? Mark dead zones — safe mid-task. Prune at a boundary you " +
+					"name, not a rushed one. In doubt, don't cut. Lost ground? Search the transcript — it stays.",
 		);
 	}
 	return lines.join("\n");

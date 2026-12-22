@@ -184,7 +184,7 @@ it("appends the advisory and the warning when both fire, the advisory first", as
 	const advisory = result.messages[result.messages.length - 2] as {
 		content: { type: string; text: string }[];
 	};
-	assert.ok(advisory.content[0].text.includes("usage at"), `the advisory leads: ${advisory.content[0].text}`);
+	assert.ok(advisory.content[0].text.includes("% full"), `the advisory leads: ${advisory.content[0].text}`);
 });
 
 it("suppresses the warning when the conversation disables compaction", async () => {

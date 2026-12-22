@@ -36,7 +36,7 @@ it("teaches the plugin, adapted to the tools offered", () => {
 	const usageOnly = pedagogyText([CONTEXT_USAGE_TOOL])!;
 	assert.ok(usageOnly.includes("context_usage"));
 	assert.ok(!usageOnly.includes("projects marked entries") && !usageOnly.includes("hands the run"));
-	assert.ok(!usageOnly.includes("When the usage line appears, act"), "the closing line needs mark or prune");
+	assert.ok(!usageOnly.includes("Usage line up?"), "the closing line needs mark or prune");
 });
 
 it("teaches the inspect loop and the measure-don't-predict rule", () => {
@@ -63,14 +63,14 @@ it("teaches the inspect loop and the measure-don't-predict rule", () => {
 	assert.ok(!all.includes("reword"), `inspect does not name reword while it is off: ${all}`);
 });
 
-it("the reword paragraph appears only while the tool is offered, and the act-now line names it", () => {
+it("the reword paragraph appears only while the tool is offered, and the closing line names it", () => {
 	const without = pedagogyText([CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL])!;
 	assert.ok(!without.includes("`reword`"), without);
 	// `with` is a reserved word in strict mode: the plan's test named it so, renamed here, assertions unchanged.
 	const withReword = pedagogyText([CONTEXT_USAGE_TOOL, MARK_TOOL, REWORD_TOOL, PRUNE_TOOL])!;
 	assert.ok(withReword.includes("`reword`"), withReword);
 	assert.ok(
-		withReword.includes("mark dead zones now, reword settled stretches, prune at the next boundary"),
+		withReword.includes("Reword settled spans, mark dead zones"),
 		withReword,
 	);
 });
