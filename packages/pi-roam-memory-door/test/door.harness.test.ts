@@ -8,7 +8,7 @@
 //   node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test test/door.harness.test.ts
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -214,12 +214,31 @@ if (roam && testing && workerApi && door) {
 		if (fixtureRoot !== undefined) await rm(fixtureRoot, { recursive: true, force: true });
 	});
 
+	/** Waits for the fire-and-forget log append to land (the hook never awaits it): polls the JSONL
+	 *  until `count` lines are there, or the bound expires (returns what it last saw). */
+	async function logLines(file: string, count: number): Promise<string[]> {
+		let lines: string[] = [];
+		for (let attempt = 0; attempt < 50; attempt++) {
+			try {
+				const raw = await readFile(file, "utf8");
+				lines = raw.split("\n").filter((l: string) => l !== "");
+				if (lines.length >= count) return lines;
+			} catch {
+				// The file does not exist yet — the append has not landed.
+			}
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		return lines;
+	}
+
 	beforeEach(async () => {
 		probe.fires = 0;
 		probe.queries.length = 0;
 		probe.injections.length = 0;
 		probe.deduped.length = 0;
 		probe.records.length = 0;
+		// The injection log is per-test: the store is shared, so start each case without one.
+		await rm(join(store, "meta", "door-injections.jsonl"), { force: true });
 		g.__doorFixture!.appended = 0;
 		// Hermetic by default: the fake fold, the no-op record; cases override what they need.
 		g.__doorSeam = { snapshot: fakeSnapshot, record: noRecord };
@@ -434,6 +453,48 @@ if (roam && testing && workerApi && door) {
 				probe.injections.some((text) => text.includes("ZFS pool recovery")),
 				"the steer's topic was not injected",
 			);
+		});
+
+		it("(j) logs one record per person entry, none for a subagent entry", async () => {
+			// Precision v1: the injection log is the tuning evidence for the threshold — one record
+			// per person-gated input entry (injected/deduped matching the probe), none for a subagent.
+			const logFile = join(store, "meta", "door-injections.jsonl");
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			await h.ask("how do I debug podman pods", context);
+			let lines = await logLines(logFile, 1);
+			assert.equal(lines.length, 1, `expected one log record, got ${lines.length}`);
+			const first = JSON.parse(lines[0]);
+			assert.equal(first.injected, true, "the record does not say injected");
+			assert.deepEqual(first.deduped, probe.deduped[0] ?? [], "the record's deduped does not match the probe");
+			assert.ok(first.querySample.includes("podman"), "the record's query sample lost the query");
+			assert.ok(first.hits.length > 0, "the record carries no hits");
+			// The second turn dedupes the topic: its record says injected false and lists the deduped.
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			await h.ask("how do I debug podman pods", context);
+			lines = await logLines(logFile, 2);
+			assert.equal(lines.length, 2, `expected two log records, got ${lines.length}`);
+			const second = JSON.parse(lines[1]);
+			assert.equal(second.injected, false, "the deduped turn's record says injected");
+			assert.deepEqual(second.deduped, probe.deduped[1], "the record's deduped does not match the probe");
+			assert.ok(second.deduped.length > 0, "the second record deduped nothing");
+			// A subagent entry appends nothing — the person gate is above the log.
+			const harness = await h.harness(context);
+			const author: InputAuthor = {
+				kind: "subagent",
+				conversation: "conv-door-report" as unknown as ConversationKey,
+				name: "worker",
+				outcome: "answered",
+			};
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			const id = await harness.submit(
+				undefined,
+				{ text: "how do I debug podman pods", requestId: uuidv7(), author },
+				context,
+			);
+			const sub = await harness.durable.submission(id, context);
+			assert.ok(sub !== undefined, "the subagent submission vanished");
+			await sub.wait(context);
+			assert.equal((await logLines(logFile, 3)).length, 2, "the subagent entry logged a record");
 		});
 
 		it("gateVerdict gates only a conversation with a named entry (e, unit)", () => {

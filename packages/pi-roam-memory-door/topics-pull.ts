@@ -8,7 +8,7 @@ import { frameInjection } from "./inject-shape.ts";
 import type { Config } from "./vendor/config.ts";
 import { type DigestInput, assemblePointer } from "./vendor/digest.ts";
 import type { TopicDoc } from "./vendor/okf.ts";
-import { type RetrievableTopic, sanitizeQuery, searchTopics } from "./vendor/retrieval.ts";
+import { type RetrievableTopic, type SearchHit, sanitizeQuery, searchTopics } from "./vendor/retrieval.ts";
 
 export interface TopicInjectionOpts {
 	/** The raw user query — B5 extracts it from the newest committed input entry via saidParts. */
@@ -34,6 +34,12 @@ export interface TopicInjection {
 	slugs: string[];
 	/** The hit slugs dropped by `exclude`, in hit order (the injection log's `deduped`). */
 	deduped: string[];
+	/** The retrieval detail for the injection log (precision v1): the RAW hits (pre-dedup — the
+	 *  tuning evidence is what retrieval found) and the near-misses, plus the roster size.
+	 *  Present whenever a search ran; an empty query/roster skips the search and carries none. */
+	detail?: { hits: SearchHit[]; nearMisses: SearchHit[]; rosterSize: number };
+	/** assemblePointer's token estimate of the assembled block — the log's `usedTokens`. */
+	usedTokens?: number;
 }
 
 export function buildTopicInjection(opts: TopicInjectionOpts): TopicInjection {
@@ -47,7 +53,10 @@ export function buildTopicInjection(opts: TopicInjectionOpts): TopicInjection {
 		recencyWindowDays: opts.cfg.recencyWindowDays,
 		structuralGate: true,
 	});
-	if (outcome.hits.length === 0) return { text: undefined, slugs: [], deduped: [] };
+	// The log's retrieval detail rides every outcome that ran a search — hits and near-misses are
+	// the tuning evidence, and a zero-hit decision is exactly the evidence the threshold needs.
+	const detail = { hits: outcome.hits, nearMisses: outcome.nearMisses, rosterSize: outcome.rosterSize };
+	if (outcome.hits.length === 0) return { text: undefined, slugs: [], deduped: [], detail };
 	// Window dedup (precision v1): excluded slugs drop BEFORE assemblePointer, so the assembled
 	// text carries only kept topics; `deduped` lists what the window suppressed, in hit order.
 	const exclude = opts.exclude;
@@ -56,13 +65,13 @@ export function buildTopicInjection(opts: TopicInjectionOpts): TopicInjection {
 		exclude === undefined
 			? []
 			: outcome.hits.filter((hit) => exclude.has(hit.slug)).map((hit) => hit.slug);
-	if (kept.length === 0) return { text: undefined, slugs: [], deduped };
+	if (kept.length === 0) return { text: undefined, slugs: [], deduped, detail };
 	// Hits whose doc was not retained cannot be digested — skip them rather than throw (the
 	// roster and docs are built together in B5, so this is defensive, not a live path).
 	const entries: DigestInput[] = kept
 		.filter((hit) => opts.docs.has(hit.slug))
 		.map((hit) => ({ slug: hit.slug, doc: opts.docs.get(hit.slug) as TopicDoc, hit }));
-	if (entries.length === 0) return { text: undefined, slugs: [], deduped };
+	if (entries.length === 0) return { text: undefined, slugs: [], deduped, detail };
 	const result = assemblePointer(entries, {
 		perTopicBudget: opts.cfg.perTopicBudget,
 		totalBudget: opts.cfg.totalBudget,
@@ -73,5 +82,7 @@ export function buildTopicInjection(opts: TopicInjectionOpts): TopicInjection {
 		text: result.text === "" ? undefined : frameInjection(result.text),
 		slugs: result.included,
 		deduped,
+		detail,
+		usedTokens: result.usedTokens,
 	};
 }

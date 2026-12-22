@@ -43,6 +43,7 @@ import { recordInjections } from "./vendor/continuity/counters.ts";
 import { currentSnapshot } from "./vendor/continuity/journal.ts";
 import type { JournalSnapshot } from "./vendor/continuity/types.ts";
 import { buildContinuityBlock } from "./continuity-view.ts";
+import { appendInjectionLog, buildInjectionRecord, type InjectionRecord } from "./injection-log.ts";
 import {
 	buildInjectionMessage,
 	historyExclude,
@@ -171,6 +172,8 @@ export interface DoorDeps {
 	readonly gated: (conversationId: ConversationId) => boolean;
 	readonly snapshot: () => Promise<JournalSnapshot>;
 	readonly record: (ids: readonly string[]) => Promise<void>;
+	/** The injection log writer (precision v1); defaults to the store's meta/door-injections.jsonl. */
+	readonly appendLog?: (record: InjectionRecord) => Promise<void>;
 	readonly storeRoot: () => string;
 	readonly log: (message: string, error?: unknown) => void;
 	readonly probe?: DoorProbe;
@@ -192,6 +195,13 @@ export interface DoorParts {
  * above — the section cannot scan entries, the hook can).
  */
 export function buildDoor(deps: DoorDeps): DoorParts {
+	// The log writer's default resolves the store root per call (PI_TOPICS_HOME honored by every
+	// reader, the storeRoot() stance above); the seam does not cover it — the harness reads the
+	// staged store's JSONL directly (the plan's Task 5 case).
+	const appendLog =
+		deps.appendLog ??
+		((record: InjectionRecord) =>
+			appendInjectionLog(path.join(deps.storeRoot(), "meta", "door-injections.jsonl"), record));
 	const lastBlock = new Map<ConversationId, readonly string[]>();
 	// The per-run pull cache: the matched block keyed on the newest committed input entry, re-emitted
 	// on every request of the run (request-only — the model must re-see it each request; a session-
@@ -246,7 +256,7 @@ export function buildDoor(deps: DoorDeps): DoorParts {
 		deps.probe?.queries.push(query);
 		const { roster, docs, cfg } = await getRoster(deps.storeRoot(), deps.log);
 		const ring = dedupHistory.get(cid) ?? [];
-		const { text, slugs, deduped } = buildTopicInjection({
+		const { text, slugs, deduped, detail, usedTokens } = buildTopicInjection({
 			query: query ?? "",
 			roster,
 			docs,
@@ -257,6 +267,21 @@ export function buildDoor(deps: DoorDeps): DoorParts {
 		// The ring advances once per input entry — an entry that injected nothing still occupies a
 		// window slot (empty slugs), so the window expires on quiet turns, not on injection.
 		dedupHistory.set(cid, pushInjectionHistory(ring, String(entry.id), slugs));
+		// The injection log (precision v1): one record per person-gated input entry, fire-and-forget
+		// (the request never waits on the disk; a subagent entry never reaches here — the person
+		// gate is above; a re-emit never logs — this branch is a compute only).
+		appendLog(
+			buildInjectionRecord({
+				conversationId: String(cid),
+				query: query ?? "",
+				rosterSize: detail?.rosterSize ?? roster.length,
+				hits: detail?.hits ?? [],
+				nearMisses: detail?.nearMisses ?? [],
+				injected: text !== undefined,
+				deduped,
+				usedTokens: usedTokens ?? 0,
+			}),
+		).catch((err) => deps.log("door: injection log", err));
 		pullCache.set(cid, { entryId: entry.id, text });
 		if (text === undefined) return undefined;
 		deps.probe?.injections.push(text);
