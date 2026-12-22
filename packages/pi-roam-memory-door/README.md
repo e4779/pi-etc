@@ -31,13 +31,26 @@ tail-appends them as a request-only user-role message:
 - the query comes from the newest **committed input entry**, sliced with `saidParts` so the sender
   block and any mention expansions stay out of it — never from `request.messages`, because request
   hooks chain and another plugin's tail-appended line would otherwise be retrieved against;
+- injection is **person-only**: an input entry whose sender block is not `kind="person"` (a
+  subagent report, another agent) is skipped — its text is machine prose and made a terrible
+  retrieval query; an entry with no sender block (direct/legacy input) injects;
 - retrieval is the vendored pi-topic core: sanitize → `searchTopics` (CJK-aware tokenization,
-  triggers and tags weighted, a structural gate) → pointer digests;
+  triggers and tags weighted, a structural gate) → pointer digests; the threshold is the store's
+  `meta/config.json` `matchThreshold` (0.7 as of 2026-12-22 — raised from the 0.3 default after
+  the noise band measured ≤0.65 against relevant ≥0.7);
 - the roster is built once per `HEAD` and re-read only when `HEAD` moves (a save elsewhere on the
   machine lands with the next request);
 - the block is cached per newest input entry and re-emitted on **every request of the run** — the
   model must re-see the pointers after each tool round; a session-level dedup set would starve
   follow-up turns, because pointers are request-only;
+- a **window dedup** (K=2, a door constant) suppresses a topic injected within the previous two
+  input entries of the conversation — a matching topic no longer re-injects every turn, and the
+  window expires, so a useful topic returns after two quiet turns;
+- the block is **attributed**: a plugin sender block (`<sender kind="plugin" …/>`) plus a framing
+  line (`[pi-roam-memory-door] Справка из памяти тем — …`), with the vendor's Chinese header
+  stripped door-side — the model reads it as the door's reference context, not as user speech;
+- every person-gated entry appends **one record** to `meta/door-injections.jsonl` (fire-and-forget,
+  size-capped rotation) — the tuning evidence for the threshold; subagent entries log nothing;
 - the block never reaches the transcript: it is appended to the request's messages, not committed.
 
 ### The kb tools
@@ -59,7 +72,8 @@ text, success or error; a tool call never throws into the session.
 ## Budgets
 
 Pointer mode with `topK: 4`, `perTopicBudget: 300`, `totalBudget: 1500`, `matchThreshold: 0.3` —
-the pi-topic `CONFIG_DEFAULTS`, read from the store's `meta/config.json`. Upstream caps pointer
+the pi-topic `CONFIG_DEFAULTS`, read from the store's `meta/config.json` (which currently sets
+`matchThreshold: 0.7`, raised 2026-12-22 for injection precision — see Topics pull). Upstream caps pointer
 digests tighter (80 per topic, 600 total), but that cap lives in its `service.ts` caller, not in
 `assemblePointer`; at `topK: 4` the pointer entries (about 4 × ≤100 tokens) never come close to
 binding, so the config-read budgets stand and stay tunable from the store.
