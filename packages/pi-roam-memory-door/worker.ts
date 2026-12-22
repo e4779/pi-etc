@@ -43,6 +43,7 @@ import { recordInjections } from "./vendor/continuity/counters.ts";
 import { currentSnapshot } from "./vendor/continuity/journal.ts";
 import type { JournalSnapshot } from "./vendor/continuity/types.ts";
 import { buildContinuityBlock } from "./continuity-view.ts";
+import { senderKindOf } from "./inject-shape.ts";
 import { memoryDoorPlugin } from "./plugin.ts";
 import { buildTopicInjection } from "./topics-pull.ts";
 import { kbTools } from "./kb-tools.ts";
@@ -215,6 +216,12 @@ export function buildDoor(deps: DoorDeps): DoorParts {
 		const run = pullCache.get(cid);
 		const entry = await newestInputEntry(api, context, run?.entryId);
 		if (entry === undefined) return undefined;
+		// The person-only gate (precision v1): a subagent report or another agent's entry must not
+		// become the retrieval query — its text is machine prose, and it injected unrelated topics
+		// (measured 2026-12-22; the retiring extension had the same real-user-prompt guard).
+		// An absent sender block (direct/legacy input) fails open: the operator's own typing injects.
+		const kind = senderKindOf(entry);
+		if (kind !== undefined && kind !== "person") return undefined;
 		if (run !== undefined && run.entryId === entry.id) {
 			// The same run (same newest input entry): re-emit the cached block, no recompute.
 			if (run.text === undefined) return undefined;

@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, afterEach, beforeEach, describe, it } from "node:test";
 
+import type { ConversationKey, InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationId, EntryRecord } from "@earendil-works/pi-roam/v1/worker";
 import type { HarnessItem, JournalSnapshot } from "@e4779/pi-continuity/src/types.js";
@@ -119,7 +120,7 @@ try {
 }
 
 if (roam && testing && workerApi && door) {
-	const { BACKGROUND_CONTEXT: context } = roam;
+	const { BACKGROUND_CONTEXT: context, uuidv7 } = roam;
 	const { TEST_MODEL_PROVIDER, testHarness, testServer } = testing;
 	const { fauxAssistantMessage, fauxText, fauxToolCall } = workerApi;
 	const { conversationKey, INPUT_ENTRY } = await import("@earendil-works/pi-roam/v1/harness");
@@ -316,6 +317,32 @@ if (roam && testing && workerApi && door) {
 				shown,
 				"the last shown section text was not kept after a fold error",
 			);
+		});
+
+		it("(g) injects nothing on a subagent-authored input entry (person-only gate)", async () => {
+			// Precision v1: a subagent report arrives as a user-role input entry — its text became the
+			// retrieval query and injected unrelated topics (measured 2026-12-22). The gate reads the
+			// entry's sender block: the hook still fires (the gate sits inside it, after the scan),
+			// but nothing is injected and no query is computed.
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			const harness = await h.harness(context);
+			const author: InputAuthor = {
+				kind: "subagent",
+				conversation: "conv-door-report" as unknown as ConversationKey,
+				name: "worker",
+				outcome: "answered",
+			};
+			const id = await harness.submit(
+				undefined,
+				{ text: "how do I debug podman pods", requestId: uuidv7(), author },
+				context,
+			);
+			const submission = await harness.durable.submission(id, context);
+			assert.ok(submission !== undefined, "the subagent submission vanished");
+			await submission.wait(context);
+			assert.equal(probe.fires, 1, "the pull hook did not fire for the subagent entry");
+			assert.equal(probe.injections.length, 0, "a subagent-authored entry injected a block");
+			assert.deepEqual(probe.queries, [], "the subagent's text became the retrieval query");
 		});
 
 		it("gateVerdict gates only a conversation with a named entry (e, unit)", () => {
