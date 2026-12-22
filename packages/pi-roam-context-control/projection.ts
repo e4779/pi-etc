@@ -225,18 +225,23 @@ export function projectMessages(
 
 	if (projected === 0 && spanIndices.size === 0) return { messages, projected: 0 };
 
-	// The tail guarantee over the emitted list: it must end in a user or toolResult message (the prepare-phase tail
-	// check runs before hooks on the unprojected list, so the hook guarantees the shape itself). Defensive today —
-	// the trailing group is protected — but a drop that would leave the list empty or ending in an assistant is
-	// refused.
+	// The tail guarantee over the emitted list: it must end in a message the model can answer — a user or
+	// toolResult message — or in a system message the harness itself placed (the usage-line section and other
+	// injections ride the tail; the prepare phase accepted them, and the meter tail-appends a user message above
+	// the threshold, so the delivered request stays well-formed). An assistant tail is the one shape the model
+	// cannot answer — it would be responding to its own message — and a drop that would leave the list empty is
+	// refused. Defensive today — the trailing group is protected, so a mark never changes the tail — and the
+	// mark tool's call-time check mirrors it.
 	const tailRole = emitted.length === 0 ? undefined : emitted[emitted.length - 1]!.role;
-	if (tailRole !== "user" && tailRole !== "toolResult") {
+	if (tailRole !== "user" && tailRole !== "toolResult" && tailRole !== "system") {
 		return {
 			messages,
 			projected: 0,
 			refused:
-				"Projection refused: the projection would leave the request ending on an assistant message. " +
-				"Mark whole groups only, never the current turn's. Nothing was projected.",
+				emitted.length === 0
+					? "Projection refused: the projection would leave the request empty. Nothing was projected."
+					: "Projection refused: the projection would leave the request ending on an assistant message. " +
+					  "Mark whole groups only, never the current turn's. Nothing was projected.",
 		};
 	}
 

@@ -75,11 +75,15 @@ export function discardYield(
 }
 
 /**
- * Whether marking `marked` would trip the projection's tail guarantee. The trailing group is protected, so the
- * emitted list always ends on it; the projection refuses the whole mark when that group is an assistant or system
- * message and the mark would drop something. The mark tool asks this before applying, so a doomed mark is refused
- * at the call — instead of promising a drop that never lands and repeating the refusal on every request while the
- * marks stay active.
+ * Whether marking `marked` would trip the projection's tail guarantee. The guarantee refuses a
+ * projection that would end the request on an assistant message — the one shape the model cannot
+ * answer — and tolerates a system tail: the harness itself places system messages there (the
+ * usage-line section, injections), the prepare phase accepted them, and the meter tail-appends a
+ * user message above the threshold, so the delivered request stays well-formed. The trailing group
+ * is protected, so a mark never drops it: the emitted tail is the unprojected tail whatever the
+ * mark. The mark tool asks this before applying, so a doomed mark is refused at the call — instead
+ * of promising a drop that never lands and repeating the refusal on every request while the marks
+ * stay active.
  */
 export function markWouldTripTailGuard(
 	layout: Layout | undefined,
@@ -89,7 +93,9 @@ export function markWouldTripTailGuard(
 	if (layout === undefined) return false;
 	const trailing = layout.groups[layout.groups.length - 1];
 	if (trailing === undefined) return false;
-	if (trailing.roles !== "assistant" && trailing.roles !== "system") return false;
+	// A system trailing group is the harness's own shape, not the mark's doing: the projection
+	// tolerates it, so nothing is refused. Only an assistant trailing group dooms the mark.
+	if (trailing.roles !== "assistant") return false;
 	return discardYield(layout, marked, rewords).groups > 0;
 }
 

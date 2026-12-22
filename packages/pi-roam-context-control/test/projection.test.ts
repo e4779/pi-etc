@@ -238,6 +238,31 @@ it("a projection that would end on an assistant message is refused whole", () =>
 	assert.equal(out.messages, messages, "never partially applied");
 });
 
+it("a system tail — the usage-line section — does not refuse a mark on old groups", () => {
+	// The bug this pins: the usage-line section commits as a system message at the tail; a mark on an old group
+	// was refused because the emitted list ended on it. The tail is the harness's own shape, not the mark's
+	// doing: the projection tolerates it and the mark lands.
+	const u = user(1);
+	const a1 = assistantText(2);
+	const sys: Message = {
+		role: "system",
+		content: "",
+		sections: { "context-control-usage": "[context-control] usage at 75.0% ..." },
+		timestamp: 3,
+	};
+	const messages: readonly Message[] = [u, a1, sys];
+	const entries = [
+		{ id: 51, kind: "user", model: [u] },
+		{ id: 52, kind: "assistant", model: [a1] },
+		{ id: 53, kind: "system", model: [sys] },
+	];
+	const out = projectMessages({ messages }, buildKeyMap(entries), new Set([52]));
+	assert.equal(out.refused, undefined, "the system tail is tolerated; the mark lands");
+	assert.equal(out.projected, 1);
+	assert.ok(!out.messages.includes(a1), "the marked group is dropped");
+	assert.ok(out.messages.includes(sys), "the system tail stays");
+});
+
 /** A five-entry conversation: user, two calling pairs, a text reply, user — the span fixture of the reword tests. */
 function spanFixture() {
 	const u1 = user(1);

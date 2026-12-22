@@ -331,8 +331,9 @@ it("does not count a marked group inside a reword span in the discard set", () =
 });
 
 it("markWouldTripTailGuard refuses a mark that would end the request on an assistant", () => {
-	// The trailing group is protected, so the emitted list always ends on it; the projection refuses the whole mark
-	// when that group is an assistant or system message and the mark would drop something.
+	// The trailing group is protected, so the emitted list always ends on it. The projection refuses a mark only
+	// when that group is an assistant message — the shape the model cannot answer; a system tail is the harness's
+	// own (the usage-line section, an injection) and is tolerated.
 	const trailingAssistant = layoutOf(
 		g([1], { roles: "user" }),
 		g([2], { roles: "assistant", protected: "trailing group" }),
@@ -350,12 +351,14 @@ it("markWouldTripTailGuard refuses a mark that would end the request on an assis
 		g([2], { roles: "assistant", protected: "trailing group" }),
 	);
 	assert.equal(markWouldTripTailGuard(onlyProtected, new Set([1]), []), false);
-	// A system trailing group is refused too.
+	// A system trailing group is the harness's own shape — the usage-line section, an injection — not the mark's
+	// doing: the projection tolerates it, so the mark lands. (This is the bug the guard once caused: every mark
+	// was declined while the usage line showed, killing curation exactly when it was needed.)
 	const trailingSystem = layoutOf(
 		g([1], { roles: "user" }),
 		g([2], { roles: "system", protected: "trailing group" }),
 	);
-	assert.equal(markWouldTripTailGuard(trailingSystem, new Set([1]), []), true);
+	assert.equal(markWouldTripTailGuard(trailingSystem, new Set([1]), []), false);
 	// A marked group inside a reword span is replaced by the note, never dropped: no drop, no refusal.
 	const spanned = layoutOf(
 		g([1, 2]),

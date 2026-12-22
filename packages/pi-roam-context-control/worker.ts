@@ -467,7 +467,7 @@ function markTool(store: MarksStore, layouts: Map<ConversationId, Layout>) {
 							{
 								type: "text",
 								text:
-									"Mark declined: this mark would leave the request ending on an assistant or system " +
+									"Mark declined: this mark would leave the request ending on an assistant " +
 									"message, which the projection refuses whole. Mark whole groups only, never the current " +
 									"turn's. Nothing was marked.",
 							},
