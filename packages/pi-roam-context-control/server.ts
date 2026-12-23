@@ -10,20 +10,27 @@
 // no overrides. Version 5 added the switch `inspect`: a version-4 holder's list simply never held it, and it reads
 // and is answered the switches it knows alone. Version 6 added the switch `reword`: the value is stored at version 4,
 // version 3's value read as it is — a version-5 holder's list simply never held `reword` — and a holder of version 5
-// reads and is answered the switches it knows alone.
+// reads and is answered the switches it knows alone. Version 7 replaced the switch list (`prune` and `curate` alone,
+// the rest retired): the value is stored at version 5 over every name any served version knows, so a version-4 value
+// migrates as it is and an older holder still flips the switches it knows, while a holder of version 6 reads and is
+// answered the switches it knows alone (`curate` filtered out). Version 7 added the compaction engine too: a thing
+// made before it never started the engine's value and reads `"off"`.
 
 import { type Ctx, defineFacet, type PiRoamPrincipal, type ThingId } from "@earendil-works/pi-roam/v1";
 import { MANAGE, switchSchemas } from "@earendil-works/pi-roam/v1/harness";
 import { type ThingImplementArgs, type ThingImplementation, thingServer } from "@earendil-works/pi-roam/v1/server";
 import {
+	CompactionEngine,
 	CompactionReserveOverrides,
 	COMPACTION_KEEP_FRACTION,
 	CONTEXT_TOOLS_SWITCHES,
 	CONTEXT_TOOLS_SWITCHES_V1,
 	CONTEXT_TOOLS_SWITCHES_V4,
 	CONTEXT_TOOLS_SWITCHES_V5,
+	CONTEXT_TOOLS_SWITCHES_V6,
 	ContextToolsKind,
 	type ContextToolsInput,
+	DEFAULT_COMPACTION_ENGINE,
 	DEFAULT_COMPACTION_OVERRIDES,
 	DEFAULT_METER_THRESHOLD,
 	MeterThreshold,
@@ -31,12 +38,23 @@ import {
 import { DEFAULT_KEEP_FRACTION } from "./compaction.ts";
 import { contextControlPlugin } from "./plugin.ts";
 
-/** The kind's switches, a value per thing (every switch on until written), version 4 knowing `reword`. */
+/**
+ * Every switch name any version this server serves knows, in the order answers read them: version 7's list
+ * (`prune`, `curate`) first, then the names version 7 retired (`mark`, `inspect`, `reword`) — the stored value keeps
+ * them so an older holder's list migrates as it is and an older holder still flips the switches it knows.
+ */
+const ALL_SWITCHES = [
+	...CONTEXT_TOOLS_SWITCHES,
+	...CONTEXT_TOOLS_SWITCHES_V6.filter((name) => !CONTEXT_TOOLS_SWITCHES.includes(name as never)),
+] as readonly [string, ...string[]];
+
+/** The kind's switches, a value per thing (every switch on until written), version 5 over every served name. */
 const ContextSwitches = contextControlPlugin.thingValue(ContextToolsKind, "switches", {
-	version: 4,
-	// The switches are in the schema, so a new one changes the stored value's fingerprint: version 3's value, a
-	// list of names, is version 4's as it is — a version-5 holder's list simply never held `reword`.
-	schema: switchSchemas(CONTEXT_TOOLS_SWITCHES).Disabled,
+	version: 5,
+	// The switches are in the schema, so the new name (`curate`) and the retired names all in it are a new version of
+	// the value — a version-4 value, a list of names, is version 5's as it is: every name it could hold is still one
+	// this server knows, so the migrate carries it over untouched.
+	schema: switchSchemas(ALL_SWITCHES).Disabled,
 	empty: [],
 	migrate: (old) => old as string[],
 });
@@ -62,15 +80,22 @@ const ReserveOverrides = contextControlPlugin.thingValue(ContextToolsKind, "rese
 	empty: DEFAULT_COMPACTION_OVERRIDES,
 });
 
-/** The switches this version knows, in the order they are read and answered, `manage` last. */
-const known = [...CONTEXT_TOOLS_SWITCHES, MANAGE];
+/** The kind's compaction engines, a value per thing: Durable's own route (`"off"`) until written. */
+const Engines = contextControlPlugin.thingValue(ContextToolsKind, "compaction-engines", {
+	version: 1,
+	schema: CompactionEngine,
+	empty: DEFAULT_COMPACTION_ENGINE,
+});
 
-/** The switches in `known`' order, each once (a name the kind no longer knows left out). */
+/** The switches any served version knows, in the order they are read and answered, `manage` last. */
+const known = [...ALL_SWITCHES, MANAGE];
+
+/** The switches in `known`' order, each once (a name no served version knows left out). */
 const inOrder = (names: readonly string[]): string[] => known.filter((name) => names.includes(name));
 
 export default defineFacet((host) => {
 	const implementation = {
-		values: [ContextSwitches, Thresholds, KeepFractions, ReserveOverrides],
+		values: [ContextSwitches, Thresholds, KeepFractions, ReserveOverrides, Engines],
 		accepts: {
 			1: {
 				state: {
@@ -110,12 +135,27 @@ export default defineFacet((host) => {
 					},
 				},
 			},
+			6: {
+				// A version-6 holder knows `prune`, `mark`, `inspect` and `reword` — the switches version 7 retired —
+				// and never saw `curate`: its reads and answers carry the switches it knows, `curate` filtered out (its
+				// list could never have held it — the filter keeps the answer well-formed).
+				state: {
+					disabled: (off: readonly string[]) => off.filter((name) => CONTEXT_TOOLS_SWITCHES_V6.includes(name as never)),
+				},
+				methods: {
+					switchTool: {
+						args: <A>(old: A) => old,
+						result: (off: readonly string[]) => off.filter((name) => CONTEXT_TOOLS_SWITCHES_V6.includes(name as never)),
+					},
+				},
+			},
 		},
 		implement: ({ thing, self }: ThingImplementArgs<typeof ContextToolsKind["contract"]>) => {
 			const switches = ContextSwitches.at(self, thing as never);
 			const thresholds = Thresholds.at(self, thing as never);
 			const keepFractions = KeepFractions.at(self, thing as never);
 			const reserveOverrides = ReserveOverrides.at(self, thing as never);
+			const engines = Engines.at(self, thing as never);
 			return {
 				disabled: () => self.derive([switches.value], ([off]) => inOrder(off)),
 				switchTool: async ({ tool, on }: { tool: string; on: boolean }, ctx: Ctx<PiRoamPrincipal>) => {
@@ -152,6 +192,15 @@ export default defineFacet((host) => {
 					}
 					return { fraction: keepFractions.value, overrides: reserveOverrides.value };
 				},
+				compactionEngine: () => engines.value,
+				setCompactionEngine: async ({ engine }: { engine: "off" | "pi-vcc" }, ctx: Ctx<PiRoamPrincipal>) => {
+					let written = engine;
+					await engines.update(() => {
+						written = engine;
+						return engine;
+					}, ctx);
+					return written;
+				},
 			};
 		},
 		making: async ({ thing, input }: { thing: ThingId; input: ContextToolsInput }, ctx: Ctx<PiRoamPrincipal>) => {
@@ -163,6 +212,7 @@ export default defineFacet((host) => {
 				input.compactionReserveOverrides === undefined ? { ...DEFAULT_COMPACTION_OVERRIDES } : { ...input.compactionReserveOverrides },
 				ctx,
 			);
+			await Engines.start(thing as never, input.compactionEngine ?? DEFAULT_COMPACTION_ENGINE, ctx);
 		},
 	};
 	// `ContextToolsKind`'s members are the kind's own; its things' ids are the values' (the values are the kind's own).

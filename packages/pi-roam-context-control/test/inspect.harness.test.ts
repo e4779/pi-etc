@@ -213,29 +213,6 @@ if (roam && testing && worker && serverApi && contract) {
 			);
 		});
 
-		it("is not offered when the inspect switch is off", async () => {
-			const by = await owner(t, context);
-			const thing = await t.host.root(async (ctx) => {
-				const things = await ctx.get(Things, {});
-				const made = await makeThing(
-					things,
-					ContextToolsKind,
-					{
-						workspace: h.workspace,
-						name: "Context control (inspect off)",
-						input: { disabled: ["inspect"] },
-						by: { kind: "person", person: by.person },
-					},
-					ctx,
-				);
-				return made.thing;
-			}, context);
-			await h.held(thing, () => true, context);
-			await (await h.harness(context)).ready(context);
-			const names = await toolNames(h);
-			assert.ok(!names.includes(INSPECT_TOOL), `the inspect tool is gone; tools: ${names.join(", ")}`);
-			assert.ok(names.includes(MARK_TOOL), "the mark tool stays: only the inspect switch is off");
-		});
 	});
 } else {
 	console.log("skipping the inspect harness tests: @earendil-works/pi-roam is not linked");

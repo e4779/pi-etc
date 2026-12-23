@@ -263,19 +263,6 @@ if (roam && testing && worker && serverApi && contract) {
 			assert.ok(line !== undefined, `the visibility line says reworded: ${JSON.stringify(texts)}`);
 		});
 
-		it("drops the tool when the switch is off", async () => {
-			const by = await owner(t, context);
-			const thing = await t.host.root(async (ctx) => {
-				const things = await ctx.get(Things, {});
-				const made = await makeThing(things, ContextToolsKind, { workspace: h.workspace, name: "Context control (reword off)", input: { disabled: ["reword"] }, by: { kind: "person", person: by.person } }, ctx);
-				return made.thing;
-			}, context);
-			await h.held(thing, () => true, context);
-			await (await h.harness(context)).ready(context);
-			const names = await toolNames(h);
-			assert.ok(!names.includes(REWORD_TOOL), `the reword tool is gone; tools: ${names.join(", ")}`);
-			assert.ok(names.includes(MARK_TOOL), "the mark tool stays: only the reword switch is off");
-		});
 	});
 } else {
 	console.log("skipping the reword harness tests: @earendil-works/pi-roam is not linked");

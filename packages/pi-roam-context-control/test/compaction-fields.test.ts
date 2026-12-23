@@ -144,10 +144,10 @@ if (roam && testing && plugin && contract && server) {
 		it("keeps the switches working beside it", async () => {
 			const thing = await s.thingIn(where, "ctx", { disabled: [] });
 			await s.holding(ann, where, thing, async (ref, ctx) => {
-				await ref.switchTool!({ tool: "mark", on: false }, ctx);
+				await ref.switchTool!({ tool: "curate", on: false }, ctx);
 				await until(
 					ref.disabled!,
-					(off) => off.includes("mark"),
+					(off) => off.includes("curate"),
 					within("the flipped switch", ctx),
 				);
 				await until(

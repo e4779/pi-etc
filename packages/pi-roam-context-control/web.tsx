@@ -18,9 +18,7 @@ export default defineFacet((_host, self) => {
 		hiddenLine: messages.message("toolsHidden"),
 		labels: {
 			prune: { label: messages.message("toolPrune") },
-			mark: { label: messages.message("toolMark") },
-			inspect: { label: messages.message("toolInspect") },
-			reword: { label: messages.message("toolReword") },
+			curate: { label: messages.message("toolCurate") },
 		},
 	});
 });

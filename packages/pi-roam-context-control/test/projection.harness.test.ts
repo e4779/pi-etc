@@ -461,9 +461,10 @@ if (roam && testing && worker && serverApi && contract) {
 			}
 		});
 
-		it("refuses the call once the mark switch is off after the grant", async () => {
-			// The seeded thing grants the tool; a nearer thing with the mark switch off takes over, and the model's
-			// habitual call — emitted for a tool it was granted a moment ago — is refused, never run.
+		it("refuses the call once the prune switch is off after the grant", async () => {
+			// The seeded thing grants the tool; a nearer thing with the prune switch off takes over, and the model's
+			// habitual call — emitted for a tool it was granted a moment ago — is refused, never run. Version 7 retired
+			// the mark switch, so the surviving switch carries this case (the mechanism is the same).
 			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
 			await h.ask("hi", context);
 			const by = await owner(t, context);
@@ -474,8 +475,8 @@ if (roam && testing && worker && serverApi && contract) {
 					ContextToolsKind,
 					{
 						workspace: h.workspace,
-						name: "Context control (mark off)",
-						input: { disabled: ["mark"] },
+						name: "Context control (prune off)",
+						input: { disabled: ["prune"] },
 						by: { kind: "person", person: by.person },
 					},
 					ctx,
@@ -484,12 +485,12 @@ if (roam && testing && worker && serverApi && contract) {
 			}, context);
 			await h.held(thing, () => true, context);
 			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [], discard: true })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxToolCall(PRUNE_TOOL, { note: "handoff" })], { stopReason: "toolUse" }),
 				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
 			]);
 			const result = await h.ask("again", context);
 			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
-			const answers = h.results().filter((result) => result.tool === MARK_TOOL);
+			const answers = h.results().filter((result) => result.tool === PRUNE_TOOL);
 			assert.ok(answers.length >= 1, `the call answered; results: ${JSON.stringify(h.results())}`);
 			assert.ok(answers[0]!.isError, `the switched-off tool's call is refused: ${answers[0]!.text}`);
 		});
@@ -508,24 +509,25 @@ if (roam && testing && worker && serverApi && contract) {
 					{
 						workspace: h.workspace,
 						name: "Context control (stale)",
-						input: { disabled: ["mark"] },
+						input: { disabled: ["prune"] },
 						by: { kind: "person", person: by.person },
 					},
 					ctx,
 				);
 				return made.thing;
 			}, context);
-			// The call is pre-programmed; the nearer, mark-off thing is held while the run starts, so the call
-			// arrives after the older grant is stale.
+			// The call is pre-programmed; the nearer, prune-off thing is held while the run starts, so the call
+			// arrives after the older grant is stale (version 7 retired the mark switch, so the surviving switch
+			// carries this case).
 			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [], discard: true })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxToolCall(PRUNE_TOOL, { note: "handoff" })], { stopReason: "toolUse" }),
 				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
 			]);
 			const asking = h.ask("again", context);
 			await h.held(thing, () => true, context);
 			const result = await asking;
 			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
-			const answers = h.results().filter((result) => result.tool === MARK_TOOL);
+			const answers = h.results().filter((result) => result.tool === PRUNE_TOOL);
 			assert.ok(answers.length >= 1, `the call answered; results: ${JSON.stringify(h.results())}`);
 			assert.ok(answers[0]!.isError, `the stale thing's call is refused: ${answers[0]!.text}`);
 		});

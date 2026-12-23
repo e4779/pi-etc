@@ -11,10 +11,14 @@
 // made before it keep their switches (their lists simply never held it), and version-4 holders read and are answered
 // the switches they know alone (`server.ts` maps them). Version 6 added the switch `reword`: things made before it
 // keep their switches (their lists simply never held it), and version-5 holders read and are answered the switches
-// they know alone (`server.ts` maps them).
+// they know alone (`server.ts` maps them). Version 7 replaced the switch list — `prune` and `curate` alone, the
+// `mark`, `inspect` and `reword` tools retired by this version — and added the compaction engine: the state
+// `compactionEngine` (`"off"` until written) and the method `setCompactionEngine`; version-6 holders read and are
+// answered the switches they know alone (`server.ts` maps them); the stored switches value keeps every name any
+// served version knows, so a version-4 value migrates as it is and an older holder still flips its own switches.
 
 import type { IdOf, InputOf } from "@earendil-works/pi-roam/v1";
-import { bool, int, map, num, obj, opt } from "@earendil-works/pi-roam/v1";
+import { bool, int, lit, map, num, obj, opt, union } from "@earendil-works/pi-roam/v1";
 import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 // The defaults and bounds live in the pi-roam-free modules and are imported here for the schemas below; the threshold's
 // is re-exported (comment there), the compaction's importers take from `compaction.ts` itself.
@@ -31,8 +35,15 @@ export const CONTEXT_TOOLS_SWITCHES_V4 = ["prune", "mark"] as const;
 /** The context-control tools' switches of version 5: `prune`, `mark` and `inspect`, the list version-5 things were made with. */
 export const CONTEXT_TOOLS_SWITCHES_V5 = ["prune", "mark", "inspect"] as const;
 
+/** The context-control tools' switches of version 6: the three above plus `reword`, the list version-6 things were made with. */
+export const CONTEXT_TOOLS_SWITCHES_V6 = ["prune", "mark", "inspect", "reword"] as const;
+
+/** The context-control tools' switches of version 7: `prune` and `curate` — the list replaces the old one, the mark,
+ * inspect and reword tools retired by this version. */
+export const CONTEXT_TOOLS_SWITCHES_V7 = ["prune", "curate"] as const;
+
 /** The context-control tools' switches, in the order Settings shows them: each the last part of its tool's name. */
-export const CONTEXT_TOOLS_SWITCHES = ["prune", "mark", "inspect", "reword"] as const;
+export const CONTEXT_TOOLS_SWITCHES = CONTEXT_TOOLS_SWITCHES_V7;
 
 /**
  * The context-control tools (`e4779.context-control.tools`), version 1: whether the session's agents get the prune
@@ -163,8 +174,8 @@ export const ContextToolsKindV5 = ContextToolsKindV4.evolve(
 	},
 );
 
-/** One context-control tool switch and the switches off, of the current version (version 6 added `reword`). */
-const { Tool: ContextToolSwitchV6, Disabled: ContextToolsOffV6 } = switchSchemas(CONTEXT_TOOLS_SWITCHES);
+/** One context-control tool switch and the switches off, of version 6 (`prune`, `mark`, `inspect` and `reword`). */
+const { Tool: ContextToolSwitchV6, Disabled: ContextToolsOffV6 } = switchSchemas(CONTEXT_TOOLS_SWITCHES_V6);
 
 /**
  * The context-control tools, version 6: the switch `reword` (the reword tool `e4779__context_control__tools__reword`,
@@ -187,7 +198,51 @@ export const ContextToolsKindV6 = ContextToolsKindV5.evolve(
 	},
 );
 
-export const ContextToolsKind = ContextToolsKindV6;
+/**
+ * The compaction engine: `"off"` keeps Durable's own summarizer on the compaction route (today's behavior);
+ * `"pi-vcc"` answers the route with the vendored core's deterministic summary instead.
+ */
+export const CompactionEngine = union([lit("off"), lit("pi-vcc")]);
+
+/** The engine a thing reads until one is written: Durable's own route. */
+export const DEFAULT_COMPACTION_ENGINE = "off" as const;
+
+/** One context-control tool switch and the switches off, of the current version (version 7: `prune` and `curate`). */
+const { Tool: ContextToolSwitchV7, Disabled: ContextToolsOffV7 } = switchSchemas(CONTEXT_TOOLS_SWITCHES_V7);
+
+/**
+ * The context-control tools, version 7: the switch list narrows to `prune` and `curate` (the mark, inspect and
+ * reword tools are retired by this version — a version-6 holder's list simply never held `curate`, and it reads
+ * and is answered the switches it knows alone, `server.ts` maps them), and the compaction engine: the state
+ * `compactionEngine` and the method `setCompactionEngine`. A thing made before this version never started the
+ * engine's value and reads the default (`"off"`).
+ */
+export const ContextToolsKindV7 = ContextToolsKindV6.evolve(
+	(e) =>
+		e
+			.state("disabled", ContextToolsOffV7)
+			.method("switchTool", obj({ tool: ContextToolSwitchV7, on: bool() }), ContextToolsOffV7)
+			.addState("compactionEngine", CompactionEngine)
+			.addMethod("setCompactionEngine", obj({ engine: CompactionEngine }), CompactionEngine)
+			.changeTick("read", {
+				gives: ["disabled", "meterThreshold", "compactionKeepFraction", "compactionReserveOverrides", "compactionEngine"],
+			})
+			.changeTick("edit", {
+				gives: ["read", "switchTool", "setMeterThreshold", "setCompaction", "setCompactionEngine"],
+			}),
+	{
+		input: obj({
+			disabled: ContextToolsOffV7,
+			meterThreshold: opt(MeterThreshold),
+			compactionKeepFraction: opt(COMPACTION_KEEP_FRACTION),
+			compactionReserveOverrides: COMPACTION_RESERVE_OVERRIDES,
+			compactionEngine: opt(CompactionEngine),
+		}),
+		seed: { name: "Context control", input: { disabled: [], compactionEngine: DEFAULT_COMPACTION_ENGINE } },
+	},
+);
+
+export const ContextToolsKind = ContextToolsKindV7;
 
 /** A context-control tools thing's make input, of the kind's current version. */
 export type ContextToolsInput = InputOf<typeof ContextToolsKind>;

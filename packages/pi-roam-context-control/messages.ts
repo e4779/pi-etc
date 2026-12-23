@@ -11,6 +11,7 @@ export const messages = contextControlPlugin.messages({
 			"Agents see and curate their own context: a usage advisory near the window, an inspect of the conversation as the provider sees it, a mark that projects whole groups out of requests, a reword that replaces a span of groups with a note the model writes, and a prune at task boundaries.",
 		toolsHidden: "Disabled here: agents here and below get no context-control tools.",
 		toolPrune: "Prune context",
+		toolCurate: "Curate context",
 		toolMark: "Mark context",
 		toolInspect: "Inspect context",
 		toolReword: "Reword context",

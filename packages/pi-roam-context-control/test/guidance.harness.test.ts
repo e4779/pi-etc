@@ -67,7 +67,7 @@ if (roam && testing && worker && serverApi && contract) {
 		t: TestServer,
 		h: TestHarness,
 		name: string,
-		input: { disabled: ("prune" | "mark" | "manage")[]; meterThreshold?: number },
+		input: { disabled: ("prune" | "curate" | "manage")[]; meterThreshold?: number },
 	): Promise<ThingId> {
 		const by = await owner(t, context);
 		const thing = await t.host.root(async (ctx) => {
@@ -177,9 +177,10 @@ if (roam && testing && worker && serverApi && contract) {
 			assert.ok(answers[0]!.text.includes("threshold 65%"), `the threshold is named: ${answers[0]!.text}`);
 		});
 
-		it("drops the mark paragraph when the mark switch is off", async () => {
-			// A nearer thing of the kind, made in the session's workspace with the mark switch off (as
-			// `mark.harness.test.ts` does): the pedagogy adapts to the tools actually offered.
+		it("drops the prune paragraph when the prune switch is off", async () => {
+			// A nearer thing of the kind, made in the session's workspace with the prune switch off: the pedagogy
+			// adapts to the tools actually offered (version 7 kept the `prune` switch; the retired switches no longer
+			// gate, so this is the switch the pedagogy still follows).
 			const by = await owner(t, context);
 			const thing = await t.host.root(async (ctx) => {
 				const things = await ctx.get(Things, {});
@@ -188,8 +189,8 @@ if (roam && testing && worker && serverApi && contract) {
 					ContextToolsKind,
 					{
 						workspace: h.workspace,
-						name: "Context control (mark off)",
-						input: { disabled: ["mark"] },
+						name: "Context control (prune off)",
+						input: { disabled: ["prune"] },
 						by: { kind: "person", person: by.person },
 					},
 					ctx,
@@ -203,10 +204,10 @@ if (roam && testing && worker && serverApi && contract) {
 			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
 			const text = await transcriptText(h);
 			assert.ok(text.includes("Context control (this plugin)"), `the pedagogy section is there`);
-			assert.ok(!text.includes("projects marked entries"), `the mark paragraph is gone`);
+			assert.ok(!text.includes("hands the run to a fresh context"), `the prune paragraph is gone`);
 			assert.ok(
-				text.includes("hands the run to a fresh context"),
-				`the prune paragraph stays while its switch is on`,
+				text.includes("projects marked entries"),
+				`the mark paragraph stays while the mark tool is offered`,
 			);
 		});
 

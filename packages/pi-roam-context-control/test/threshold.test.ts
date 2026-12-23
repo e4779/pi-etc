@@ -30,7 +30,7 @@ if (roam && testing && plugin && contract && server) {
 	const { BACKGROUND_CONTEXT: context, until } = roam;
 	const { kindServer, refused, within } = testing;
 	const { contextControlPlugin } = plugin;
-	const { ContextToolsKind, ContextToolsKindV4, ContextToolsKindV5, DEFAULT_METER_THRESHOLD } = contract;
+	const { ContextToolsKind, ContextToolsKindV4, ContextToolsKindV5, ContextToolsKindV6, DEFAULT_METER_THRESHOLD } = contract;
 
 	describe("the threshold field on the tools kind", () => {
 		let s: KindServer<typeof ContextToolsKind>;
@@ -90,10 +90,10 @@ if (roam && testing && plugin && contract && server) {
 		it("keeps the switches working beside it", async () => {
 			const thing = await s.thingIn(where, "ctx", { disabled: [], meterThreshold: DEFAULT_METER_THRESHOLD });
 			await s.holding(ann, where, thing, async (ref, ctx) => {
-				await ref.switchTool!({ tool: "mark", on: false }, ctx);
+				await ref.switchTool!({ tool: "curate", on: false }, ctx);
 				await until(
 					ref.disabled!,
-					(off) => off.includes("mark"),
+					(off) => off.includes("curate"),
 					within("the flipped switch", ctx),
 				);
 				await until(
@@ -104,7 +104,9 @@ if (roam && testing && plugin && contract && server) {
 			});
 		});
 
-		it("a v5 thing defaults the inspect switch on and can switch it off", async () => {
+		it("a v7 thing defaults the curate switch on and can switch it off", async () => {
+			// Version 7's switch list is `prune` and `curate` alone: the curate switch defaults on, flips off, and
+			// the read tick gives it; the retired names are not among the switches at all.
 			const thing = await s.thingIn(where, "ctx", { disabled: [] });
 			await s.holding(ann, where, thing, async (ref, ctx) => {
 				await until(
@@ -112,16 +114,16 @@ if (roam && testing && plugin && contract && server) {
 					(off) => off.length === 0,
 					within("the defaults-off list", ctx),
 				);
-				await ref.switchTool!({ tool: "inspect", on: false }, ctx);
+				await ref.switchTool!({ tool: "curate", on: false }, ctx);
 				await until(
 					ref.disabled!,
-					(off) => off.includes("inspect"),
-					within("the flipped inspect switch", ctx),
+					(off) => off.includes("curate"),
+					within("the flipped curate switch", ctx),
 				);
 				// The read tick gives it: the holder's Use read answers the switched-off set.
 				await until(
 					ref.disabled!,
-					(off) => off.includes("inspect") && !off.includes("mark"),
+					(off) => off.includes("curate") && !off.includes("prune"),
 					within("the read tick's switches", ctx),
 				);
 			});
@@ -170,26 +172,13 @@ if (roam && testing && plugin && contract && server) {
 			await s.holding(ann, where, thing, async (ref, ctx) => {
 				await until(
 					ref.disabled!,
-					(off) => off.length === 0 && !off.includes("inspect"),
+					(off) => off.length === 0 && !(off as readonly string[]).includes("inspect"),
 					within("the pre-v5 disabled list", ctx),
 				);
 				await until(
 					ref.meterThreshold!,
 					(value) => value === DEFAULT_METER_THRESHOLD,
 					within("the default threshold", ctx),
-				);
-			});
-		});
-
-		it("a v6 thing defaults the reword switch on and can switch it off", async () => {
-			const thing = await s.thingIn(where, "ctx-v6", { disabled: [] });
-			await s.holding(ann, where, thing, async (ref, ctx) => {
-				await until(ref.disabled!, (off) => off.length === 0, within("the defaults-off list", ctx));
-				await ref.switchTool!({ tool: "reword", on: false }, ctx);
-				await until(
-					ref.disabled!,
-					(off) => off.includes("reword") && !off.includes("mark"),
-					within("the flipped reword switch", ctx),
 				);
 			});
 		});
@@ -219,6 +208,79 @@ if (roam && testing && plugin && contract && server) {
 				});
 			} finally {
 				s5.close();
+			}
+		});
+
+		it("a v6-shaped input reads the compaction engine default off", async () => {
+			// A make input of the version-6 shape (no compactionEngine): accepted, and the engine reads its default.
+			const thing = await s.thingIn(where, "ctx-v6-shaped", { disabled: [] });
+			await s.holding(ann, where, thing, async (ref, ctx) => {
+				await until(
+					ref.compactionEngine!,
+					(engine) => engine === "off",
+					within("the default compaction engine", ctx),
+				);
+			});
+		});
+
+		it("sets and re-reads the compaction engine", async () => {
+			const thing = await s.thingIn(where, "ctx", { disabled: [], compactionEngine: "off" });
+			await s.holding(ann, where, thing, async (ref, ctx) => {
+				await ref.setCompactionEngine!({ engine: "pi-vcc" }, ctx);
+				await until(
+					ref.compactionEngine!,
+					(engine) => engine === "pi-vcc",
+					within("the set compaction engine", ctx),
+				);
+				// The method answers the engine as it landed.
+				await ref.setCompactionEngine!({ engine: "off" }, ctx);
+				await until(
+					ref.compactionEngine!,
+					(engine) => engine === "off",
+					within("the reset compaction engine", ctx),
+				);
+			});
+		});
+
+		it("refuses an unknown compaction engine (schema-checked, not stored)", async () => {
+			const thing = await s.thingIn(where, "ctx", { disabled: [] });
+			await s.holding(ann, where, thing, async (ref, ctx) => {
+				await refused(ref.setCompactionEngine!({ engine: "llama.cpp" as never }, ctx), "invalid");
+				await refused(ref.setCompactionEngine!({ engine: "on" as never }, ctx), "invalid");
+				await until(
+					ref.compactionEngine!,
+					(engine) => engine === "off",
+					within("the untouched compaction engine", ctx),
+				);
+			});
+		});
+
+		it("a v6 holder reads and is answered the switches it knows", async () => {
+			// A thing made at version 6 (its contract knows `prune`, `mark`, `inspect` and `reword`, and no
+			// compaction engine), read through a server of that version: version 7 narrowed the list to `prune`
+			// and `curate`, so the v6 holder is answered the members it knows — `curate` filtered out of its reads
+			// and answers, and a call naming it is refused by the version-6 contract's own schema.
+			const s6 = await kindServer(
+				{ name: contextControlPlugin.name, root: ROOT, server: server.default },
+				ContextToolsKindV6,
+				context,
+			);
+			try {
+				const where6 = await s6.workspace(`case-v6-${++n}` as SessionId);
+				const ann6 = await s6.person("Ann", where6);
+				const thing = await s6.thingIn(where6, "ctx-v6", { disabled: [] });
+				await s6.holding(ann6, where6, thing, async (ref, ctx) => {
+					await until(ref.disabled!, (off) => off.length === 0, within("the v6 holder's defaults", ctx));
+					await ref.switchTool!({ tool: "inspect", on: false }, ctx);
+					await until(
+						ref.disabled!,
+						(off) => off.includes("inspect") && !(off as readonly string[]).includes("curate"),
+						within("the v6 holder's flipped switch", ctx),
+					);
+					await refused(ref.switchTool!({ tool: "curate" as never, on: false }, ctx), "invalid");
+				});
+			} finally {
+				s6.close();
 			}
 		});
 	});

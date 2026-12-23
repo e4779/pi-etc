@@ -107,35 +107,6 @@ if (roam && testing && worker && serverApi && contract) {
 			assert.ok(answers[1]!.text.startsWith("Discard set: []."), `the second call unmarked it: ${answers[1]!.text}`);
 		});
 
-		it("drops the tool when the switch is off", async () => {
-			// A nearer thing of the kind, made in the session's workspace with the mark switch off: the nearest held
-			// with Use decides, so the agents' tools lose the mark tool from the next request — and keep the prune
-			// tool, its switch still on.
-			const by = await owner(t, context);
-			const thing = await t.host.root(async (ctx) => {
-				const things = await ctx.get(Things, {});
-				const made = await makeThing(
-					things,
-					ContextToolsKind,
-					{
-						workspace: h.workspace,
-						name: "Context control (mark off)",
-						input: { disabled: ["mark"] },
-						by: { kind: "person", person: by.person },
-					},
-					ctx,
-				);
-				return made.thing;
-			}, context);
-			await h.held(thing, () => true, context);
-			await (await h.harness(context)).ready(context);
-			const names = await toolNames(h);
-			assert.ok(!names.includes(MARK_TOOL), `the mark tool is gone; tools: ${names.join(", ")}`);
-			assert.ok(
-				names.includes("e4779__context_control__tools__prune"),
-				"the prune tool stays: only the mark switch is off",
-			);
-		});
 	});
 } else {
 	console.log("skipping the mark harness tests: @earendil-works/pi-roam is not linked");
