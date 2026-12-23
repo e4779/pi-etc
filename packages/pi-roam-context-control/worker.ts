@@ -69,7 +69,7 @@ import {
 } from "./meter.ts";
 import { contextControlPlugin } from "./plugin.ts";
 import { buildKeyMap, projectMessages } from "./projection.ts";
-import { curateViewTool, type CurationDocument } from "./curate-tool.ts";
+import { curateApplyTool, curateViewTool, type CurationDocument } from "./curate-tool.ts";
 import {
 	REWORD_DESCRIPTION,
 	formatRevert,
@@ -79,7 +79,7 @@ import {
 	rewordArgsError,
 	spanLabel,
 } from "./reword.ts";
-import { CURATE_VIEW_TOOL, INSPECT_TOOL, REWORD_TOOL } from "./tool-names.ts";
+import { CURATE_APPLY_TOOL, CURATE_VIEW_TOOL, INSPECT_TOOL, REWORD_TOOL } from "./tool-names.ts";
 import { PRUNE_TOOL } from "./prune.ts";
 import { pruneTool } from "./prune-tool.ts";
 import { buildDeclineLine, buildRestartLine, buildRewordNote, buildVisibilityLine } from "./visibility.ts";
@@ -250,7 +250,7 @@ export default defineFacet((host, self) => {
 				// shows is the previous request's — "from the last reply" semantics, accepted.
 				section("context-control-usage", (input) => {
 					const offered = input.agent.tools.some((tool) =>
-						[MARK_TOOL, PRUNE_TOOL, CURATE_VIEW_TOOL, CONTEXT_USAGE_TOOL].includes(tool.name),
+						[MARK_TOOL, PRUNE_TOOL, CURATE_VIEW_TOOL, CURATE_APPLY_TOOL, CONTEXT_USAGE_TOOL].includes(tool.name),
 					);
 					if (!offered) return undefined;
 					return usageLine(usage.readings.get(input.conversationId), usage.threshold);
@@ -348,7 +348,10 @@ export default defineFacet((host, self) => {
 			...(off.includes("reword") ? [] : [[rewordTool(marks, layouts), undefined] as const]),
 			...(off.includes("curate")
 				? []
-				: [[curateViewTool({ layouts, marks, documents, revisions, retained, here: objects.here }), "curate"] as const]),
+				: [
+						[curateViewTool({ layouts, marks, documents, revisions, retained, here: objects.here }), "curate"] as const,
+						[curateApplyTool({ layouts, marks, documents, revisions, retained, here: objects.here }), "curate"] as const,
+					]),
 			// No switch gates the usage tool and no threshold gates its offering: it rides the kind while Use is held,
 			// offered below the threshold like mark and prune. The threshold gates the usage line, never the tools.
 			[usageTool(usage), undefined] as const,

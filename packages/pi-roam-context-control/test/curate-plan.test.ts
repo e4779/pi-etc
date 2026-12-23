@@ -366,6 +366,31 @@ it("refuses a protected group inside a span with the protected reason, ahead of 
 	);
 });
 
+it("refuses an extract run intersecting a surviving reworded record", () => {
+	const layout = threeGroups();
+	const rewords: readonly Reword[] = [{ entries: [2, 3], summary: "The old note.", version: 1 }];
+	// An all-extract run over entries the surviving record holds: the diff maps it to an extracts entry unchecked,
+	// and `store.reword` would silently push an intersecting record — the validation is the dry run that refuses.
+	const plan: CuratePlan = { ...emptyPlan(), extracts: [{ entries: [3] }] };
+	const out = validateCuratePlan(plan, layout, new Set(), rewords);
+	assert.ok(!out.ok, "the intersecting extract is refused");
+	if (out.ok) return;
+	assert.ok(
+		out.reasons.some((reason) => reason.includes("#2–#3") && reason.includes("already reworded") && reason.includes("revert it first")),
+		`the reason names the existing record and the two-step path: ${JSON.stringify(out.reasons)}`,
+	);
+});
+
+it("validates an extract run with the same entries as a surviving record: the compiled note rewrites it", () => {
+	const layout = threeGroups();
+	const rewords: readonly Reword[] = [{ entries: [2, 3], summary: "The old note.", version: 1 }];
+	// The model turned a fenced run into an extract run over the same entries: the compiled note rewrites the
+	// record's summary — the store's same-entries rewrite — so nothing refuses.
+	const plan: CuratePlan = { ...emptyPlan(), extracts: [{ entries: [2, 3] }] };
+	const out = validateCuratePlan(plan, layout, new Set(), rewords);
+	assert.ok(out.ok, `the same-entries extract validates: ${JSON.stringify(out.ok === false ? out.reasons : null)}`);
+});
+
 it("validates marks that intersect an existing reword span not being reverted", () => {
 	const layout = threeGroups();
 	const rewords: readonly Reword[] = [{ entries: [2, 3], summary: "The old note.", version: 1 }];

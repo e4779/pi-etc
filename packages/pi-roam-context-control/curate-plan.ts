@@ -179,7 +179,9 @@ export function diffCurate(
 
 /**
  * The apply's dry run: every refusal the apply must name, re-checked against the layout and the stores. The reword
- * refusals carry `resolveRewordSpan`'s own wording (the gap, the intersection, the length); the document-only rules
+ * refusals carry `resolveRewordSpan`'s own wording (the gap, the intersection, the length); an extract run over a
+ * surviving record's entries refuses with the intersection shape under its own name (the store would otherwise push
+ * an intersecting record in silence — the deferred Task-3 finding); the document-only rules
  * carry the spec's named reasons (the reworded span's two-step path, the tail-guard decline). The tail guard runs
  * against the POST-plan state: the plan's marks applied, its unmarks lifted, its reworded and extracted entries
  * leaving the marks, its reverts lifted — then `markWouldTripTailGuard` over that state.
@@ -231,7 +233,17 @@ export function validateCuratePlan(
 			reasons.push(`Reword refused: ${spanLabel(record.entries)} is already reworded; revert it first.`);
 		}
 	}
-	for (const extract of plan.extracts) checkSpan(extract.entries);
+	for (const extract of plan.extracts) {
+		checkSpan(extract.entries);
+		// The deferred Task-3 finding, closed here: an extract run over a SURVIVING record's entries. The diff maps
+		// an all-extract run to an extracts entry unchecked, and `store.reword` would push an intersecting record
+		// without a word — the validation is the dry run that refuses it with the reword intersection's own shape.
+		// The same-entries run is the rewrite path: the compiled note stands in the record, nothing refuses.
+		for (const record of recordsHolding(surviving, extract.entries)) {
+			if (key(record.entries) === key(extract.entries)) continue;
+			reasons.push(`Extract refused: ${spanLabel(record.entries)} is already reworded; revert it first.`);
+		}
+	}
 	for (const mark of plan.marks) {
 		for (const record of recordsHolding(surviving, mark)) reasons.push(rewordedSpanReason(record));
 	}
