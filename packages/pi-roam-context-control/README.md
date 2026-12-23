@@ -197,7 +197,7 @@ a decline tail-appends the decline line, once:
 
 ```
 [context-control] a threshold compaction was declined: marks made since the last reply leave ≈50.0k out of the
-request. If usage stays high, mark more, or prune at a boundary.
+request. If usage stays high, curate_view and curate_apply, or prune at a boundary.
 ```
 
 **The summary route — `compactionEngine`.** A kind field of version 7, `"off" | "pi-vcc"`, set through the kind's
