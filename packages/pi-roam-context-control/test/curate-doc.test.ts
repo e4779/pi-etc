@@ -84,6 +84,39 @@ it("renders a reword span: every spanned group reword, exactly one fence under t
 	assert.equal(fences, 1, "exactly one fence in the document");
 });
 
+it("round-trips adjacent records: render [2,3] + [4,5], parse ok, two runs each fenced under its own last block", () => {
+	const layout: Layout = {
+		asOf: 5,
+		groups: [
+			g([1], "user", 216, "first question"),
+			g([2], "assistant+results", 44_000, "the plan and the bash runs"),
+			g([3], "user", 20, "thanks"),
+			g([4], "assistant", 500, "the answer"),
+			g([5], "user", 30, "ok"),
+		],
+		measured,
+	};
+	const rewords: readonly Reword[] = [
+		{ entries: [2, 3], summary: "First conclusion.", version: 1 },
+		{ entries: [4, 5], summary: "Second conclusion.", version: 2 },
+	];
+	const text = renderCurateDoc(layout, new Set(), rewords);
+	const parsed = parseCurateDoc(text, layout);
+	assert.ok(parsed.ok, `adjacent records parse: ${JSON.stringify(parsed.ok === false ? parsed.errors : null)}`);
+	if (!parsed.ok) return;
+	assert.deepEqual(
+		parsed.blocks.map((block) => [block.anchor, block.status, block.note ?? null]),
+		[
+			["#1", "keep", null],
+			["#2", "reword", null],
+			["#3", "reword", "First conclusion."],
+			["#4", "reword", null],
+			["#5", "reword", "Second conclusion."],
+		],
+		"two runs: each fence sits under its own record's last block",
+	);
+});
+
 it("renders a protected group with the protected status token", () => {
 	const layout: Layout = {
 		asOf: 3,
@@ -254,20 +287,21 @@ it("refuses a fence before any block", () => {
 	assert.equal(parsed.errors[0]?.line, 1);
 });
 
-it("refuses a fence under an earlier block of a reword run, not the last", () => {
+it("terminates the record's run at a fence: a fenced block ends its run even with reword blocks after", () => {
 	const layout = threeGroups();
 	const text = [
 		"## #1 · user · reword",
 		"~~~note",
-		"too early",
+		"the first record's note",
 		"~~~",
 		"## #2 · assistant+results · reword",
 		"",
 	].join("\n");
 	const parsed = parseCurateDoc(text, layout);
-	assert.ok(!parsed.ok, "the fence must sit under the run's last block");
-	if (parsed.ok) return;
-	assert.match(parsed.errors[0]?.reason ?? "", /last block/i);
+	assert.ok(parsed.ok, `the fence terminates the run at #1; #2 is a second (unfenced) run: ${JSON.stringify(parsed.ok === false ? parsed.errors : null)}`);
+	if (!parsed.ok) return;
+	assert.equal(parsed.blocks[0]?.note, "the first record's note", "the note rides the fenced block");
+	assert.equal(parsed.blocks[1]?.note, undefined, "the following reword block starts its own run");
 });
 
 it("refuses an unclosed note fence", () => {

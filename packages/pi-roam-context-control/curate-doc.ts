@@ -53,8 +53,9 @@ function statusOf(group: GroupView, marked: ReadonlySet<number>, spanned: Readon
  * Render the collapsed curation document over a layout: one block per group in layout order — the anchor header
  * `## <ids> · <kind> · <status>`, then the advisory body (the `> preview` line when there is a preview, the
  * `> ≈<weight>` line always). A reworded block carries only its header; the run's last block carries the
- * record's note as the single `~~~note` … `~~~` fence under it. An id-less group renders as the fixed line
- * `## – · <kind> · fixed` with no body — there is no status token to change. The document ends with a newline.
+ * record's note as the single `~~~note` … `~~~` fence under it. Two adjacent records each carry their fence under
+ * their own last block. An id-less group renders as the fixed line `## – · <kind> · fixed` with no body — there is
+ * no status token to change. The document ends with a newline.
  */
 export function renderCurateDoc(layout: Layout, marked: ReadonlySet<number>, rewords: readonly Reword[]): string {
 	const spanned = rewordedEntries(rewords);
@@ -128,7 +129,9 @@ function findGroupFrom(layout: Layout, from: number, anchor: { first?: number; l
  * ignored. Inside a `~~~note` fence nothing is an anchor or a status; the fence closes at the first bare
  * `~~~` line, and any other `~~~`-prefixed line inside is an error. A fence lives only under the last block of
  * a reword run: one per run, none under an `extract` block (the engine fills that note), nowhere else. Errors
- * are collected with their 1-based line numbers and the answer is all-or-nothing.
+ * are collected with their 1-based line numbers and the answer is all-or-nothing. A `~~~note` fence terminates its
+ * record's run at its block, so two adjacent records — each fenced under its own last block — parse as two runs;
+ * "more than one fence" fires only for two fences under the same block.
  */
 export function parseCurateDoc(text: string, layout: Layout): ParseResult {
 	const lines = text.split("\n");
@@ -253,9 +256,10 @@ export function parseCurateDoc(text: string, layout: Layout): ParseResult {
 		}
 		i += 1;
 	}
-	// The fence checks, after the whole scan: a run is a maximal chain of reword/extract blocks, and its one
-	// fence must sit under the run's last block.
-	const fencedRuns = new Map<number, number>();
+	// The fence checks, after the whole scan. A `~~~note` fence terminates its record's run at its block, so the
+	// fenced block IS the run's last block — adjacent records (each fenced under its own last block) are two runs,
+	// and "more than one fence" fires only for two fences under the same block.
+	const fencedBlocks = new Map<number, number>();
 	for (const fence of fences) {
 		if (fence.afterBlock < 0) {
 			errors.push({
@@ -279,25 +283,12 @@ export function parseCurateDoc(text: string, layout: Layout): ParseResult {
 			});
 			continue;
 		}
-		let runEnd = fence.afterBlock;
-		while (runEnd + 1 < blocks.length) {
-			const next = blocks[runEnd + 1]!;
-			if (next.status !== "reword" && next.status !== "extract") break;
-			runEnd += 1;
-		}
-		if (runEnd !== fence.afterBlock) {
-			errors.push({
-				line: fence.line,
-				reason: `the fence at line ${fence.line} sits under an earlier block — a reword run carries its note under the run's last block`,
-			});
-			continue;
-		}
-		const seen = (fencedRuns.get(runEnd) ?? 0) + 1;
-		fencedRuns.set(runEnd, seen);
+		const seen = (fencedBlocks.get(fence.afterBlock) ?? 0) + 1;
+		fencedBlocks.set(fence.afterBlock, seen);
 		if (seen > 1) {
 			errors.push({
 				line: fence.line,
-				reason: `a reword run carries exactly one ~~~note fence — the run ending at "${blocks[runEnd]!.anchor}" has more than one`,
+				reason: `a reword run carries exactly one ~~~note fence — the block "${block.anchor}" has more than one`,
 			});
 			continue;
 		}
@@ -309,7 +300,7 @@ export function parseCurateDoc(text: string, layout: Layout): ParseResult {
 			});
 			continue;
 		}
-		blocks[runEnd] = { ...blocks[runEnd]!, note: trimmed };
+		blocks[fence.afterBlock] = { ...block, note: trimmed };
 	}
 	if (errors.length > 0) return { ok: false, errors };
 	return { ok: true, blocks };
