@@ -222,6 +222,53 @@ it("refuses a status change on a protected block, naming the protection reason",
 	assert.match(parsed.errors[0]?.reason ?? "", /system message/);
 });
 
+it("tolerates a stale protected status: the group is unprotected now, the block parses as keep", () => {
+	// The document is a view-time snapshot and protection is positional — the trailing group moves every turn.
+	// A group rendered "protected" that the current layout no longer protects is advisory: keep, never a refusal.
+	const layout = threeGroups();
+	const text = ["## #1 · user · protected", "## #2 · assistant+results · keep", "## #3 · user · keep", ""].join("\n");
+	const parsed = parseCurateDoc(text, layout);
+	assert.ok(
+		parsed.ok,
+		`a stale protected parses: ${JSON.stringify(parsed.ok === false ? parsed.errors : null)}`,
+	);
+	if (!parsed.ok) return;
+	assert.equal(parsed.blocks[0]?.status, "keep", "the stale protection normalizes to keep");
+	assert.equal(parsed.blocks.length, 3, "every block parses");
+});
+
+it("tolerates a stale fixed status: the group resolves entries now, the block parses as keep", () => {
+	// The id-less token "fixed" over a group that resolves entries now is advisory too: keep, never a refusal.
+	// (The parser-visible shape of the staleness: a header carrying the `fixed` token over an entries group —
+	// a `–` anchor resolves only an id-less group and never reaches this check.)
+	const layout = threeGroups();
+	const text = ["## #1 · user · fixed", "## #2 · assistant+results · keep", "## #3 · user · keep", ""].join("\n");
+	const parsed = parseCurateDoc(text, layout);
+	assert.ok(
+		parsed.ok,
+		`a stale fixed parses: ${JSON.stringify(parsed.ok === false ? parsed.errors : null)}`,
+	);
+	if (!parsed.ok) return;
+	assert.equal(parsed.blocks[0]?.status, "keep", "the stale fixed normalizes to keep");
+	assert.equal(parsed.blocks[0]?.first, 1, "the anchor's ids survive the normalization");
+});
+
+it("keeps the strict refusals: an id-less group whose status is not fixed still errors", () => {
+	// The tolerant directions are the stale ones only — an id-less group rendered anything but "fixed" is a real
+	// shape error, and stays one.
+	const layout: Layout = {
+		asOf: 1,
+		groups: [g([1], "user", 216, "first question"), g([], "user", 0, "")],
+		measured,
+	};
+	const text = ["## #1 · user · keep", "## – · user · keep", ""].join("\n");
+	const parsed = parseCurateDoc(text, layout);
+	assert.ok(!parsed.ok, "an id-less block must carry `fixed`");
+	if (parsed.ok) return;
+	assert.equal(parsed.errors[0]?.line, 2);
+	assert.match(parsed.errors[0]?.reason ?? "", /id-less/i);
+});
+
 it("refuses two ~~~note fences in one reword run", () => {
 	const layout = threeGroups();
 	const text = [

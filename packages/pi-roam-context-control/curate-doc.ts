@@ -137,7 +137,9 @@ function findGroupFrom(layout: Layout, from: number, anchor: { first?: number; l
  * Parse the document against the layout: a fence-aware line scan over the header grammar
  * `## <ids> · <kind> · <status>`. Anchors validate against the layout's groups in order — forward only, each
  * group at most once; a header matching a later group means the blocks between were deleted (the differ's
- * business; the parser reports the blocks it found and never errors on missing groups). Body lines are
+ * business; the parser reports the blocks it found and never errors on missing groups). Stale statuses are
+ * advisory: a group that lost its protection or resolved its entries since the render normalizes to "keep"
+ * (the document is a view-time snapshot; the parse runs against the current layout). Body lines are
  * ignored. Inside a `~~~note` fence nothing is an anchor or a status; the fence closes at the first bare
  * `~~~` line, and any other `~~~`-prefixed line inside is an error. A fence lives only under the last block of
  * a reword run: one per run, none under an `extract` block (the engine fills that note), nowhere else. Errors
@@ -232,36 +234,40 @@ export function parseCurateDoc(text: string, layout: Layout): ParseResult {
 					reason: `anchor "${anchorPart}" carries kind "${kindPart}" but the layout's group is "${group.roles}"`,
 				});
 			}
+			// The document is a snapshot of the layout at view time, and the parse validates against the layout as
+			// it is NOW — and protection is positional: the trailing group moves every turn. Two stale statuses are
+			// therefore advisory, not errors: a group that is no longer protected but the document still calls
+			// "protected", and a group that now resolves entries but the document still calls "fixed", both
+			// normalize to "keep" (the differ then treats them as keep). The opposite directions stay strict: a
+			// currently-protected group whose status is anything but "protected", and an id-less group whose status
+			// is anything but "fixed", are errors.
 			const status = statusPart as CurateStatus;
-			if (group.protected !== undefined && status !== "protected") {
-				errors.push({
-					line: lineNumber,
-					reason: `protected group (${group.protected}) — its status cannot change from protected`,
-				});
+			let effective: CurateStatus = status;
+			if (group.protected !== undefined) {
+				if (status !== "protected") {
+					errors.push({
+						line: lineNumber,
+						reason: `protected group (${group.protected}) — its status cannot change from protected`,
+					});
+				}
+			} else if (status === "protected") {
+				effective = "keep";
 			}
-			if (group.protected === undefined && status === "protected") {
-				errors.push({
-					line: lineNumber,
-					reason: `this group is not protected — its status cannot be protected`,
-				});
-			}
-			if (group.entries.length === 0 && status !== "fixed") {
-				errors.push({
-					line: lineNumber,
-					reason: `an id-less group is fixed — its status cannot change`,
-				});
-			}
-			if (group.entries.length > 0 && status === "fixed") {
-				errors.push({
-					line: lineNumber,
-					reason: `fixed belongs only to an id-less group — this group resolves entries`,
-				});
+			if (group.entries.length === 0) {
+				if (status !== "fixed") {
+					errors.push({
+						line: lineNumber,
+						reason: `an id-less group is fixed — its status cannot change`,
+					});
+				}
+			} else if (status === "fixed") {
+				effective = "keep";
 			}
 			blocks.push({
 				anchor: anchorPart,
 				kind: kindPart,
 				...(anchor.first !== undefined ? { first: anchor.first, last: anchor.last } : {}),
-				status,
+				status: effective,
 			});
 			i += 1;
 			continue;

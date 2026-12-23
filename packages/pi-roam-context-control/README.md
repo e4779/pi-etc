@@ -68,8 +68,13 @@ The grammar, so parsing is deterministic and testable:
   then drop).
 - **The document is a snapshot.** The layout is fixed at view time; groups that appear after the view are not in it
   and cannot be dropped by it (the snapshot rule: a group the last applied revision never carried is not the model's
-  deletion). The next view refreshes the layout. Marks and rewords live in the existing stores, so the compaction
-  guard (fresh marks counted) works unchanged, whatever the surface.
+  deletion). Stale statuses are advisory, not errors: the document is rendered against the view-time layout but the
+  parser validates against the current one, and protection is positional — a group that lost its protection or
+  resolved its entries since the render parses as `keep`. The next view heals the rest: when the cached document
+  still equals the revision (no model or person edit in flight), `curate_view` regenerates the canonical from the
+  current layout and applies it via exact edits — the next view heals a stale document. When the document differs
+  from the revision it is read as-is, never clobbered. Marks and rewords live in the existing stores, so the
+  compaction guard (fresh marks counted) works unchanged, whatever the surface.
 - **Collapse and expand.** Canonical blocks carry previews only; `curate_view` takes an optional
   `expand: { from, to }` (entry ids, at most 50 blocks — a soft bound) and rewrites the named blocks' bodies with
   their full retained text via exact edits, so the model can judge a heavy group's content before dropping it. After

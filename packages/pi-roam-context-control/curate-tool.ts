@@ -1,7 +1,8 @@
 // The two pens of the curation document: `curate_view`, its door, and `curate_apply`, its commit gate. The view
 // locates (or makes) the conversation's document under the reserved name, full-writes the canonical render when the
 // facet has none (a worker start, a head change, a missing document — A5's startup exception, so a stale document can
-// never show curation that is not applied), otherwise reads the document's text as it is now; `expand` rewrites the
+// never show curation that is not applied); otherwise reads the document's text as it is now, healing it to the
+// current canonical when it still equals the revision (the next view heals a stale document); `expand` rewrites the
 // named blocks' bodies from the retained messages via exact edits (bounded at 50 blocks) and updates the revision. The
 // apply is the model's direct pen: the model's exact replacements ride the call, and the tool applies them, reads, parses,
 // diffs against the last applied revision, validates the plan against every guard, compiles the `extract` runs' notes
@@ -178,7 +179,9 @@ interface ViewAnswer {
 
 /**
  * The view's body, in the chord scope. The facet's live reference for the conversation is the read path: the
- * document's text as it is now, the expand's edits applied over it when asked, the revision following every write.
+ * document's text as it is now, healed to the current canonical when it still equals the revision (the spec's
+ * "the next view heals a stale document"), the expand's edits applied over it when asked, the revision following
+ * every write.
  * A miss — the re-open's missing-id signal alone (a worker start, a head change, a document the person removed) —
  * falls through to locate-or-make: the reserved name finds the document across a restart, a miss makes one — and
  * then the canonical render is full-written to it and kept as the revision (A5's startup exception: the facet state
@@ -195,6 +198,7 @@ export async function viewOf(
 	layout: Layout,
 	deps: CurateViewDeps,
 	expand: { readonly from: number; readonly to: number } | undefined,
+	heal = true,
 ): Promise<ViewAnswer> {
 	const { documents, revisions, retained, marks, here } = deps;
 	// The facet's reference for this conversation. A reference travels with its call scope — one made in an earlier
@@ -213,7 +217,28 @@ export async function viewOf(
 			documents.delete(conversationId);
 		} else {
 			documents.set(conversationId, { id: cached.id, ref });
-			const { markdown } = await ref.readText({}, ctx);
+			let { markdown } = await ref.readText({}, ctx);
+			// The view heals its own stale canonical: the document is the layout's render at view time, and the
+			// layout moves every turn (the trailing group is positional). When the document's current text
+			// byte-equals the conversation's revision — the plugin's own canonical, no model or person edit in
+			// flight — the canonical text is regenerated from the CURRENT layout and store state and applied
+			// through the same exact-edits machinery (one edit call; above the document tool's 100-edit cap the
+			// regeneration is skipped and the document is answered as-is). When the text differs from the revision
+			// a model or script is mid-edit: the document is read as-is, never clobbered. The heal is the view
+			// tool's promise only: `applyOf`'s ensure call passes `heal: false`, because the model's edits rode the
+			// text the view answered and the apply's own regeneration wave owns the document after them.
+			if (heal && revisions.get(conversationId) === markdown) {
+				const canonical = renderCurateDoc(layout, marks.snapshot(conversationId), marks.rewords(conversationId));
+				if (canonical !== markdown) {
+					const regen = regenerationEdits(markdown, canonical);
+					if (regen.refused === undefined && regen.edits.length > 0 && regen.edits.length <= EDITS_CALL_MAX) {
+						await ref.edit({ edits: [...regen.edits] }, ctx);
+						const now = await ref.readText({}, ctx);
+						markdown = now.markdown;
+						revisions.set(conversationId, markdown);
+					}
+				}
+			}
 			// The expand, when asked, over the text as it is now — the document is the model's surface between
 			// views, and the expand wave lands on what the model (or a person) left there.
 			const outcome = expand === undefined ? undefined : await expandBlocks(ctx, ref, conversationId, layout, retained, markdown, expand);
@@ -550,8 +575,11 @@ export async function applyOf(
 	const { marks, documents, revisions, retained } = deps;
 	// (0) The document exists and this call holds its reference: the view's own path re-opens the cached reference
 	// (a reference travels with its call scope) or locates-or-makes across a restart — the make's full write sets the
-	// revision the diff runs against (A5's startup exception).
-	await viewOf(ctx, conversationId, layout, deps, undefined);
+	// revision the diff runs against (A5's startup exception). No heal here: the model's edits were authored against
+	// the text the view answered, and regenerating under them would move the blocks they target; the parser's stale-
+	// status tolerance (curate-doc.ts) is what lets a stale document apply, and the apply's own regeneration wave
+	// (8) owns the document after the edits.
+	await viewOf(ctx, conversationId, layout, deps, undefined, false);
 	const entry = documents.get(conversationId);
 	if (entry === undefined) return refuse("the curation document could not be opened");
 	// The stored reference is the write-ticked one the view opened (the map's type is the plain contract; the tick is

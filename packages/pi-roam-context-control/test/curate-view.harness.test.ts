@@ -111,7 +111,7 @@ if (roam && testing && worker && curateTool && marksStore) {
 			assert.match(answers[0]!.text, /· user · /, `the user group is listed: ${answers[0]!.text}`);
 		});
 
-		it("finds the document on the next view and answers its text as it is now", async () => {
+		it("heals the document on the next view: the layout grew between the rounds, the second view answers the fresh canonical", async () => {
 			await (await h.harness(context)).ready(context);
 			h.respond([
 				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
@@ -124,10 +124,64 @@ if (roam && testing && worker && curateTool && marksStore) {
 			assert.equal(answers.length, 2, `both views answered: ${JSON.stringify(h.results())}`);
 			assert.ok(!answers[0]!.isError, `the first view succeeded: ${answers[0]!.text}`);
 			assert.ok(!answers[1]!.isError, `the second view succeeded: ${answers[1]!.text}`);
-			// The second view found the document (the facet's map) and read it as it is now — the same snapshot:
-			// the layout grew between the two rounds, but the document is the view-time snapshot until it is
-			// regenerated.
-			assert.equal(answers[0]!.text, answers[1]!.text, `the second view answers the same text: ${answers[1]!.text}`);
+			// The second view found the document (the facet's map) and healed it: the layout grew between the two
+			// rounds (the first view's own tool call and result), the document still equalled the revision (no model
+			// or person edit in flight), so the canonical was regenerated from the current layout and applied —
+			// the answered text is the fresh canonical, not the view-time snapshot.
+			assert.notEqual(answers[0]!.text, answers[1]!.text, `the second view answers the healed canonical: ${answers[1]!.text}`);
+			assert.match(
+				answers[1]!.text,
+				/· assistant\+results · /,
+				`the grown layout's group is in the healed document: ${answers[1]!.text}`,
+			);
+			// The earlier blocks survive the heal: the ask's user group is still there, with its header.
+			assert.match(answers[0]!.text, /· user · /, `the first view carried the user group: ${answers[0]!.text}`);
+			assert.match(answers[1]!.text, /· user · /, `the healed document carries it too: ${answers[1]!.text}`);
+		});
+
+		it("the next view heals a stale document: a fresh request's layout lands and the stale protected status is gone", async () => {
+			await (await h.harness(context)).ready(context);
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
+			]);
+			const first = await h.ask("first question", context);
+			assert.equal(first.status, "done", `the first run settled: ${JSON.stringify(first)}`);
+			const firsts = viewAnswers(h);
+			assert.equal(firsts.length, 1, `the first view answered: ${JSON.stringify(h.results())}`);
+			assert.ok(!firsts[0]!.isError, `the first view succeeded: ${firsts[0]!.text}`);
+			// The first ask's trailing user group renders protected — the trailing group is the projection's
+			// own rule, and protection is positional: it moves with every request.
+			const stale = /^## #(\d+) · user · protected$/m.exec(firsts[0]!.text);
+			assert.ok(stale !== null, `the trailing user group renders protected: ${firsts[0]!.text}`);
+			// A fresh request advances the layout: the old trailing group is no longer trailing (the new ask's
+			// user message is), so the canonical would render it keep — but the document still says protected.
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
+			]);
+			const second = await h.ask("second question", context);
+			assert.equal(second.status, "done", `the second run settled: ${JSON.stringify(second)}`);
+			const answers = viewAnswers(h);
+			assert.equal(answers.length, 2, `both views answered: ${JSON.stringify(h.results())}`);
+			const healed = answers[1]!;
+			assert.ok(!healed.isError, `the healed view succeeded: ${healed.text}`);
+			// The stale protected status is gone: the old trailing group renders keep in the healed canonical…
+			// (header lines only — a later block's preview quotes the old document's text verbatim).
+			assert.ok(
+				!new RegExp(`^## #${stale![1]} · user · protected$`, "m").test(healed.text),
+				`the stale protected status is gone: ${healed.text}`,
+			);
+			assert.ok(
+				new RegExp(`^## #${stale![1]} · user · keep$`, "m").test(healed.text),
+				`the old trailing group renders keep now: ${healed.text}`,
+			);
+			// …and the fresh trailing user group carries the protected token.
+			assert.match(
+				healed.text,
+				/^## #\d+ · user · protected$/m,
+				`the fresh trailing user group is protected: ${healed.text}`,
+			);
 		});
 
 		it("expands the named block's body from the retained messages", async () => {
