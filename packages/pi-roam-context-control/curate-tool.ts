@@ -723,7 +723,7 @@ function withPresence(
 		if (group.entries.length === 0) continue;
 		const anchor = anchorOf(group);
 		if (have.has(anchor)) continue;
-		if (seenByRevision !== undefined && !seenByRevision.has(anchor)) continue;
+		if (seenByRevision !== undefined && seenByRevision.has(anchor)) continue;
 		if (group.entries.some((entryId) => spanned.has(entryId))) continue;
 		// The store's own status: a wholly-marked group synthesizes as `drop` (the diff then pushes nothing — it is
 		// already marked), else `keep` (the diff pushes nothing — nothing is marked on it).

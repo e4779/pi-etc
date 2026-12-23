@@ -523,6 +523,51 @@ if (roam && testing && worker && curateTool && marksStore) {
 			assert.deepEqual([...setup.marks.rewords(setup.conversationId)], [], "no reword landed");
 		});
 
+		// The snapshot rule on injected references: the live harness's view and apply share ONE request (the
+		// protection rule is positional — a document or revision rendered in one request meets a moved trailing
+		// group in the next, and the parse refuses it), so the revision-aware branches of `withPresence` are pinned
+		// here, where the layout, the document and the revision are all fixtures. A group the revision carried and
+		// the document now lacks stays absent — the differ's deleted pass marks it. A group the revision never
+		// carried (the layout grew after the view) synthesizes with the store's status and is left alone.
+
+		it("marks a whole deleted block: the revision carried it, the document lacks it, the differ's deleted pass marks it", async () => {
+			const layout = threeGroups();
+			// The document carries the first group's whole block; the edits wave deletes it (header and body).
+			const setup = direct({ layout, docText: renderCurateDoc(layout, new Set(), []) });
+			const blockText = "## #1 · user · keep\n> first question\n> ≈216\n";
+			const answer = await curateTool.applyOf(
+				setup.guardedCtx,
+				setup.conversationId,
+				layout,
+				setup.deps as never,
+				[{ old: blockText, new: "" }],
+			);
+			assert.match(answer.text, /marked #1\b/, `the deleted group is marked: ${answer.text}`);
+			assert.match(answer.text, /Discard set: 1 entry in 1 group/, `the yield is there: ${answer.text}`);
+			// The plan committed: the store holds the group's entry, and the regenerated document shows it dropped
+			// (the projection then keeps it out of the next request — the keep→drop test pins that half).
+			assert.deepEqual([...setup.marks.snapshot(setup.conversationId)], [1], "the store holds exactly the group");
+			assert.match(setup.doc.text, /## #1 · user · drop/, `the document shows the drop: ${setup.doc.text}`);
+		});
+
+		it("does not mark a group the revision never carried: the layout grew after the view, the group synthesizes and stays", async () => {
+			// The view-time layout is the three-group fixture; the apply's layout grew — #4 appeared after the view.
+			const viewLayout = threeGroups();
+			const layout: Layout = {
+				asOf: 4,
+				groups: [...viewLayout.groups, g([4], "user", 20, "thanks again")],
+				measured,
+			};
+			const setup = direct({ layout, docText: renderCurateDoc(viewLayout, new Set(), []) });
+			const answer = await curateTool.applyOf(setup.guardedCtx, setup.conversationId, layout, setup.deps as never, undefined);
+			// The post-view group is absent from the document and from the revision: it synthesizes with the
+			// store's own status (keep) and the diff leaves it alone — nothing changed, nothing marked.
+			assert.match(answer.text, /nothing changed/, `the post-view group is not marked: ${answer.text}`);
+			assert.equal(setup.marks.version(setup.conversationId), 0, "the stores were untouched");
+			// The document heals to the grown layout: the post-view group rides in as a keep block.
+			assert.match(setup.doc.text, /## #4 · user · keep/, `the post-view group is in the healed document: ${setup.doc.text}`);
+		});
+
 		it("refuses a regeneration wave above the 100-edit cap with the named recovery path", async () => {
 			// A 101-group layout, every block's body edited away from the canonical form: the wave needs 101 edits.
 			const groups: GroupView[] = [];

@@ -20,6 +20,7 @@ import type { MeterReading } from "./meter.ts";
 import type { Reword } from "./marks.ts";
 import { rewordedEntries, spanGroupsOf } from "./reword.ts";
 import { buildRewordNote } from "./visibility.ts";
+import { RECALL_NOTE } from "./vendor/pi-vcc/core/format.ts";
 
 /** The slack in background zones the room carries: the decline needs `2 * backgroundTokens` of marks to be worth it. */
 export const DECLINE_SLACK_ZONES = 2;
@@ -151,6 +152,33 @@ export const SUMMARY_PREFIX =
 	"The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
 export const SUMMARY_SUFFIX = "\n</summary>";
 
+/** A vendored-format section header line: `[Title Case]` — every word capitalised (`[Files And Changes]`,
+ *  `[Tracked Commands]`). The vendored titles are the fixed set `formatSummary` writes, so the capitalised-word
+ *  shape is the whole of what they can look like; a prose head never opens with one. */
+const SECTION_HEADER = /^\[[A-Z][A-Za-z0-9]*(?: [A-Z][A-Za-z0-9]*)*\]/;
+
+/** The blank-line separator `formatSummary` and `compile` join the sections and the recall note with. */
+const SECTION_SEPARATOR = "\n\n---\n\n";
+
+/** The recall note matched the way the vendored core matches it (`RECALL_NOTE_RE` in `summarize.ts`): the note is
+ *  longer than the wrap width, so `wrapLongLines` breaks it across lines and its words separate by any whitespace. */
+const RECALL_NOTE_RE = new RegExp(
+	RECALL_NOTE.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"),
+);
+
+/**
+ * Does the text probe as a pi-vcc summary — the fork's face probe (`pi-roam-face-design.md`: fold only when the
+ * head marker probes as a pi-vcc summary; a foreign one, e.g. the built-in LLM summarizer's, is passed as
+ * `undefined`)? Any one of the vendored format's stable markers: a `[Title Case]` section header at the start, the
+ * recall note (however wrapped), or the blank-line separator the sections join with. A foreign head — LLM prose —
+ * carries none of them.
+ */
+export function probesAsPiVccSummary(text: string): boolean {
+	if (SECTION_HEADER.test(text)) return true;
+	if (RECALL_NOTE_RE.test(text)) return true;
+	return text.includes(SECTION_SEPARATOR);
+}
+
 /**
  * Folds the previous summary out of the compaction input, the fork's `before-compact.ts` probe ported: Durable's
  * head marker for a second compaction is the first compaction entry, and its model message — the wrapped summary —
@@ -159,10 +187,13 @@ export const SUMMARY_SUFFIX = "\n</summary>";
  * as the merged previous) — the fork avoids the same doubling by starting its summary window after the previous
  * compaction (`boundaryStart` in `prepareCompaction`).
  *
- * The simplest correct form: only the head message is probed, and only the exact shape Durable writes (a user
- * message with one text part, wrapped, non-empty inside). Anything else passes through untouched with no previous
- * summary — a compaction with no predecessor, or one whose head is not a compaction entry. The hook input carries no
- * `previousSummary` of its own; the wrapped head message is the way to see it.
+ * The head is probed twice: the exact shape Durable writes (a user message with one text part, wrapped, non-empty
+ * inside), and — per the fork's face — the pi-vcc format itself (`probesAsPiVccSummary`): only a head that probes
+ * as a pi-vcc summary folds, so a wrapped foreign summary (the built-in LLM summarizer's, which a fresh install
+ * produces first) comes back as `undefined` and stays in the transcript rather than being merged into sections it
+ * does not share markers with. Anything else passes through untouched with no previous summary — a compaction with
+ * no predecessor, or one whose head is not a compaction entry. The hook input carries no `previousSummary` of its
+ * own; the wrapped head message is the way to see it.
  */
 export function foldPreviousSummary(messages: readonly Message[]): {
 	readonly messages: Message[];
@@ -182,5 +213,6 @@ export function foldPreviousSummary(messages: readonly Message[]): {
 	if (!text.startsWith(SUMMARY_PREFIX) || !text.endsWith(SUMMARY_SUFFIX)) return pass();
 	const inner = text.slice(SUMMARY_PREFIX.length, text.length - SUMMARY_SUFFIX.length);
 	if (inner.trim() === "") return pass();
+	if (!probesAsPiVccSummary(inner)) return pass();
 	return { messages: [...rest], previousSummary: inner };
 }
