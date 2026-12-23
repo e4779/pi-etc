@@ -166,6 +166,83 @@ if (roam && testing && worker && curateTool && marksStore) {
 			assert.match(second.text, /^> ≈/m, `the weight line stays: ${second.text}`);
 		});
 	});
+
+	// The cached path's failure classification, without a harness: the reopen is injected, and the read path runs on
+	// a reference of the test's own — so no live context is needed, and the guarded one proves none was touched.
+	describe("the curate_view cached path's failure classification", () => {
+		/** A layout the cached path never reads: enough for the type, unused at runtime on these paths. */
+		const layout = { asOf: 1, groups: [], measured: {} } as never;
+
+		function guardedCtx() {
+			return new Proxy(
+				{},
+				{
+					get() {
+						throw new Error("the guarded context must not be touched");
+					},
+				},
+			) as never;
+		}
+
+		it("errors the tool on a transient read failure, never full-writing over the document", async () => {
+			const conversationId = 4242 as never;
+			const transient = new Error("transient read failure");
+			let writes = 0;
+			const ref = {
+				readText: async () => {
+					throw transient;
+				},
+				edit: async () => {
+					throw new Error("the edit must not run");
+				},
+				writeText: async () => {
+					writes += 1;
+					throw new Error("the full write must not run");
+				},
+			};
+			const documents = new Map([[conversationId, { id: 77 as never, ref: ref as never }]]);
+			const deps = {
+				layouts: new Map([[conversationId, layout]]),
+				marks: marksStore.createMarksStore(),
+				documents,
+				revisions: new Map(),
+				retained: new Map(),
+				here: undefined as never,
+				reopen: async () => ref as never,
+			};
+			await assert.rejects(
+				() => curateTool.viewOf(guardedCtx(), conversationId, layout, deps, undefined),
+				/transient read failure/,
+				"the transient failure propagates as the tool's error, not a miss",
+			);
+			assert.equal(writes, 0, "no full write ran over the document");
+			assert.ok(documents.has(conversationId), "the cached entry survives the failure");
+		});
+
+		it("falls through to locate-or-make only on the missing-id signal", async () => {
+			const conversationId = 4242 as never;
+			const documents = new Map([[conversationId, { id: 77 as never, ref: {} as never }]]);
+			const deps = {
+				layouts: new Map([[conversationId, layout]]),
+				marks: marksStore.createMarksStore(),
+				documents,
+				revisions: new Map(),
+				retained: new Map(),
+				here: undefined as never,
+				reopen: async () => undefined,
+			};
+			// The miss drops the stale entry and falls through to locate-or-make: the name lookup fails open
+			// (findByName swallows any failure, the guarded context's included), so the next step is the make —
+			// with no session objects here, its own failure is the proof the fall-through ran, and it ran past
+			// the cached entry, never over it.
+			await assert.rejects(
+				() => curateTool.viewOf(guardedCtx(), conversationId, layout, deps, undefined),
+				/makes|make/,
+				"the miss falls through to locate-or-make and its make runs",
+			);
+			assert.ok(!documents.has(conversationId), "the stale entry was dropped");
+		});
+	});
 } else {
 	console.log("skipping the curate_view harness tests: @earendil-works/pi-roam is not linked");
 }

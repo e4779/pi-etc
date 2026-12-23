@@ -2,16 +2,19 @@
 // reserved name, full-writes the canonical render when the facet has none (a worker start, a head change, a missing
 // document — A5's startup exception, so a stale document can never show curation that is not applied), otherwise
 // reads the document's text as it is now; `expand` rewrites the named blocks' bodies from the retained messages via
-// exact edits (bounded at 50 blocks) and updates the revision. The answer carries the document's text cut at 8k
-// characters ON A LINE BOUNDARY with the cut named, and the document's id: the model's edits are exact replacements,
-// and past the cut it must read the document whole before writing edits for those blocks — a fragment quoted as
-// `old` would replace a substring of the line, corrupting it. Runtime pi-roam imports live here (a tool file), as in
-// `worker.ts` and `prune-tool.ts`.
+// exact edits (bounded at 50 blocks) and updates the revision. Only the cached document's re-open reads a miss, and
+// only its missing-id signal: every later failure (an abort, a transient read, an expand edit conflict over a
+// concurrent person edit) propagates as a tool error — a conflict must refuse, never full-write over live edits. The
+// answer carries the document's text cut at 8k characters ON A LINE BOUNDARY with the cut named, and the document's
+// id: the model's edits are exact replacements, and past the cut it must read the document whole before writing edits
+// for those blocks — a fragment quoted as `old` would replace a substring of the line, corrupting it. Runtime pi-roam
+// imports live here (a tool file), as in `worker.ts` and `prune-tool.ts`.
 
 import {
 	type Ctx,
 	checkValue,
 	int,
+	isChordError,
 	nul,
 	obj,
 	opt,
@@ -19,10 +22,11 @@ import {
 	type Reference,
 	str,
 	type Static,
+	thingsMessages,
+	ThingsList,
 	union,
 	type WithTicks,
 } from "@earendil-works/pi-roam/v1";
-import { ThingsList } from "@earendil-works/pi-roam/v1";
 import { DocumentId, DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import type { ConversationId, Message } from "@earendil-works/pi-roam/v1/worker";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
@@ -51,7 +55,7 @@ export interface CurationDocument {
 
 /** The document's reference with the write tick granted: the members the view calls (`readText`, `edit`,
  *  `writeText`). */
-type DocWrite = WithTicks<typeof DocumentKind.contract, ["write"]>;
+export type DocWrite = WithTicks<typeof DocumentKind.contract, ["write"]>;
 
 /** The view's dependencies: the published layouts and the marks store beside the three maps the document rides on —
  *  `documents` (the facet's references, cleared with the marks on a head change), `revisions` (the last text written
@@ -65,6 +69,10 @@ export interface CurateViewDeps {
 	readonly revisions: Map<ConversationId, string>;
 	readonly retained: Map<ConversationId, readonly Message[]>;
 	readonly here: SessionObjects["here"];
+	/** Test seam: re-opens the cached document's writable reference — the miss answers `undefined`, every other
+	 *  failure throws, as the default `reopenCached` does. Injected only by tests that need to fail the re-open or
+	 *  hand the read path a reference of their own; the worker never sets it. */
+	readonly reopen?: (ctx: Ctx<PiRoamPrincipal>, id: DocumentId) => Promise<DocWrite | undefined>;
 }
 
 /** The answer's cut: 8k characters, on a line boundary, the cut named. */
@@ -154,12 +162,17 @@ interface ViewAnswer {
 /**
  * The view's body, in the chord scope. The facet's live reference for the conversation is the read path: the
  * document's text as it is now, the expand's edits applied over it when asked, the revision following every write.
- * A miss (a worker start, a head change, a document the person removed) falls through to locate-or-make: the
- * reserved name finds the document across a restart, a miss makes one — and then the canonical render is
- * full-written to it and kept as the revision (A5's startup exception: the facet state is the truth, the document
- * follows it, so a stale document can never show curation that is not applied).
+ * A miss — the re-open's missing-id signal alone (a worker start, a head change, a document the person removed) —
+ * falls through to locate-or-make: the reserved name finds the document across a restart, a miss makes one — and
+ * then the canonical render is full-written to it and kept as the revision (A5's startup exception: the facet state
+ * is the truth, the document follows it, so a stale document can never show curation that is not applied). Any
+ * other failure on the cached path (an abort, a transient read, an expand edit conflict over a concurrent person
+ * edit) propagates as a tool error: A5's full-write exception covers a genuinely missing document, never an error
+ * path — a conflict must refuse, never overwrite live edits.
+ *
+ * Exported for the tests: the cached path with an injected `reopen` needs no live context.
  */
-async function viewOf(
+export async function viewOf(
 	ctx: Ctx<PiRoamPrincipal>,
 	conversationId: ConversationId,
 	layout: Layout,
@@ -174,8 +187,14 @@ async function viewOf(
 	// locate-or-make.
 	const cached = documents.get(conversationId);
 	if (cached !== undefined) {
-		try {
-			const ref = await getThingWith(DocumentKind, cached.id, "write", ctx);
+		// The re-open is the one step that reads a miss, and only its missing-id signal (`reopenCached`): the
+		// document is gone and the fall-through below makes a fresh one. Everything after it runs on a document
+		// known to exist, and its failures propagate as tool errors — never as "the document is gone".
+		const ref = deps.reopen === undefined ? await reopenCached(ctx, cached.id) : await deps.reopen(ctx, cached.id);
+		if (ref === undefined) {
+			// The stored id no longer opens (the document was removed, or never was): a fresh one below.
+			documents.delete(conversationId);
+		} else {
 			documents.set(conversationId, { id: cached.id, ref });
 			const { markdown } = await ref.readText({}, ctx);
 			// The expand, when asked, over the text as it is now — the document is the model's surface between
@@ -191,9 +210,6 @@ async function viewOf(
 				return { text: now.markdown, document: cached.id };
 			}
 			return { text: markdown, document: cached.id };
-		} catch {
-			// The stored id no longer opens (the document was removed, or never was): a fresh one below.
-			documents.delete(conversationId);
 		}
 	}
 	// Locate or make: the reserved name finds the document across a worker restart; a miss makes one. Then the
@@ -218,6 +234,31 @@ async function viewOf(
 		}
 	}
 	return { text, document: id };
+}
+
+/**
+ * The cached document's re-open for this call: its reference with the write tick granted. The miss — the
+ * missing-id signal alone, `reopenMissing` below — answers `undefined` so the caller falls through to
+ * locate-or-make. Every other failure (an abort, a transient transport error, a tick refusal over a document that
+ * does exist) is thrown as it came: the caller must never read it as "the document is gone" and full-write over
+ * live edits.
+ */
+async function reopenCached(ctx: Ctx<PiRoamPrincipal>, id: DocumentId): Promise<DocWrite | undefined> {
+	try {
+		return await getThingWith(DocumentKind, id, "write", ctx);
+	} catch (error) {
+		if (isMissingDocument(error)) return undefined;
+		throw error;
+	}
+}
+
+/** Whether the error is the missing-id signal: the things layer's `notReachable` refusal — the one `getThing` throws
+ *  when the thing is gone, of another kind, or out of reach (the same shape the harness's `unlessNotGiven` tests for
+ *  `notGiven`). Any other error — a bare refusal, an abort, a transport failure — is not a miss. */
+function isMissingDocument(error: unknown): boolean {
+	if (!isChordError(error) || error.code !== "forbidden") return false;
+	const message = (error.details as { readonly message?: { readonly namespace?: string; readonly key?: string } } | undefined)?.message;
+	return message?.namespace === thingsMessages.namespace && message?.key === "notReachable";
 }
 
 /** The expand's outcome: a named refusal (the bound), or whether any block was rewritten (the revision follows a
@@ -265,10 +306,12 @@ async function expandBlocks(
 		const anchor = anchorOf(group);
 		const start = lines.findIndex((line) => line.startsWith(`## ${anchor} · `));
 		if (start < 0) continue; // the block is gone from the document (the model edited it): leave it alone
+		// `end` stops at the next header or `~~~` line, so the body can never hold a fence line: a reword block's
+		// note IS its content (left as it is), and no edit below could ever span a fence.
 		let end = start + 1;
 		while (end < lines.length && !lines[end].startsWith("## ") && !lines[end].startsWith("~~~")) end++;
 		const body = lines.slice(start + 1, end);
-		if (!body.some((line) => line.startsWith("> ")) || body.some((line) => line.startsWith("~~~"))) continue;
+		if (!body.some((line) => line.startsWith("> "))) continue;
 		edits.push({
 			old: lines.slice(start, end).join("\n"),
 			new: [lines[start]!, ...fullBody(messages.slice(partition.start, partition.end)), `> ≈${fmt(group.estTokens)}`].join("\n"),
