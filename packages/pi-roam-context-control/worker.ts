@@ -58,10 +58,10 @@ import { contextControlPlugin } from "./plugin.ts";
 import { buildKeyMap, projectMessages } from "./projection.ts";
 import { curateApplyTool, curateViewTool, type CurationDocument } from "./curate-tool.ts";
 import { rewordedEntries } from "./reword.ts";
-import { CURATE_APPLY_TOOL, CURATE_VIEW_TOOL } from "./tool-names.ts";
+import { CURATE_VIEW_TOOL } from "./tool-names.ts";
 import { PRUNE_TOOL } from "./prune.ts";
 import { pruneTool } from "./prune-tool.ts";
-import { buildDeclineLine, buildRestartLine, buildRewordNote, buildVisibilityLine } from "./visibility.ts";
+import { buildDeclineLine, buildRestartLine, buildVisibilityLine } from "./visibility.ts";
 
 /** The switches of a held thing's reference read with Use: `disabled`, as the kind gives it (TypeScript can't follow
  *  it through the generic kind, as the harness's own `switchedTools` reads it). `meterThreshold` comes with version
