@@ -69,6 +69,7 @@ import {
 } from "./meter.ts";
 import { contextControlPlugin } from "./plugin.ts";
 import { buildKeyMap, projectMessages } from "./projection.ts";
+import { curateViewTool, type CurationDocument } from "./curate-tool.ts";
 import {
 	REWORD_DESCRIPTION,
 	formatRevert,
@@ -78,7 +79,7 @@ import {
 	rewordArgsError,
 	spanLabel,
 } from "./reword.ts";
-import { INSPECT_TOOL, REWORD_TOOL } from "./tool-names.ts";
+import { CURATE_VIEW_TOOL, INSPECT_TOOL, REWORD_TOOL } from "./tool-names.ts";
 import { PRUNE_TOOL } from "./prune.ts";
 import { pruneTool } from "./prune-tool.ts";
 import { buildDeclineLine, buildRestartLine, buildRewordNote, buildVisibilityLine } from "./visibility.ts";
@@ -225,6 +226,14 @@ export default defineFacet((host, self) => {
 	// by the projection hook before it projects and read by the inspect tool — tools cannot read entries, so the
 	// layout rides the facet's memory beside the scans.
 	const layouts = new Map<ConversationId, Layout>();
+	// The curation documents and what rides beside them, one per conversation: the document thing the model curates
+	// (its id and a write-ticked reference), the last text the facet wrote or expanded it to (what the next apply
+	// diffs against), and the retained pre-projection messages of the latest request (what the expand's full bodies
+	// are rendered from). All three go with the conversation's marks on a head change — the projection hook's clear
+	// path — so a new context starts with a fresh document, and the curate_view tool reads them through its deps.
+	const documents = new Map<ConversationId, CurationDocument>();
+	const revisions = new Map<ConversationId, string>();
+	const retained = new Map<ConversationId, readonly Message[]>();
 	// The published usage: both `beforeRequest` handlers write it, the sections and the usage tool read it. The
 	// threshold mirrors the held thing's `meterThreshold`, and `offered` whether the held thing offers the usage
 	// tools — both written on every give of the Use part below.
@@ -241,7 +250,7 @@ export default defineFacet((host, self) => {
 				// shows is the previous request's — "from the last reply" semantics, accepted.
 				section("context-control-usage", (input) => {
 					const offered = input.agent.tools.some((tool) =>
-						[MARK_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL].includes(tool.name),
+						[MARK_TOOL, PRUNE_TOOL, CURATE_VIEW_TOOL, CONTEXT_USAGE_TOOL].includes(tool.name),
 					);
 					if (!offered) return undefined;
 					return usageLine(usage.readings.get(input.conversationId), usage.threshold);
@@ -251,7 +260,11 @@ export default defineFacet((host, self) => {
 				// The projection handler runs before the meter handler: the meter reads the projected list, and both
 				// lines coexist in one request.
 				hook(GenerationTask, {
-					beforeRequest: projectionBeforeRequest(marks, scans, layouts, usage, declined, declinePending),
+					beforeRequest: projectionBeforeRequest(marks, scans, layouts, usage, declined, declinePending, {
+						retained,
+						documents,
+						revisions,
+					}),
 				}),
 				hook(GenerationTask, {
 					beforeRequest: meterBeforeRequest(usage),
@@ -326,14 +339,19 @@ export default defineFacet((host, self) => {
 		// offered — the flag rides the same give as the threshold and moves with it.
 		usage.offered = true;
 		const off = use.disabled.value;
-		const tools: readonly HarnessTool[] = [
-			...(off.includes("prune") ? [] : [pruneTool()]),
-			...(off.includes("mark") ? [] : [markTool(marks, layouts)]),
-			...(off.includes("inspect") ? [] : [inspectTool({ layouts, marks })]),
-			...(off.includes("reword") ? [] : [rewordTool(marks, layouts)]),
+		// Each tool beside the switch that gates it: `switchOf` (the name's last `__` part) for the kind's namespaced
+		// tools, the explicit name for `curate_view` — the version-7 switch is `curate`, not the tool's whole name.
+		const tools: readonly (readonly [HarnessTool, string | undefined])[] = [
+			...(off.includes("prune") ? [] : [[pruneTool(), undefined] as const]),
+			...(off.includes("mark") ? [] : [[markTool(marks, layouts), undefined] as const]),
+			...(off.includes("inspect") ? [] : [[inspectTool({ layouts, marks }), undefined] as const]),
+			...(off.includes("reword") ? [] : [[rewordTool(marks, layouts), undefined] as const]),
+			...(off.includes("curate")
+				? []
+				: [[curateViewTool({ layouts, marks, documents, revisions, retained, here: objects.here }), "curate"] as const]),
 			// No switch gates the usage tool and no threshold gates its offering: it rides the kind while Use is held,
 			// offered below the threshold like mark and prune. The threshold gates the usage line, never the tools.
-			usageTool(usage),
+			[usageTool(usage), undefined] as const,
 		];
 		// The switches off as one string in the kind's order, compared with `===`: an exception to the repo's
 		// no-serialized-compare rule (a rare flip; simple), as the context tools' part does. The threshold is
@@ -346,7 +364,7 @@ export default defineFacet((host, self) => {
 		];
 		if (use.meterThreshold !== undefined) agains.push(againWhen([use.meterThreshold], (threshold) => threshold));
 		return {
-			tools: tools.map((tool) => guarded(tool, nearest, inEffect)),
+			tools: tools.map(([tool, switchName]) => guarded(tool, nearest, inEffect, switchName)),
 			...managedPart(off),
 			again: againAll(...agains),
 			effect,
@@ -778,7 +796,11 @@ function guarded(
 	tool: HarnessTool,
 	held: HeldThing<typeof ContextToolsKind>,
 	inEffect: (thing: string) => boolean,
+	switchName: string | undefined = undefined,
 ): HarnessTool {
+	// The switch the tool rides: the explicit name when the part gives one (`curate_view` behind `curate`), else the
+	// name's last `__` part (`switchOf`).
+	const gate = switchName ?? switchOf(tool.name);
 	return {
 		...tool,
 		execute: async (args, api, context) => {
@@ -788,7 +810,7 @@ function guarded(
 				throw forbidden(`context-control: ${tool.name} comes from a thing no longer in effect`);
 			const use = held.ref.state.value.kind === "live" ? (withTicks(held.ref, "use") as Use | undefined) : undefined;
 			if (use === undefined) throw forbidden(`context-control: ${tool.name} is no longer given here`);
-			if (use.disabled.value.includes(switchOf(tool.name)))
+			if (use.disabled.value.includes(gate))
 				throw forbidden(`context-control: ${tool.name} is switched off here`);
 			return tool.execute(args, api, context);
 		},
@@ -973,7 +995,9 @@ function layoutOf(
  *
  * The diagnostics ride the message list: `beforeRequest`'s api carries no `diagnostic()` (that is the tool api's),
  * and the list is the only channel the model sees from a hook — the texts go out as tail-appended user messages, and
- * a refusal projects nothing.
+ * a refusal projects nothing. The curation rides beside it: the pre-projection `request.messages` are retained per
+ * conversation (what the curate_view tool's expand renders full bodies from), and on a head change the document
+ * reference, its revision and the retained messages all go with the marks.
  */
 function projectionBeforeRequest(
 	marks: MarksStore,
@@ -982,6 +1006,11 @@ function projectionBeforeRequest(
 	usage: UsageState,
 	declined: Map<ConversationId, number>,
 	declinePending: Map<ConversationId, number>,
+	curation: {
+		readonly retained: Map<ConversationId, readonly Message[]>;
+		readonly documents: Map<ConversationId, CurationDocument>;
+		readonly revisions: Map<ConversationId, string>;
+	},
 ): (
 	request: { readonly messages: readonly Message[] },
 	api: HookApi,
@@ -1013,6 +1042,11 @@ function projectionBeforeRequest(
 			usage.restarted.add(conversationId);
 			declined.delete(conversationId);
 			declinePending.delete(conversationId);
+			// The curation rides the context it curated: the document reference, its revision and the retained
+			// messages all go — the next view makes a fresh document over the new context's layout.
+			curation.documents.delete(conversationId);
+			curation.revisions.delete(conversationId);
+			curation.retained.delete(conversationId);
 			restart = true;
 		}
 		// The stamp slots shift before the projection: `request` is the version this request is about to project
@@ -1030,6 +1064,10 @@ function projectionBeforeRequest(
 			conversationId,
 			layoutOf(request.messages, scan.keyMap, scan.entryKinds, usage.readings.get(conversationId)),
 		);
+		// The retained messages: the pre-projection list of this very request, kept per conversation for the
+		// curate_view tool's expand — the full bodies it renders are the messages the layout was built from, and
+		// the two always travel together (both set here, both cleared on a head change above).
+		curation.retained.set(conversationId, request.messages);
 		const marked = marks.snapshot(conversationId);
 		const rewords = marks.rewords(conversationId);
 		const result = projectMessages(request, scan.keyMap, marked, scan.entryKinds, rewords);

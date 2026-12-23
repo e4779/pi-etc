@@ -31,8 +31,20 @@ export type ParseResult =
 	| { readonly ok: true; readonly blocks: readonly CurateBlock[] }
 	| { readonly ok: false; readonly errors: readonly { readonly line: number; readonly reason: string }[] };
 
-/** The anchor's id part: `–` id-less, `#N` single, `#first–#last` a span (the layout's own shorthand, en dash). */
-function anchorOf(group: GroupView): string {
+/** The reserved name prefix of a conversation's curation document: the document lives in the session's workspace
+ *  under this prefix and the conversation id, so a view locates it (or makes one) by name. Pure data, beside the
+ *  render the document is made of. */
+export const CURATION_DOC_NAME_PREFIX = "Context control — curation view";
+
+/** The conversation's curation document's reserved name: the prefix, one space, the conversation id. The id is a
+ *  branded number (Durable's `ConversationId`) or a plain string (the unit tests'), interpolated either way. */
+export function reservedCurationName(conversationId: string | number): string {
+	return `${CURATION_DOC_NAME_PREFIX} ${conversationId}`;
+}
+
+/** The anchor's id part: `–` id-less, `#N` single, `#first–#last` a span (the layout's own shorthand, en dash).
+ *  Exported beside the render: the view's expand edits locate a block by its header, which carries the anchor. */
+export function anchorOf(group: GroupView): string {
 	if (group.entries.length === 0) return "–";
 	const first = group.entries[0]!;
 	const last = group.entries[group.entries.length - 1]!;

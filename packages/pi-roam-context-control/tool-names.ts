@@ -35,3 +35,17 @@ export const INSPECT_TOOL = "e4779__context_control__tools__inspect";
  * version-6 switch `reword`.
  */
 export const REWORD_TOOL = "e4779__context_control__tools__reword";
+
+/**
+ * The curate view tool's name — the plan pins the bare verb as the installed name (the document's door, not one of
+ * the kind's namespaced id-tools). Registered by `curateViewTool` (`defineTool`) in `curate-tool.ts`; behind the
+ * kind's version-7 switch `curate` — the switch is not the last part of the name, so the worker's guard takes it
+ * explicitly, not by `switchOf`.
+ */
+export const CURATE_VIEW_TOOL = "curate_view";
+
+/**
+ * The curate apply tool's name, spelled the same way — the model's direct pen over the document. Registered by
+ * `curateApplyTool` (Task 6); behind the same version-7 switch `curate`.
+ */
+export const CURATE_APPLY_TOOL = "curate_apply";

@@ -1,0 +1,171 @@
+// The plugin-on-a-harness suite for the curate_view tool — the curation document's door. It loads the real plugin
+// through pi-roam's test harness, so it needs `@earendil-works/pi-roam` at runtime (see the README's development
+// note); on a clean checkout there is nothing to resolve it against, so pi-roam is imported dynamically and the
+// suite skips itself when pi-roam is absent. The type-only imports are erased at runtime, so this file loads without
+// pi-roam either way. Run with node, not bun (bun's node:module lacks findPackageJSON): see the README's command.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
+import { CURATION_DOC_NAME_PREFIX, reservedCurationName } from "../curate-doc.ts";
+import { CURATE_VIEW_TOOL } from "../tool-names.ts";
+
+const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+let testing: typeof import("@earendil-works/pi-roam/v1/testing") | null = null;
+let worker: typeof import("@earendil-works/pi-roam/v1/worker") | null = null;
+let curateTool: typeof import("../curate-tool.ts") | null = null;
+let marksStore: typeof import("../marks.ts") | null = null;
+let roam: typeof import("@earendil-works/pi-roam/v1") | null = null;
+try {
+	roam = await import("@earendil-works/pi-roam/v1");
+	testing = await import("@earendil-works/pi-roam/v1/testing");
+	worker = await import("@earendil-works/pi-roam/v1/worker");
+	curateTool = await import("../curate-tool.ts");
+	marksStore = await import("../marks.ts");
+} catch {
+	roam = testing = worker = curateTool = marksStore = null;
+}
+
+if (roam && testing && worker && curateTool && marksStore) {
+	// Bound as consts so the suite body keeps the names the tests were written with.
+	const { BACKGROUND_CONTEXT: context } = roam;
+	const { TEST_MODEL_PROVIDER, testHarness, testServer } = testing;
+	const { fauxAssistantMessage, fauxText, fauxToolCall } = worker;
+
+	/** The curate_view tool's answers in the latest request, in order. */
+	function viewAnswers(h: TestHarness) {
+		return h.results().filter((result) => result.tool === CURATE_VIEW_TOOL);
+	}
+
+	/** A user message long enough that the canonical preview (80 characters, cut with an ellipsis) cannot carry
+	 *  its tail: the expand test asserts the tail only the full body shows. */
+	const LONG_TEXT = `first line of the long user message\n${"padding words ".repeat(12)}ZZTAILZZ last line`;
+	const TAIL = "ZZTAILZZ last line";
+
+	describe("the curate_view tool on a test harness", () => {
+		let t: TestServer;
+		let h: TestHarness;
+		beforeEach(async () => {
+			t = await testServer({ plugins: [PLUGIN_ROOT, TEST_MODEL_PROVIDER] }, context);
+			h = await testHarness(t, { plugins: [PLUGIN_ROOT] }, context);
+		});
+		afterEach(async () => {
+			try {
+				await h?.close(context);
+			} finally {
+				await t?.close(context);
+			}
+		});
+
+		it("names the document with the reserved prefix and the conversation id", () => {
+			assert.equal(CURATION_DOC_NAME_PREFIX, "Context control — curation view");
+			assert.equal(reservedCurationName(42), "Context control — curation view 42");
+			assert.equal(reservedCurationName("conv-1"), "Context control — curation view conv-1");
+		});
+
+		it("answers a cold conversation the fail-open text, not an error", async () => {
+			// No layout yet (no request ran through the projection hook): the tool answers the fail-open text and
+			// makes no document — and it never reaches the document, so the call context is never touched.
+			const tool = curateTool.curateViewTool({
+				layouts: new Map(),
+				marks: marksStore.createMarksStore(),
+				documents: new Map(),
+				revisions: new Map(),
+				retained: new Map(),
+				here: undefined as never,
+			});
+			const answer = (await tool.execute(
+				{},
+				{ conversationId: 4242 } as never,
+				new Proxy(
+					{},
+					{
+						get() {
+							throw new Error("the cold path must not touch the context");
+						},
+					},
+				) as never,
+			)) as { readonly output?: readonly { readonly text?: string }[]; readonly structuredOutput?: { readonly document?: unknown } };
+			const text = answer.output?.[0]?.text ?? "";
+			assert.match(text, /no layout yet/, `the fail-open text: ${text}`);
+			assert.equal(answer.structuredOutput?.document, null, "no document was made");
+		});
+
+		it("answers the document's text after a request ran through the projection hook", async () => {
+			await (await h.harness(context)).ready(context);
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
+			]);
+			const result = await h.ask("go", context);
+			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
+			assert.deepEqual([...h.errors], [], "no host errors");
+			const answers = viewAnswers(h);
+			assert.equal(answers.length, 1, `the view answered once: ${JSON.stringify(h.results())}`);
+			assert.ok(!answers[0]!.isError, `the call succeeded: ${answers[0]!.text}`);
+			// The canonical render: one block per group — the anchor header, the advisory preview and weight lines.
+			assert.match(answers[0]!.text, /^## #\d+(?:–#\d+)? · (?:user|assistant\+results|assistant|system|tool-results) · \w+/m, `the group headers: ${answers[0]!.text}`);
+			assert.match(answers[0]!.text, /^> ≈/m, `the weight lines: ${answers[0]!.text}`);
+			// The user group of the ask is among them.
+			assert.match(answers[0]!.text, /· user · /, `the user group is listed: ${answers[0]!.text}`);
+		});
+
+		it("finds the document on the next view and answers its text as it is now", async () => {
+			await (await h.harness(context)).ready(context);
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
+			]);
+			const result = await h.ask("go", context);
+			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
+			const answers = viewAnswers(h);
+			assert.equal(answers.length, 2, `both views answered: ${JSON.stringify(h.results())}`);
+			assert.ok(!answers[0]!.isError, `the first view succeeded: ${answers[0]!.text}`);
+			assert.ok(!answers[1]!.isError, `the second view succeeded: ${answers[1]!.text}`);
+			// The second view found the document (the facet's map) and read it as it is now — the same snapshot:
+			// the layout grew between the two rounds, but the document is the view-time snapshot until it is
+			// regenerated.
+			assert.equal(answers[0]!.text, answers[1]!.text, `the second view answers the same text: ${answers[1]!.text}`);
+		});
+
+		it("expands the named block's body from the retained messages", async () => {
+			await (await h.harness(context)).ready(context);
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
+			]);
+			let result = await h.ask(LONG_TEXT, context);
+			assert.equal(result.status, "done", `the first run settled: ${JSON.stringify(result)}`);
+			const first = viewAnswers(h);
+			assert.equal(first.length, 1);
+			assert.ok(!first[0]!.isError, `the first view succeeded: ${first[0]!.text}`);
+			// The canonical preview cuts at 80 characters with an ellipsis: the tail is not in the answer yet.
+			assert.ok(!first[0]!.text.includes(TAIL), `the preview cuts the long message: ${first[0]!.text}`);
+			assert.match(first[0]!.text, /…/, `the preview carries the ellipsis: ${first[0]!.text}`);
+			// The user group's own entry id, from the answer's header line.
+			const userLine = /^## #(\d+)(?:–#\d+)? · user · /m.exec(first[0]!.text);
+			assert.ok(userLine !== null, `the user group is listed: ${first[0]!.text}`);
+			const entry = Number(userLine![1]);
+			// The second view expands that block: the answer carries the full retained text, tail and all.
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, { expand: { from: entry, to: entry } })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
+			]);
+			result = await h.ask("expand now", context);
+			assert.equal(result.status, "done", `the second run settled: ${JSON.stringify(result)}`);
+			const all = viewAnswers(h);
+			const second = all[all.length - 1]!;
+			assert.ok(!second.isError, `the expand view succeeded: ${second.text}`);
+			assert.ok(second.text.includes(TAIL), `the expanded body carries the full text: ${second.text}`);
+			// The expanded body keeps the block's header and weight line: the document still parses.
+			assert.match(second.text, new RegExp(`^## #${entry}(?:–#\\d+)? · user · `, "m"), `the header stays: ${second.text}`);
+			assert.match(second.text, /^> ≈/m, `the weight line stays: ${second.text}`);
+		});
+	});
+} else {
+	console.log("skipping the curate_view harness tests: @earendil-works/pi-roam is not linked");
+}
