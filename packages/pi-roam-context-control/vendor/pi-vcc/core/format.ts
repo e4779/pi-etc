@@ -22,7 +22,7 @@ export const FILES_PER_CATEGORY = 10;
 
 /** Also strips the trailing "(+N more)" that older versions wrote. */
 export const stripCapMarker = (text: string): string =>
-  text.replace(/^\s*\(\+\d+ earlier\)\s*/, ").replace(/\s*\(\+\d+ (?:more|earlier)\)\s*$/, ");
+  text.replace(/^\s*\(\+\d+ earlier\)\s*/, "").replace(/\s*\(\+\d+ (?:more|earlier)\)\s*$/, "");
 
 export const BRIEF_MAX_LINES = 120;
 const TUI_SAFE_LINE_CHARS = 120;

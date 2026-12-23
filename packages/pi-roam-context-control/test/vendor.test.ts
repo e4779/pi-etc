@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile } from "../vendor/pi-vcc/compile.ts";
+import { sanitize } from "../vendor/pi-vcc/core/sanitize.ts";
+import { stripCapMarker } from "../vendor/pi-vcc/core/format.ts";
 import type { Message } from "@earendil-works/pi-ai";
 
 test("compile is deterministic and non-empty", () => {
@@ -15,4 +17,14 @@ test("compile is deterministic and non-empty", () => {
   assert.equal(a, b);
   assert.ok(a.length > 0);
   assert.match(a, /lru\.ts|cache/i);
+});
+
+test("sanitize strips ANSI escapes and control characters", () => {
+  const dirty = "ok\u001b[31m red\u001b[0m \u0007bell\u001b[1;32m green";
+  assert.equal(sanitize(dirty), "ok red bell green");
+});
+
+test("stripCapMarker removes the earlier cap marker", () => {
+  assert.equal(stripCapMarker("(+3 earlier) last line"), "last line");
+  assert.equal(stripCapMarker("last line (+3 more)"), "last line");
 });
