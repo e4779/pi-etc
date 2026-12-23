@@ -153,6 +153,63 @@ it("diffs a deleted block of an existing reworded run: a revert with the span's 
 	assert.deepEqual(out.plan.marks, [], "the revert lifts the span; the entries are not re-marked");
 });
 
+it("diffs a whole-run deletion: the revert only — no block of the span is re-marked", () => {
+	const layout = threeGroups();
+	const rewords: readonly Reword[] = [{ entries: [2, 3], summary: "The conclusion.", version: 1 }];
+	// Both blocks of the record gone — header and fence together: the revert lifts the whole span, and the second
+	// deleted block must not fall through to a mark because the first already consumed the revert.
+	const text = ["## #1 · user · keep", ""].join("\n");
+	const out = diffCurate(mustParse(text, layout), layout, new Set(), rewords);
+	assert.ok(out.ok, `the diff succeeds: ${JSON.stringify(out.ok === false ? out.reasons : null)}`);
+	if (!out.ok) return;
+	assert.deepEqual(out.plan.reverts, [{ entries: [2, 3] }], "the span reverts once");
+	assert.deepEqual(out.plan.marks, [], "the revert lifts the span; neither block is re-marked");
+	assert.deepEqual(out.plan.rewords, []);
+});
+
+it("refuses an unfenced run extending a surviving record: the intersection reason, not silence", () => {
+	const layout = fiveGroups();
+	const rewords: readonly Reword[] = [{ entries: [2, 3], summary: "The conclusion.", version: 1 }];
+	// #4 joins the run with the fence deleted: the run touches the record and differs — the extension must never
+	// reach a store silently as an empty plan.
+	const text = [
+		"## #1 · user · keep",
+		"## #2 · assistant+results · reword",
+		"## #3 · user · reword",
+		"## #4 · assistant · reword",
+		"## #5 · user · keep",
+		"",
+	].join("\n");
+	const out = diffCurate(mustParse(text, layout), layout, new Set(), rewords);
+	assert.ok(!out.ok, "the unfenced extension is refused, not dropped");
+	if (out.ok) return;
+	assert.ok(
+		out.reasons.some((reason) => reason.includes("#2–#3") && reason.includes("already reworded") && reason.includes("revert it first")),
+		`the reason names the record and the two-step path: ${JSON.stringify(out.reasons)}`,
+	);
+});
+
+it("refuses an unfenced run beyond a reverted record with the missing-fence reason, not silence", () => {
+	const layout = fiveGroups();
+	const rewords: readonly Reword[] = [{ entries: [2, 3, 4], summary: "The conclusion.", version: 1 }];
+	// Block #2 deleted: the record reverts. The remaining #3–#5 run touches only the reverted record — the reverted
+	// record refuses nothing, so the run is the missing-fence authoring mistake it is, never a silent drop.
+	const text = [
+		"## #1 · user · keep",
+		"## #3 · user · reword",
+		"## #4 · assistant · reword",
+		"## #5 · user · reword",
+		"",
+	].join("\n");
+	const out = diffCurate(mustParse(text, layout), layout, new Set(), rewords);
+	assert.ok(!out.ok, "the run is refused, not dropped");
+	if (out.ok) return;
+	assert.ok(
+		out.reasons.some((reason) => reason.includes("#3–#5") && reason.includes("carries no ~~~note fence")),
+		`the reason names the run and the missing fence: ${JSON.stringify(out.reasons)}`,
+	);
+});
+
 it("diffs an extract run without a fence: one extracts entry with the run's entries", () => {
 	const layout = threeGroups();
 	const text = [
@@ -280,6 +337,32 @@ it("validates a plan whose marks trip the tail guard against the post-plan state
 	assert.ok(
 		out.reasons.some((reason) => reason.includes("assistant message")),
 		`the reason names the tail guard: ${JSON.stringify(out.reasons)}`,
+	);
+});
+
+it("refuses a protected group inside a span with the protected reason, ahead of the gap reason", () => {
+	const layout: Layout = {
+		asOf: 3,
+		groups: [
+			g([1], "user", 216, "first question"),
+			g([2], "assistant+results", 44_000, "the plan and the bash runs", { protected: "pinned by the user" }),
+			g([3], "user", 20, "thanks"),
+		],
+		measured,
+	};
+	// A run over #1 and #3 with the protected #2 between: resolveRewordSpan's walk refuses a protected group with
+	// its own reason before the gap reason — checkSpan runs in the same order.
+	const plan: CuratePlan = { ...emptyPlan(), rewords: [{ entries: [1, 3], summary: "The conclusion." }] };
+	const out = validateCuratePlan(plan, layout, new Set(), []);
+	assert.ok(!out.ok, "the protected group inside the span is refused");
+	if (out.ok) return;
+	assert.ok(
+		out.reasons.some((reason) => reason.includes("protected") && reason.includes("pinned by the user")),
+		`the protected reason is there: ${JSON.stringify(out.reasons)}`,
+	);
+	assert.ok(
+		!out.reasons.some((reason) => reason.includes("lies inside the span and is not in it")),
+		`the gap reason does not shadow the protected one: ${JSON.stringify(out.reasons)}`,
 	);
 });
 

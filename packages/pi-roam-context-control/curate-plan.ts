@@ -84,23 +84,28 @@ export function diffCurate(
 	const groupAt = (block: CurateBlock) =>
 		block.first === undefined ? undefined : layout.groups.find((group) => group.entries.length > 0 && group.entries[0] === block.first && group.entries[group.entries.length - 1] === block.last);
 
-	// The deleted groups first: their reverts land before the status checks, so a record this diff lifts no longer
-	// refuses a status change elsewhere in its old run.
+	// The deleted groups first, in two passes: every revert lands before any mark, so a whole-run deletion (both
+	// blocks of a record gone) reverts once and never re-marks the second block — the revert lifts the span, and the
+	// entries are not re-marked, whichever block's header the deletion is read from. The reverts also lift a record
+	// out of the later status and run checks: a record this diff reverts refuses nothing.
 	const present = new Set<CurateBlock>();
 	for (const block of blocks) if (block.first !== undefined) present.add(block);
+	const deleted = layout.groups.filter(
+		(group) => group.entries.length > 0 && group.protected === undefined && ![...present].some((block) => groupAt(block) === group),
+	);
 	const reverted = new Set<string>();
-	for (const group of layout.groups) {
-		if (group.entries.length === 0 || group.protected !== undefined) continue;
-		if ([...present].some((block) => groupAt(block) === group)) continue;
+	for (const group of deleted) {
 		const held = recordsHolding(rewords, group.entries).filter((record) => !reverted.has(key(record.entries)));
-		if (held.length > 0) {
-			// A deleted block of an existing reworded run reverts the whole span; the entries are not re-marked.
-			for (const record of held) {
-				reverted.add(key(record.entries));
-				reverts.push({ entries: canonical(record.entries) });
-			}
-			continue;
+		// A deleted block of an existing reworded run reverts the whole span; the entries are not re-marked.
+		for (const record of held) {
+			reverted.add(key(record.entries));
+			reverts.push({ entries: canonical(record.entries) });
 		}
+	}
+	const revertedEntries = new Set<number>();
+	for (const k of reverted) for (const part of k.split(",").map(Number)) revertedEntries.add(part);
+	for (const group of deleted) {
+		if (group.entries.every((entry) => revertedEntries.has(entry))) continue; // the revert lifts the span
 		if (!group.entries.every((entry) => marked.has(entry))) marks.push(canonical(group.entries));
 	}
 
@@ -122,8 +127,6 @@ export function diffCurate(
 	// The runs: maximal chains of reword/extract blocks, split at every fenced block — the fence terminates its
 	// record's run, so adjacent records are two runs. Each run maps to one span record; a run whose entries all lie
 	// in a record this diff reverts maps to nothing (the revert lifts it).
-	const revertedEntries = new Set<number>();
-	for (const k of reverted) for (const part of k.split(",").map(Number)) revertedEntries.add(part);
 	let at = 0;
 	while (at < blocks.length) {
 		if (blocks[at]!.status !== "reword" && blocks[at]!.status !== "extract") {
@@ -148,10 +151,23 @@ export function diffCurate(
 				if (same === undefined || same.summary !== summary) rewordsOut.push({ entries, summary });
 			} else if (run.every((part) => part.status === "extract")) {
 				extracts.push({ entries });
-			} else if (recordsHolding(rewords, entries).length === 0) {
-				// A wholly new reword run without its fence is the authoring mistake; a run touching an existing
-				// record had its fence edited away — the intersection and status checks name that instead.
-				reasons.push(`the reword run over ${spanLabel(entries)} carries no ~~~note fence — every reword run's last block carries its note`);
+			} else {
+				// An unfenced reword run is the authoring mistake either way, and silence is not an answer: a run
+				// touching a SURVIVING record with differing entries had its fence edited away — the intersection
+				// refusal names it, so an extension never reaches a store silently; a wholly new run is named as
+				// the missing fence. The reverted records do not refuse — this diff lifts them, so a run over only
+				// reverted entries (and anything beyond) is the missing fence. A same-entries run rewrites its
+				// summary and maps to nothing, fence or no fence.
+				const touching = recordsHolding(
+					rewords.filter((record) => !reverted.has(key(record.entries))),
+					entries,
+				);
+				const differing = touching.find((record) => key(record.entries) !== key(entries));
+				if (differing !== undefined) {
+					reasons.push(`Reword refused: ${spanLabel(differing.entries)} is already reworded; revert it first.`);
+				} else if (touching.length === 0) {
+					reasons.push(`the reword run over ${spanLabel(entries)} carries no ~~~note fence — every reword run's last block carries its note`);
+				}
 			}
 		}
 		at = end + 1;
@@ -194,6 +210,12 @@ export function validateCuratePlan(
 			const group = layout.groups[at]!;
 			if (group.entries.length === 0) continue;
 			if (group.entries.every((entry) => set.has(entry))) continue;
+			// A protected group inside the range refuses with its own reason, ahead of the gap reason — the order
+			// `resolveRewordSpan`'s walk runs in.
+			if (group.protected !== undefined) {
+				reasons.push(`Reword refused: #${group.entries[0]} is protected (${group.protected}).`);
+				continue;
+			}
 			reasons.push(`Reword refused: ${spanLabel(group.entries)} lies inside the span and is not in it — include it, or narrow the span.`);
 		}
 	};
