@@ -1,6 +1,7 @@
 // Unit tests of the layout: the group view over a message list with entry ids, estimated weights, previews and
-// protection reasons, plus the inspect and mark answers built over it. P4-free at runtime (type-only imports), as
-// `projection.test.ts`'s are.
+// protection reasons, the discard yield and the tail guard over it. P4-free at runtime (type-only imports), as
+// `projection.test.ts`'s are. (The inspect and mark answers were pinned here while their tools lived; kind version 7
+// retired the tools, and the curation document renders the layout now.)
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { AssistantMessage, Message, SystemMessage, ToolResultMessage, UserMessage } from "@earendil-works/pi-roam/v1/worker";
@@ -8,14 +9,8 @@ import { buildKeyMap } from "../projection.ts";
 import type { MeterReading } from "../meter.ts";
 import {
 	buildLayout,
-	expandToGroups,
-	formatInspect,
-	formatMark,
-	layoutSummary,
+	discardYield,
 	markWouldTripTailGuard,
-	DEFAULT_TOP,
-	MAX_RANGE_LINES,
-	MAX_TOP,
 	PREVIEW_CHARS,
 	type GroupView,
 	type Layout,
@@ -164,134 +159,6 @@ it("marks groups protected by the shared predicate", () => {
 	assert.equal(restarted.groups[1]!.protected, undefined, "an unmarked kind protects nothing");
 });
 
-it("summarises the marked groups by weight", () => {
-	const { messages, keyMap, measured } = fixture();
-	const layout = buildLayout(messages, keyMap, undefined, measured);
-	const summary = layoutSummary(layout, new Set([11]));
-	assert.equal(summary.groups, 6, "the layout's own group count");
-	assert.equal(summary.markedGroups, 1);
-	assert.equal(summary.markedEstTokens, 44);
-	assert.equal(summary.markedEntries, 1);
-	assert.equal(summary.estTokens, 216, "the whole layout's weight");
-	// A group half-marked is not counted: an assistant and its result in separate entries.
-	const a = assistantCalls(1, ["read"]);
-	const r = result(2, "c0", "x".repeat(70), "read");
-	const keyed = buildLayout([a, r], buildKeyMap([
-		{ id: 21, kind: "assistant", model: [a] },
-		{ id: 22, kind: "toolResult", model: [r] },
-	]), undefined, undefined);
-	assert.deepEqual(keyed.groups[0]!.entries, [21, 22]);
-	const half = layoutSummary(keyed, new Set([21]));
-	assert.equal(half.markedGroups, 0, "half a group is not a marked group");
-	assert.equal(half.markedEntries, 0);
-	const whole = layoutSummary(keyed, new Set([21, 22]));
-	assert.equal(whole.markedGroups, 1);
-	assert.equal(whole.markedEntries, 2);
-});
-
-it("expands ids to groups and reports unknown and protected", () => {
-	const { messages, keyMap, measured } = fixture();
-	const layout = buildLayout(messages, keyMap, undefined, measured);
-	assert.deepEqual(expandToGroups(layout, [11]), { known: [11], unknown: [], protected: [], groups: [{ requested: 11, entries: [11] }] });
-	assert.deepEqual(expandToGroups(layout, [99]), { known: [], unknown: [99], protected: [], groups: [] });
-	// A protected group's id: reported with its reason, and the group is not in `known`.
-	const restarted = buildLayout(
-		messages,
-		keyMap,
-		new Map([[10, "pi.compaction"]]),
-		measured,
-	);
-	const out = expandToGroups(restarted, [10]);
-	assert.deepEqual(out.protected, [{ entry: 10, reason: "context restart" }]);
-	assert.deepEqual(out.known, []);
-});
-
-it("formats inspect with the heaviest groups by default and a range on request", () => {
-	const { messages, keyMap, measured } = fixture();
-	const layout = buildLayout(messages, keyMap, undefined, measured);
-	const plain = formatInspect(layout, new Set(), {});
-	assert.ok(plain.text.includes("layout as of entry 12"), `the as-of line: ${plain.text}`);
-	assert.ok(plain.text.includes("6 groups"), "the group count");
-	assert.ok(plain.text.includes("≈216 by estimate"), `the estimated total: ${plain.text}`);
-	assert.ok(plain.text.includes("measured at the last reply: 140.0k of 200.0k (70.0%)"), `the measured line: ${plain.text}`);
-	assert.ok(plain.text.includes("Discard set: 0 entries in 0 groups"), `the discard summary: ${plain.text}`);
-	assert.equal(plain.discardEstTokens, 0);
-	assert.equal(plain.groups.length, 6, "fewer groups than the default top: all of them");
-	// The default top is ten, and the heaviest ones come first — but listed ascending by position.
-	assert.equal(DEFAULT_TOP, 10);
-	assert.equal(MAX_TOP, 50);
-	const top2 = formatInspect(layout, new Set([12]), { top: 2 });
-	assert.equal(top2.groups.length, 2, "the two heaviest: the 100-token text assistant and the 44-token pair");
-	assert.deepEqual(top2.groups.map((g) => g.estTokens), [44, 100], "the heaviest two, listed ascending by position");
-	assert.ok(top2.discardEstTokens === 100);
-	// A range wins over top: the groups with an entry id inside it, ascending.
-	const range = formatInspect(layout, new Set(), { from: 10, to: 11 });
-	assert.deepEqual(range.groups.map((g) => g.entries), [[10], [11]]);
-	// The formatter takes what it is given: top above the max is not refused here (the tool's prepareArguments does that).
-	const fat = formatInspect(layout, new Set(), { top: 60 });
-	assert.equal(fat.groups.length, 6);
-	// The range truncates at the line bound, and says so.
-	assert.equal(MAX_RANGE_LINES, 60);
-	const many: Layout = {
-		asOf: 500,
-		measured: undefined,
-		groups: Array.from({ length: 100 }, (_, i) => ({
-			entries: [i + 1],
-			roles: "user" as const,
-			estTokens: 10,
-			preview: `group ${i}`,
-		})),
-	};
-	const truncated = formatInspect(many, new Set(), { from: 1, to: 100 });
-	assert.equal(truncated.groups.length, 60, "the range caps at 60 lines");
-	assert.ok(truncated.text.includes("truncated"), `the truncation line: ${truncated.text}`);
-	// An unknown measured reading says unknown, not a number.
-	const unmeasured = formatInspect({ ...layout, measured: undefined }, new Set(), {});
-	assert.ok(unmeasured.text.includes("measured at the last reply: unknown"), `the unknown line: ${unmeasured.text}`);
-});
-
-it("orders a group with no resolved entries without NaN", () => {
-	// A group whose messages resolve to no entry (the key map knows none of them) sorts as position 0: the
-	// comparator must not feed NaN to the sort and leave the order undefined.
-	const layout: Layout = {
-		asOf: 9,
-		measured: undefined,
-		groups: [
-			{ entries: [], roles: "user", estTokens: 10, preview: "the unresolved" },
-			{ entries: [3], roles: "user", estTokens: 10, preview: "a" },
-			{ entries: [1], roles: "user", estTokens: 10, preview: "b" },
-		],
-	};
-	const out = formatInspect(layout, new Set(), {});
-	assert.deepEqual(out.groups.map((g) => g.entries), [[], [1], [3]], "the empty group first, then ascending");
-});
-
-it("formats the mark answer with the yield and the ignored protected", () => {
-	// The whole discard set after the call, the yield by estimate, and the ignored protected — the spec's shape with
-	// the fixture's numbers: two entries in two groups, ≈64 tokens.
-	const answer = formatMark([10, 11], 2, 64, { known: [], unknown: [], protected: [], groups: [] });
-	assert.equal(
-		answer,
-		"Discard set: 2 entries in 2 groups, ≈64 tokens by estimate — they leave your requests from the next " +
-			'request on; call context_usage after your next reply for the real numbers. ' +
-			'Transcript intact; unmark with { "discard": false }.',
-	);
-	// An expansion says what the id became; an ignored protected group is named with its reason; unknown ids are reported.
-	const withAll = formatMark([10, 11, 21, 22], 2, 64, {
-		known: [21, 22],
-		unknown: [99],
-		protected: [{ entry: 10, reason: "context restart" }],
-		groups: [
-			{ requested: 21, entries: [21, 22] },
-			{ requested: 22, entries: [21, 22] },
-		],
-	});
-	assert.ok(withAll.includes("Expanded 21 → [21, 22]."), `the expansion: ${withAll}`);
-	assert.ok(!withAll.includes("22 → [21, 22]"), "the twin of an expansion is not listed twice");
-	assert.ok(withAll.includes("Ignored, protected: 10 (context restart)."), `the ignored: ${withAll}`);
-	assert.ok(withAll.includes("Unknown to the layout: 99"), `the unknown: ${withAll}`);
-	assert.ok(withAll.endsWith('Transcript intact; unmark with { "discard": false }.'));
-});
 /** A group view fixture: entries, a weight, unprotected unless told. */
 function g(entries: number[], extra: Partial<GroupView> = {}): GroupView {
 	return { entries, roles: entries.length > 1 ? "assistant+results" : "assistant", estTokens: 100 * entries.length, preview: "", ...extra };
@@ -302,32 +169,23 @@ function layoutOf(...groups: GroupView[]): Layout {
 	return { asOf: groups.at(-1)?.entries.at(-1), groups, measured: undefined };
 }
 
-it("flags reworded groups and summarizes them beside the discard set", () => {
-	const layout = layoutOf(
-		g([1]),
-		g([2, 3]),
-		g([4], { protected: "last user message" }),
-	);
-	const rewords = [{ entries: [2, 3], summary: "done", version: 1 }];
-	const out = formatInspect(layout, new Set(), {}, rewords);
-	assert.ok(out.text.includes("Reworded: 2 entries in 1 span, ≈200 by estimate replaced by notes of ≈"), out.text);
-	const line = out.text.split("\n").find((l) => l.startsWith("#2–3"))!;
-	assert.ok(line.includes("[reworded]"), line);
-	assert.ok(!out.text.split("\n").find((l) => l.startsWith("#4"))!.includes("[reworded]"));
-	assert.deepEqual([...out.reworded], [2, 3]);
-	assert.equal(formatInspect(layout, new Set(), {}).text.includes("Reworded:"), false, "no rewords, no line");
-});
-
-it("does not count a marked group inside a reword span in the discard set", () => {
+it("does not count a marked group inside a reword span in the yield", () => {
 	const layout = layoutOf(g([1]), g([2, 3]), g([4]));
 	const rewords = [{ entries: [2, 3], summary: "done", version: 1 }];
 	// The group [2,3] is wholly marked but inside the span: the projection replaces it by the note, never drops it,
-	// so the discard set's yield does not count it — the guard's rule, the weight is the reword's.
-	const withSpan = formatInspect(layout, new Set([2, 3]), {}, rewords);
-	assert.ok(withSpan.text.includes("Discard set: 0 entries in 0 groups, ≈0 of it."), withSpan.text);
+	// so the discard yield does not count it — the guard's rule, the weight is the reword's.
+	const withSpan = discardYield(layout, new Set([2, 3]), rewords);
+	assert.deepEqual(withSpan, { groups: 0, estTokens: 0 });
 	// Without the reword the same marks count: the skip is the reword's, not the marks'.
-	const plain = formatInspect(layout, new Set([2, 3]), {});
-	assert.ok(plain.text.includes("Discard set: 2 entries in 1 groups, ≈200 of it."), plain.text);
+	const plain = discardYield(layout, new Set([2, 3]), []);
+	assert.deepEqual(plain, { groups: 1, estTokens: 200 });
+	// A half-marked group is not a yielded group, and a protected one never is.
+	const half = discardYield(layoutOf(g([2, 3])), new Set([2]), []);
+	assert.deepEqual(half, { groups: 0, estTokens: 0 });
+	const protectedGroup = discardYield(layoutOf(g([2], { protected: "last user message" })), new Set([2]), []);
+	assert.deepEqual(protectedGroup, { groups: 0, estTokens: 0 });
+	// No layout yet: fail open, nothing yielded.
+	assert.deepEqual(discardYield(undefined, new Set([2]), []), { groups: 0, estTokens: 0 });
 });
 
 it("markWouldTripTailGuard refuses a mark that would end the request on an assistant", () => {

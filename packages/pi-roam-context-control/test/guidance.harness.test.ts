@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ThingId } from "@earendil-works/pi-roam/v1";
 import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
-// The tool names as pure string data (the same pi-roam-free home `guidance.test.ts` reads): the suite's own names for the
-// three tools, so a drift from the installed names fails these tests.
-import { CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL } from "../tool-names.ts";
+// The tool names as pure string data (the same pi-roam-free home `guidance.test.ts` reads): the suite's own names for
+// the offered tools, so a drift from the installed names fails these tests.
+import { CONTEXT_USAGE_TOOL, CURATE_APPLY_TOOL, CURATE_VIEW_TOOL, PRUNE_TOOL } from "../tool-names.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -126,7 +126,7 @@ if (roam && testing && worker && serverApi && contract) {
 			assert.deepEqual([...h.errors], []);
 			const text = await transcriptText(h);
 			assert.ok(text.includes("Context control (this plugin)"), `the pedagogy section is there`);
-			assert.ok(text.includes("mark"), `the mark paragraph is there`);
+			assert.ok(text.includes("curate_view"), `the curation paragraph is there`);
 			assert.ok(text.includes("prune"), `the prune paragraph is there`);
 			// The usage bullet rides with the tool: `context_usage` is offered by default, so the pedagogy names it.
 			assert.ok(
@@ -135,13 +135,14 @@ if (roam && testing && worker && serverApi && contract) {
 			);
 		});
 
-		it("offers context_usage, mark and prune below the threshold", async () => {
-			// The seeded thing is held with Use and usage is zero (nothing read yet): all three tools are offered —
+		it("offers context_usage, the curate tools and prune below the threshold", async () => {
+			// The seeded thing is held with Use and usage is zero (nothing read yet): all the tools are offered —
 			// the threshold gates the usage line's rendering, never the tools' availability.
 			await (await h.harness(context)).ready(context);
 			const names = await toolNames(h);
 			assert.ok(names.includes(CONTEXT_USAGE_TOOL), `the usage tool is offered; tools: ${names.join(", ")}`);
-			assert.ok(names.includes(MARK_TOOL), `the mark tool is offered; tools: ${names.join(", ")}`);
+			assert.ok(names.includes(CURATE_VIEW_TOOL), `curate_view is offered; tools: ${names.join(", ")}`);
+			assert.ok(names.includes(CURATE_APPLY_TOOL), `curate_apply is offered; tools: ${names.join(", ")}`);
 			assert.ok(names.includes(PRUNE_TOOL), `the prune tool is offered; tools: ${names.join(", ")}`);
 		});
 
@@ -206,8 +207,8 @@ if (roam && testing && worker && serverApi && contract) {
 			assert.ok(text.includes("Context control (this plugin)"), `the pedagogy section is there`);
 			assert.ok(!text.includes("hands the run to a fresh context"), `the prune paragraph is gone`);
 			assert.ok(
-				text.includes("projects marked entries"),
-				`the mark paragraph stays while the mark tool is offered`,
+				text.includes("open the curation view"),
+				`the curation paragraph stays while the curate tools are offered`,
 			);
 		});
 

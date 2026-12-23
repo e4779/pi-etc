@@ -1,11 +1,12 @@
 // The plugin's own words, as pure data: the pedagogy section's text and the gated usage line, adapted to the tools
 // the kind actually offers, plus the `context_usage` tool's text answer. No pi-roam imports at runtime (type-only at
-// most), so the unit tests over these run on a clean checkout, as `marks.ts`'s and `meter.ts`'s do. The base text
-// is the spec appendix draft (2026-12-20-context-control-meter-guidance-design.md), paragraph by paragraph: a
-// tool's paragraph is present only while its tool is offered, so an off switch is never mentioned.
+// most), so the unit tests over these run on a clean checkout, as `marks.ts`'s and `meter.ts`'s do. The curation
+// paragraph's ritual is the curation-document spec's pedagogy blockquote, verbatim: the boundary ritual replaces the
+// old weight talk («dead zones are heavy and old — find them, then mark»). A tool's paragraph is present only while
+// its tool is offered, so an off switch is never mentioned.
 import { fmt } from "./fmt.ts";
 import type { MeterReading } from "./meter.ts";
-import { CONTEXT_USAGE_TOOL, INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL, REWORD_TOOL } from "./tool-names.ts";
+import { CONTEXT_USAGE_TOOL, CURATE_APPLY_TOOL, CURATE_VIEW_TOOL, PRUNE_TOOL } from "./tool-names.ts";
 
 /**
  * The gated usage line, or `undefined` below the threshold: silence by design while the window is free. At or above
@@ -21,19 +22,18 @@ export function usageLine(reading: MeterReading, threshold: number): string | un
 }
 
 /**
- * The pedagogy section's text, or `undefined` when none of mark, prune and context_usage is offered. Each tool's
- * paragraph is present only while its tool is in `toolNames`; the closing "act now" line only while at least one of
- * mark/prune is offered (it tells the model what to do with those levers — and, while reword is offered too, with
- * reword's). The draft's "default 65%" stays as written: the threshold is configurable, and the draft already says
+ * The pedagogy section's text, or `undefined` when none of the curation tools, prune and context_usage is offered.
+ * Each paragraph is present only while its tool is in `toolNames` (the curation paragraphs ride either curate tool);
+ * the closing "act now" line only while at least one of curate/prune is offered (it tells the model what to do with
+ * those levers). The curation paragraph is the spec's pedagogy blockquote verbatim — advice, never enforced. The
+ * usage bullet's "default 65%" stays as written: the threshold is configurable, and the bullet already says
  * "configured threshold".
  */
 export function pedagogyText(toolNames: readonly string[]): string | undefined {
 	const hasUsage = toolNames.includes(CONTEXT_USAGE_TOOL);
-	const hasInspect = toolNames.includes(INSPECT_TOOL);
-	const hasMark = toolNames.includes(MARK_TOOL);
-	const hasReword = toolNames.includes(REWORD_TOOL);
+	const hasCurate = toolNames.includes(CURATE_VIEW_TOOL) || toolNames.includes(CURATE_APPLY_TOOL);
 	const hasPrune = toolNames.includes(PRUNE_TOOL);
-	if (!hasUsage && !hasMark && !hasPrune) return undefined;
+	if (!hasUsage && !hasCurate && !hasPrune) return undefined;
 	const lines = ["Context control (this plugin): you manage your own context window."];
 	if (hasUsage) {
 		lines.push(
@@ -42,32 +42,20 @@ export function pedagogyText(toolNames: readonly string[]): string | undefined {
 				"threshold (default 65%); below it, silence is intentional — you are not missing anything.",
 		);
 	}
-	if (hasInspect) {
+	if (hasCurate) {
 		lines.push(
-			"- `inspect`: your conversation as the provider sees it, group by group, with an estimated weight per " +
-				"group — no arguments for the ten heaviest, `from`/`to` for a range. Dead zones are heavy and old: " +
-				(hasReword
-					? "find them here, then mark whole groups — or reword a settled stretch under its conclusion."
-					: "find them here, then mark whole groups."),
+			"- Curation: " +
+				"At a natural boundary, open the curation view (curate_view), drop what you will not need again, " +
+				"write one-line conclusions under settled stretches, curate_apply — pass the edits in the call for " +
+				"everyday changes, run one codemode script for batch passes — then context_usage to measure. This " +
+				"is advice — deviate when the context needs it.",
 		);
-	}
-	if (hasMark) {
 		lines.push(
-			"- `mark`: projects marked entries out of your requests. Reversible: the transcript stays intact, and " +
-				"marked entries remain searchable — when you need something you no longer see, search the transcript " +
-				"(`pi__context__tools` search/read) before re-deriving it; searching is cheap and models underuse it " +
-				"by default. Use mark on dead zones as they form, whole groups (both ids of a pair); protected " +
-				"entries are never dropped. The answer says what the marks are worth by estimate; `context_usage` " +
-				"after the next reply gives the real numbers. Measure, don't predict: never conclude the tool did or " +
-				"did not help before that reading.",
-		);
-	}
-	if (hasReword) {
-		lines.push(
-			"- `reword`: replaces a contiguous span of whole groups — `entries` ids or `from`/`to` — with one note " +
-				"you write: the conclusion of a stretch of investigation in place of the stretch. The transcript stays " +
-				"intact and recallable. The answer says the span's weight and the note's by estimate; `context_usage` " +
-				"after the next reply gives the real numbers. Revert with `revert: true`.",
+			"- `curate_apply` is the commit gate, not a door: it applies your exact replacements, parses the " +
+				"document, validates the plan against every guard, regenerates the touched blocks, and only then " +
+				"commits — a refusal changes nothing, and the document then does not match the applied state until " +
+				"the next `curate_view`. Dropped groups leave your requests from the next request on; the transcript " +
+				"stays intact and recallable — search and read still return them.",
 		);
 	}
 	if (hasPrune) {
@@ -77,16 +65,18 @@ export function pedagogyText(toolNames: readonly string[]): string | undefined {
 				"is full of needed material.",
 		);
 	}
-	if (hasMark || hasPrune) {
+	if (hasCurate || hasPrune) {
 		lines.push(
-			hasReword
-				? "- Usage line up? Do not hurry. Not a deadline — never cram your work into fewer calls. " +
-					"Re-orient: what now, what settled, what dead? Reword settled spans, mark dead zones — safe " +
-					"mid-task. Prune at a boundary you name, not a rushed one. In doubt, don't cut. Lost ground? " +
-					"Search the transcript — it stays."
-				: "- Usage line up? Do not hurry. Not a deadline — never cram your work into fewer calls. " +
-					"Re-orient: what now, what dead? Mark dead zones — safe mid-task. Prune at a boundary you " +
-					"name, not a rushed one. In doubt, don't cut. Lost ground? Search the transcript — it stays.",
+			"- Usage line up? Do not hurry. Not a deadline — never cram your work into fewer calls. " +
+				(hasCurate && hasPrune
+					? "Re-orient: what now, what settled, what dead? Curate at a natural boundary — drop dead " +
+						"zones, conclude settled stretches. "
+					: hasCurate
+						? "Re-orient: what now, what settled, what dead? Curate at a natural boundary — drop dead " +
+							"zones, conclude settled stretches. "
+						: "Re-orient: what now, what dead? ") +
+				(hasPrune ? "Prune at a boundary you name, not a rushed one. " : "") +
+				"In doubt, don't cut. Lost ground? Search the transcript — it stays.",
 		);
 	}
 	return lines.join("\n");

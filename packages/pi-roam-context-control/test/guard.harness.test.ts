@@ -12,8 +12,8 @@
 // than the published reading — is NOT reachable end-to-end here, and this suite says so instead of faking one:
 // with the spec's stamping (the `afterResponse` reading carries the version its request projected with), the
 // reading after any run that marked always carries a stamp at or above the marks' — the only window where a mark
-// is newer than the reading is mid-run, where a background compaction's `beforeCompact` races the mark tool's
-// execution. The harness's scheduler consistently runs the compaction task before the generation's first tool
+// is newer than the reading is mid-run, where a background compaction's `beforeCompact` races the curation
+// commit's execution. The harness's scheduler consistently runs the compaction task before the generation's first tool
 // round (probed 4/4), and the blocking path runs `beforeCompact` before any request hook, before a mark of the run
 // can exist; a background compaction's summarization additionally races the generation's requests on the shared
 // faux provider. The decline is therefore pinned at the unit level, and these tests pin the sides that ARE
@@ -28,7 +28,7 @@ import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
-import { MARK_TOOL } from "../marks.ts";
+import { CURATE_APPLY_TOOL, CURATE_VIEW_TOOL } from "../tool-names.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -213,21 +213,28 @@ if (roam && testing && worker && serverApi && contract) {
 			const heavy = await commitHeavy(h, 200_000, 2_000);
 
 			// Run 2: the prepare sees the first reading plus the heavy entry — below the background zone, no
-			// compaction — and the model marks the heavy entry.
+			// compaction — and the model curates the heavy entry out: the view, then one keep→drop edit over its
+			// block (the view and the apply ride one request, the document is the view-time snapshot).
 			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [heavy], discard: true })], {
-					stopReason: "toolUse",
-					timestamp: 3_000,
-				}),
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse", timestamp: 3_000 }),
+				fauxAssistantMessage(
+					[
+						fauxToolCall(CURATE_APPLY_TOOL, {
+							edits: [{ old: `## #${heavy} · assistant · keep`, new: `## #${heavy} · assistant · drop` }],
+						}),
+					],
+					{ stopReason: "toolUse", timestamp: 3_500 },
+				),
 				fauxAssistantMessage([fauxText("marked")], { stopReason: "stop", timestamp: 4_000 }),
 			]);
 			const second = await h.ask("again", context);
 			assert.equal(second.status, "done", `the second run settled: ${JSON.stringify(second)}`);
-			const marks = h.results().filter((result) => result.tool === MARK_TOOL);
-			assert.ok(!marks[0]!.isError, `the mark call succeeded: ${marks[0]!.text}`);
+			const applies = h.results().filter((result) => result.tool === CURATE_APPLY_TOOL);
+			assert.ok(!applies[0]!.isError, `the apply succeeded: ${applies[0]!.text}`);
+			assert.match(applies[0]!.text, new RegExp(`marked #${heavy}\\b`), `the commit is named: ${applies[0]!.text}`);
 			assert.ok(
-				marks[0]!.text.startsWith("Discard set: 1 entries in 1 groups"),
-				`the heavy entry is one group: ${marks[0]!.text}`,
+				applies[0]!.text.includes("Discard set: 1 entry in 1 group"),
+				`the heavy entry is one group: ${applies[0]!.text}`,
 			);
 			assert.ok(
 				!(await entriesOf(h)).some((entry) => entry.kind === "pi.compaction"),
@@ -301,16 +308,21 @@ if (roam && testing && worker && serverApi && contract) {
 			assert.equal(first.status, "done", `the first run settled: ${JSON.stringify(first)}`);
 			const heavy = await commitHeavy(h, 100_000, 2_000);
 			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [heavy], discard: true })], {
-					stopReason: "toolUse",
-					timestamp: 3_000,
-				}),
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse", timestamp: 3_000 }),
+				fauxAssistantMessage(
+					[
+						fauxToolCall(CURATE_APPLY_TOOL, {
+							edits: [{ old: `## #${heavy} · assistant · keep`, new: `## #${heavy} · assistant · drop` }],
+						}),
+					],
+					{ stopReason: "toolUse", timestamp: 3_500 },
+				),
 				fauxAssistantMessage([fauxText("done")], { stopReason: "stop", timestamp: 4_000 }),
 			]);
 			const second = await h.ask("again", context);
 			assert.equal(second.status, "done", `the second run settled: ${JSON.stringify(second)}`);
-			const marks = h.results().filter((result) => result.tool === MARK_TOOL);
-			assert.ok(!marks[0]!.isError, `the mark call succeeded: ${marks[0]!.text}`);
+			const applies = h.results().filter((result) => result.tool === CURATE_APPLY_TOOL);
+			assert.ok(!applies[0]!.isError, `the apply succeeded: ${applies[0]!.text}`);
 
 			const conversation = await (await h.harness(context)).durable.root(context);
 			// A text-only script for the summarization request, whichever path it takes.

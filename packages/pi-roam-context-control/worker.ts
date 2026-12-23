@@ -1,5 +1,4 @@
 import {
-	arr,
 	bool,
 	type Context,
 	checkValue,
@@ -10,8 +9,6 @@ import {
 	type NativeWatchable,
 	obj,
 	num,
-	opt,
-	str,
 	union,
 	nul,
 	type Static,
@@ -40,7 +37,6 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { compactionSettings, DEFAULT_KEEP_FRACTION } from "./compaction.ts";
 import { decideDecline } from "./compaction-guard.ts";
-import { estimateMessageTokens } from "./estimate.ts";
 import {
 	CONTEXT_TOOLS_SWITCHES,
 	CONTEXT_USAGE_TOOL,
@@ -48,17 +44,8 @@ import {
 	DEFAULT_COMPACTION_OVERRIDES,
 } from "./contract.ts";
 import { formatUsageAnswer, pedagogyText, usageLine } from "./guidance.ts";
-import {
-	buildLayout,
-	discardYield,
-	type Expansion,
-	expandToGroups,
-	formatInspect,
-	formatMark,
-	type Layout,
-	markWouldTripTailGuard,
-} from "./layout.ts";
-import { createMarksStore, formatUnmarked, MARK_DESCRIPTION, MARK_TOOL, type MarksStore } from "./marks.ts";
+import { buildLayout, type Layout } from "./layout.ts";
+import { createMarksStore, type MarksStore } from "./marks.ts";
 import {
 	createUsageState,
 	DEFAULT_METER_THRESHOLD,
@@ -70,16 +57,8 @@ import {
 import { contextControlPlugin } from "./plugin.ts";
 import { buildKeyMap, projectMessages } from "./projection.ts";
 import { curateApplyTool, curateViewTool, type CurationDocument } from "./curate-tool.ts";
-import {
-	REWORD_DESCRIPTION,
-	formatRevert,
-	formatReword,
-	rewordedEntries,
-	resolveRewordSpan,
-	rewordArgsError,
-	spanLabel,
-} from "./reword.ts";
-import { CURATE_APPLY_TOOL, CURATE_VIEW_TOOL, INSPECT_TOOL, REWORD_TOOL } from "./tool-names.ts";
+import { rewordedEntries } from "./reword.ts";
+import { CURATE_APPLY_TOOL, CURATE_VIEW_TOOL } from "./tool-names.ts";
 import { PRUNE_TOOL } from "./prune.ts";
 import { pruneTool } from "./prune-tool.ts";
 import { buildDeclineLine, buildRestartLine, buildRewordNote, buildVisibilityLine } from "./visibility.ts";
@@ -101,30 +80,6 @@ type CompactionUse = {
 
 /** The model choice the window is fetched for: the provider and model ids `SessionModels.definition` is keyed by. */
 type ModelChoiceLike = { readonly provider: string; readonly model: string };
-
-/** The mark tool's parameters: the entry ids to mark or unmark, and which way. */
-const MarkArgs = obj({
-	entries: arr(int()),
-	discard: bool(),
-});
-
-/** The mark tool's structured output: the conversation's discard set after the call, ids sorted, with the yield the
- *  layout weighs it at (the same numbers the text answer carries). */
-const Marked = obj({ marked: arr(int()), groups: int(), estTokens: int() });
-
-/** The reword tool's parameters: the span by entry ids (`entries`) or by a range (`from`/`to`), the summary the model
- *  writes for it, and the revert flag — all optional, the shape check in `prepareArguments` what makes a call whole. */
-const RewordArgs = obj({
-	entries: opt(arr(int())),
-	from: opt(int({ min: 1 })),
-	to: opt(int({ min: 1 })),
-	summary: opt(str()),
-	revert: opt(bool()),
-});
-
-/** The reword tool's structured output: the conversation's reword records after the call — the same records the
- *  store holds, so the model's own view of the rewords matches the projection's. */
-const Rewords = obj({ rewords: arr(obj({ entries: arr(int()), summary: str() })) });
 
 export default defineFacet((host, self) => {
 	// The window's door: the contribute object below declares the writable the model's context window is published
@@ -250,7 +205,7 @@ export default defineFacet((host, self) => {
 				// shows is the previous request's — "from the last reply" semantics, accepted.
 				section("context-control-usage", (input) => {
 					const offered = input.agent.tools.some((tool) =>
-						[MARK_TOOL, PRUNE_TOOL, CURATE_VIEW_TOOL, CURATE_APPLY_TOOL, CONTEXT_USAGE_TOOL].includes(tool.name),
+						[CURATE_VIEW_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL].includes(tool.name),
 					);
 					if (!offered) return undefined;
 					return usageLine(usage.readings.get(input.conversationId), usage.threshold);
@@ -301,10 +256,10 @@ export default defineFacet((host, self) => {
 	// The kind's own tools (make, config, switch) for the agents at Admin, where its thing is in effect.
 	switchesTools(self, ContextToolsKind, {
 		description:
-			"Context control tools: prune — cut your context at a task boundary with a handoff note; mark — curate " +
-			"which entries leave your requests; reword — replace a settled span with one note you write; inspect — " +
-			"see your conversation as the provider sees it; context_usage — exact usage numbers. A system-prompt " +
-			"section teaches the plugin; a usage line appears at/above the threshold.",
+			"Context control tools: curate — the curation document you edit (curate_view opens it, curate_apply " +
+			"commits your edits); prune — cut your context at a task boundary with a handoff note; context_usage — " +
+			"exact usage numbers. A system-prompt section teaches the plugin; a usage line appears at/above the " +
+			"threshold.",
 		names: CONTEXT_TOOLS_SWITCHES,
 		seed: "Context control",
 	});
@@ -335,7 +290,7 @@ export default defineFacet((host, self) => {
 		// The sections and the tool read the threshold from the state: mirror the held thing's value here, falling
 		// back to the default for a holder whose tick does not give it (a version-1/2 thing).
 		usage.threshold = use.meterThreshold?.value ?? DEFAULT_METER_THRESHOLD;
-		// Offered while the thing is held: no switch gates `context_usage`, so some tool of the three is always
+		// Offered while the thing is held: no switch gates `context_usage`, so some tool of the kind is always
 		// offered — the flag rides the same give as the threshold and moves with it.
 		usage.offered = true;
 		const off = use.disabled.value;
@@ -343,9 +298,6 @@ export default defineFacet((host, self) => {
 		// tools, the explicit name for `curate_view` — the version-7 switch is `curate`, not the tool's whole name.
 		const tools: readonly (readonly [HarnessTool, string | undefined])[] = [
 			...(off.includes("prune") ? [] : [[pruneTool(), undefined] as const]),
-			...(off.includes("mark") ? [] : [[markTool(marks, layouts), undefined] as const]),
-			...(off.includes("inspect") ? [] : [[inspectTool({ layouts, marks }), undefined] as const]),
-			...(off.includes("reword") ? [] : [[rewordTool(marks, layouts), undefined] as const]),
 			...(off.includes("curate")
 				? []
 				: [
@@ -429,292 +381,6 @@ function windowEffect(
 	};
 }
 
-/**
- * `mark`: the model's own curation of what its requests see — `discard: true` marks whole groups (any entry id of a
- * group expands to the group's ids through the published layout; ids the layout does not know are recorded as they
- * are and reported unknown), `discard: false` unmarks exactly as given. The answer carries the discard set after the
- * call with what it is worth by estimate — the loop closes: `context_usage` after the next reply gives the real
- * numbers. Facet memory is not observable from outside the worker, so the answer is the observation channel, its
- * text and its structured output both. Direct and two-surfaced: `callers: ["model", "tools"]` — the model curates
- * at the door, a script curates in code (2026-12-22). Unlike `prune`, whose nested control Durable drops, marking
- * works from a nested call.
- */
-function markTool(store: MarksStore, layouts: Map<ConversationId, Layout>) {
-	return defineTool({
-		name: MARK_TOOL,
-		direct: true,
-		callers: ["model", "tools"],
-		description: MARK_DESCRIPTION,
-		parameters: MarkArgs,
-		structuredOutputSchema: Marked,
-		// Check before Durable's coercion: a scalar such as null must not become the whole argument list.
-		prepareArguments(args) {
-			if (checkValue(MarkArgs, args) !== undefined)
-				throw new Error("Pass { entries } (entry ids) and { discard } (true: mark, false: unmark).");
-			return args as Static<typeof MarkArgs>;
-		},
-		// Marking is idempotent: an interrupted call may rerun on recovery and land the same marks.
-		replay: "safe",
-		execute: async ({ entries, discard }, api) => {
-			const layout = layouts.get(api.conversationId);
-			let expansion: { known: number[]; unknown: number[]; protected: { entry: number; reason: string }[]; groups: readonly Expansion[] } = {
-				known: [],
-				unknown: [],
-				protected: [],
-				groups: [],
-			};
-			if (discard) {
-				// Whole-group marking over the published layout; ids the layout does not resolve (newer than `asOf`
-				// or stale) are recorded as they are and reported unknown to the layout — fail open.
-				if (layout === undefined) expansion.unknown = [...entries];
-				else expansion = expandToGroups(layout, entries);
-				const toMark = new Set<number>([...entries, ...expansion.known, ...expansion.unknown]);
-				// A protected group is recorded too (the projection ignores it, never fatal) and reported with its
-				// reason: the whole group, so a later unmark can lift it exactly.
-				for (const hit of expansion.protected) {
-					const group = layout?.groups.find((candidate) => candidate.entries.includes(hit.entry));
-					if (group !== undefined) for (const entry of group.entries) toMark.add(entry);
-				}
-				// The tail guard, at the call: this mark would leave the request ending on an assistant or system
-				// message, which the projection refuses whole — so refuse now, instead of promising a drop that never
-				// lands and repeating the refusal on every request while the marks stay active. A normal answer, not an
-				// error: nothing is marked, the records unchanged.
-				const rewords = store.rewords(api.conversationId);
-				if (markWouldTripTailGuard(layout, toMark, rewords)) {
-					const current = [...store.snapshot(api.conversationId)].sort((a, b) => a - b);
-					const yielded = discardYield(layout, new Set(current), rewords);
-					return {
-						output: [
-							{
-								type: "text",
-								text:
-									"Mark declined: this mark would leave the request ending on an assistant " +
-									"message, which the projection refuses whole. Mark whole groups only, never the current " +
-									"turn's. Nothing was marked.",
-							},
-						],
-						structuredOutput: { marked: current, groups: yielded.groups, estTokens: yielded.estTokens },
-					};
-				}
-				store.mark(api.conversationId, [...toMark]);
-			} else {
-				store.unmark(api.conversationId, entries);
-			}
-			const marked = [...store.snapshot(api.conversationId)].sort((a, b) => a - b);
-			// The yield: the wholly-marked, unprotected groups the projection would actually drop — a group inside a
-			// reword's span is replaced by the note, its weight is the reword's (the guard's rule). One rule with the
-			// call-time tail check, so what the answer promises is what the projection does.
-			const { groups: markedGroups, estTokens: markedEstTokens } = discardYield(
-				layout,
-				new Set(marked),
-				store.rewords(api.conversationId),
-			);
-			const text = discard
-				? formatMark(marked, markedGroups, markedEstTokens, expansion)
-				: formatUnmarked(marked);
-			return {
-				output: [{ type: "text", text }],
-				structuredOutput: { marked, groups: markedGroups, estTokens: markedEstTokens },
-			};
-		},
-	});
-}
-
-/**
- * `reword`: the model's own line under a settled stretch — one contiguous span of whole groups, addressed by entry ids
- * or by a range, replaced by the one note the model writes for it. The answer carries the span, both weights by
- * estimate and the loop-closing line; a call-time refusal is a normal answer, not an error, and changes nothing.
- * Like `mark`, direct and two-surfaced: `callers: ["model", "tools"]` — the model's line under a settled stretch,
- * or a script's.
- */
-function rewordTool(store: MarksStore, layouts: Map<ConversationId, Layout>) {
-	return defineTool({
-		name: REWORD_TOOL,
-		direct: true,
-		callers: ["model", "tools"],
-		description: REWORD_DESCRIPTION,
-		parameters: RewordArgs,
-		structuredOutputSchema: Rewords,
-		// Check before Durable's coercion: the shape errors are the throws; everything else is a normal answer.
-		prepareArguments(args) {
-			const error = rewordArgsError(args as Parameters<typeof rewordArgsError>[0]);
-			if (error !== undefined) throw new Error(error);
-			return args as Static<typeof RewordArgs>;
-		},
-		// A reword is idempotent: an interrupted call may rerun on recovery and land the same span.
-		replay: "safe",
-		execute: async (args, api) => {
-			const before = store.rewords(api.conversationId);
-			const entries = args.entries ?? [];
-			const records = (list: readonly { readonly entries: readonly number[]; readonly summary: string }[]) =>
-				list.map((r) => ({ entries: [...r.entries], summary: r.summary }));
-			if (args.revert === true) {
-				const reverted = before
-					.filter((r) => r.entries.some((e) => entries.includes(e)))
-					.map((r) => spanLabel(r.entries));
-				store.unreword(api.conversationId, entries);
-				const text = formatRevert(reverted, store.rewords(api.conversationId), entries);
-				return {
-					output: [{ type: "text", text }],
-					structuredOutput: { rewords: records(store.rewords(api.conversationId)) },
-				};
-			}
-			const layout = layouts.get(api.conversationId);
-			if (layout === undefined) {
-				// Fail open: no request has run through the projection hook yet (a cold conversation); say so.
-				return {
-					output: [
-						{
-							type: "text",
-							text: "Reword refused: no layout yet — the first request through the projection hook has not run.",
-						},
-					],
-					structuredOutput: { rewords: records(before) },
-				};
-			}
-			const resolved = resolveRewordSpan(layout, before, args);
-			if (!resolved.ok) {
-				// A call-time refusal is a normal answer, not an error: the text is the refusal, the records unchanged.
-				return {
-					output: [{ type: "text", text: resolved.refused }],
-					structuredOutput: { rewords: records(before) },
-				};
-			}
-			const summary = (args.summary ?? "").trim();
-			store.reword(api.conversationId, resolved.entries, summary);
-			const spanEstTokens = resolved.groups.reduce((sum, group) => sum + group.estTokens, 0);
-			const noteEstTokens = estimateMessageTokens(
-				buildRewordNote(resolved.entries.length, resolved.entries[0]!, resolved.entries.at(-1)!, summary),
-			);
-			const expanded = resolved.groups
-				.filter((group) => group.entries.length > 1)
-				.map((group) => ({
-					requested: group.entries.find((e) => entries.includes(e)) ?? group.entries[0]!,
-					entries: group.entries,
-				}));
-			const text = formatReword({
-				entries: resolved.entries,
-				groups: resolved.groups.length,
-				spanEstTokens,
-				noteEstTokens,
-				expanded,
-				unknown: resolved.unknown,
-			});
-			return {
-				output: [{ type: "text", text }],
-				structuredOutput: { rewords: records(store.rewords(api.conversationId)) },
-			};
-		},
-	});
-}
-
-/** The inspect tool's parameters: a range of entry ids (`from`/`to`) or the number of heaviest groups (`top`), all optional. */
-const InspectArgs = obj({
-	from: opt(int({ min: 1 })),
-	to: opt(int({ min: 1 })),
-	top: opt(int({ min: 1, max: 50 })),
-});
-
-/** One group of the inspect answer's structured output: the same numbers the text line carries. */
-const InspectGroupOut = obj({
-	entries: arr(int()),
-	roles: str(),
-	estTokens: int(),
-	preview: str(),
-	toolNames: union([arr(str()), nul()]),
-	marked: bool(),
-	reworded: bool(),
-	protected: union([str(), nul()]),
-});
-
-/** The inspect tool's structured output: the layout as it was, the measured reading, the listed groups, the discard weight. */
-const InspectOut = obj({
-	asOf: union([int(), nul()]),
-	measured: union([obj({ tokens: int(), contextWindow: int() }), nul()]),
-	groups: arr(InspectGroupOut),
-	discardEstTokens: int(),
-});
-
-/**
- * `inspect`: the conversation as the provider sees it — message groups with an estimated weight, a preview, the
- * tools called, the mark state and the protection reason. No arguments: the ten heaviest; a range (`from`/`to`,
- * entry ids): those groups; `top`: more of the heaviest (at most 50). The answer and the structured output carry
- * the same numbers, as the other tools' do. Behind the kind's `inspect` switch, direct and two-surfaced:
- * `callers: ["model", "tools"]` — the model reads its own context, and a script reads it too: a script curating
- * needs to see.
- */
-function inspectTool({ layouts, marks }: { layouts: Map<ConversationId, Layout>; marks: MarksStore }) {
-	return defineTool({
-		name: INSPECT_TOOL,
-		direct: true,
-		callers: ["model", "tools"],
-		description:
-			"Inspect your conversation as the provider sees it, group by group: entry ids, estimated weight, a " +
-			"preview of the first text, the tools it called, marked or protected. No arguments for the ten " +
-			"heaviest; `from`/`to` (entry ids) for a range; `top` (at most 50) for more. Weights are estimates; " +
-			"the answer names the entry the layout is as of and the last reply's measured usage.",
-		parameters: InspectArgs,
-		structuredOutputSchema: InspectOut,
-		// Check before Durable's coercion: a scalar such as null must not become the whole argument object.
-		prepareArguments(args) {
-			if (checkValue(InspectArgs, args) !== undefined)
-				throw new Error(
-					"Pass { from?, to?, top? }: entry ids for a range, or how many of the heaviest groups (at most 50).",
-				);
-			const typed = args as Static<typeof InspectArgs>;
-			if (typed.from !== undefined && typed.to !== undefined && typed.from > typed.to)
-				throw new Error("`from` must not be above `to`.");
-			return typed;
-		},
-		// Reading published state, no write: an interrupted call may rerun on recovery and answer the same layout.
-		replay: "safe",
-		execute: async (args, api) => {
-			const layout = layouts.get(api.conversationId);
-			if (layout === undefined) {
-				// Fail open: no request has run through the projection hook yet (a cold conversation); say so
-				// rather than answer a layout that does not exist.
-				return {
-					output: [
-						{
-							type: "text",
-							text: "no layout yet: the conversation has not had a request through the context hook; ask again after your next reply.",
-						},
-					],
-					structuredOutput: { asOf: null, measured: null, groups: [], discardEstTokens: 0 },
-				};
-			}
-			const marked = marks.snapshot(api.conversationId);
-			const { text, groups, discardEstTokens, reworded: rewordedSet } = formatInspect(
-				layout,
-				marked,
-				args,
-				marks.rewords(api.conversationId),
-			);
-			return {
-				output: [{ type: "text", text }],
-				structuredOutput: {
-					asOf: layout.asOf ?? null,
-					measured:
-						layout.measured === undefined
-							? null
-							: { tokens: layout.measured.tokens, contextWindow: layout.measured.contextWindow },
-					groups: groups.map((group) => ({
-						entries: group.entries,
-						roles: group.roles,
-						estTokens: group.estTokens,
-						preview: group.preview,
-						toolNames: group.toolNames === undefined ? null : [...group.toolNames],
-						marked: group.entries.length > 0 && group.entries.every((entry) => marked.has(entry)),
-						reworded: rewordedSet.has(group.entries[0] ?? -1),
-						protected: group.protected ?? null,
-					})),
-					discardEstTokens,
-				},
-			};
-		},
-	});
-}
-
 /** The usage tool's parameters: none — it answers from the published state, there is nothing to ask about. */
 const UsageArgs = obj({});
 
@@ -735,7 +401,7 @@ const UsageNumbers = obj({
  * `context_usage`: the on-demand readout of the same numbers the gated usage line renders, from the usage state both
  * `beforeRequest` handlers publish — tokens in view (from the last reply, the newest committed reading), the window,
  * the fraction, the projected-out count, the configured threshold, and whether the usage line is shown for this
- * reading. No arguments, no switch, never gated on the threshold: like `mark`, direct and two-surfaced
+ * reading. No arguments, no switch, never gated on the threshold: direct and two-surfaced
  * (`callers: ["model", "tools"]`), and the door to the numbers while the line stays silent — for the model and
  * for a script alike.
  */

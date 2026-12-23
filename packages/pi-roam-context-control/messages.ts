@@ -6,14 +6,12 @@ import { contextControlPlugin } from "./plugin.ts";
 export const messages = contextControlPlugin.messages({
 	en: {
 		kindTitle: "Context control",
-		// Its tools kind's Settings (`switchesPage`): the note, what hiding it means, a row per switch.
+		// Its tools kind's Settings (`switchesPage`): the note, what hiding it means, a row per switch. The note names
+		// the surviving surface only (kind version 7 retired the mark, inspect and reword tools).
 		toolsNote:
-			"Agents see and curate their own context: a usage advisory near the window, an inspect of the conversation as the provider sees it, a mark that projects whole groups out of requests, a reword that replaces a span of groups with a note the model writes, and a prune at task boundaries.",
+			"Agents see and curate their own context: a curation document they edit to drop settled stretches and conclude the rest (curate_view / curate_apply), a prune at task boundaries, and a usage advisory near the window.",
 		toolsHidden: "Disabled here: agents here and below get no context-control tools.",
 		toolPrune: "Prune context",
 		toolCurate: "Curate context",
-		toolMark: "Mark context",
-		toolInspect: "Inspect context",
-		toolReword: "Reword context",
 	},
 });

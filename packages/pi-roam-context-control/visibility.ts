@@ -74,7 +74,7 @@ export function buildDeclineLine(estTokens: number): string {
 	return (
 		`[context-control] a threshold compaction was declined: marks made since the last reply leave ≈${fmt(
 			estTokens,
-		)} out of the request. If usage stays high, mark more, or prune at a boundary.`
+		)} out of the request. If usage stays high, curate_view and curate_apply, or prune at a boundary.`
 	);
 }
 

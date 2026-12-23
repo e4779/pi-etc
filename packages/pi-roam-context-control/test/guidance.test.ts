@@ -3,7 +3,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { formatUsageAnswer, pedagogyText, usageLine } from "../guidance.ts";
-import { CONTEXT_USAGE_TOOL, INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL, REWORD_TOOL } from "../tool-names.ts";
+import { CONTEXT_USAGE_TOOL, CURATE_APPLY_TOOL, CURATE_VIEW_TOOL, PRUNE_TOOL } from "../tool-names.ts";
+
+/** The spec's pedagogy blockquote, verbatim — the boundary ritual the curation paragraph teaches. */
+const RITUAL =
+	"At a natural boundary, open the curation view (curate_view), drop what you will not need again, write " +
+	"one-line conclusions under settled stretches, curate_apply — pass the edits in the call for everyday changes, " +
+	"run one codemode script for batch passes — then context_usage to measure. This is advice — deviate when the " +
+	"context needs it.";
 
 // --- usageLine: the gated advisory ---
 
@@ -30,53 +37,51 @@ it("shows the advisory at the threshold and above", () => {
 it("teaches the plugin, adapted to the tools offered", () => {
 	assert.equal(pedagogyText([]), undefined, "nothing offered, nothing taught");
 	assert.equal(pedagogyText(["other__tool"]), undefined);
-	const all = pedagogyText([MARK_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
+	const all = pedagogyText([CURATE_VIEW_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
 	assert.ok(all !== undefined);
 	assert.ok(all.includes("Context control (this plugin)"), "the section names itself");
-	assert.ok(all.includes("context_usage") && all.includes("mark") && all.includes("prune"));
-	const noMark = pedagogyText([PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
-	assert.ok(!noMark.includes("projects marked entries"), "the mark paragraph is gone");
-	assert.ok(noMark.includes("prune"), "the prune paragraph stays");
+	assert.ok(all.includes("curate_view") && all.includes("curate_apply") && all.includes("prune") && all.includes("context_usage"));
+	const noCurate = pedagogyText([PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(!noCurate.includes("curate_view"), "the curation paragraphs are gone");
+	assert.ok(noCurate.includes("prune"), "the prune paragraph stays");
 	const usageOnly = pedagogyText([CONTEXT_USAGE_TOOL])!;
 	assert.ok(usageOnly.includes("context_usage"));
-	assert.ok(!usageOnly.includes("projects marked entries") && !usageOnly.includes("hands the run"));
-	assert.ok(!usageOnly.includes("Usage line up?"), "the closing line needs mark or prune");
+	assert.ok(!usageOnly.includes("hands the run") && !usageOnly.includes("open the curation view"));
+	assert.ok(!usageOnly.includes("Usage line up?"), "the closing line needs curate or prune");
 });
 
-it("teaches the inspect loop and the measure-don't-predict rule", () => {
-	const all = pedagogyText([INSPECT_TOOL, MARK_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
-	assert.ok(all !== undefined);
-	assert.ok(
-		all.includes("`inspect`: your conversation as the provider sees it"),
-		`the inspect paragraph names what it shows: ${all}`,
-	);
-	assert.ok(all.includes("Measure, don't predict"), `the mark loop's rule: ${all}`);
-	// The inspect switch off removes its paragraph, as the other tools' switches do; the mark paragraph's rule stays.
-	const noInspect = pedagogyText([MARK_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
-	assert.ok(!noInspect.includes("your conversation as the provider sees it"), "the inspect paragraph is gone");
-	assert.ok(noInspect.includes("Measure, don't predict"), "the mark loop stays without inspect");
-	// Inspect alone (no mark/prune) still teaches it: its paragraph is present while its tool is offered.
-	const inspectOnly = pedagogyText([INSPECT_TOOL, CONTEXT_USAGE_TOOL])!;
-	assert.ok(inspectOnly.includes("`inspect`: your conversation as the provider sees it"));
-	// The inspect paragraph points at the levers: mark whole groups, and — while reword is offered — reword a settled stretch.
-	const withReword = pedagogyText([INSPECT_TOOL, MARK_TOOL, REWORD_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
-	assert.ok(
-		withReword.includes("reword a settled stretch"),
-		`inspect names reword while it is offered: ${withReword}`,
-	);
-	assert.ok(!all.includes("reword"), `inspect does not name reword while it is off: ${all}`);
+it("teaches the boundary ritual verbatim", () => {
+	const all = pedagogyText([CURATE_VIEW_TOOL, CURATE_APPLY_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(all.includes(RITUAL), `the ritual is the spec's words, verbatim: ${all}`);
 });
 
-it("the reword paragraph appears only while the tool is offered, and the closing line names it", () => {
-	const without = pedagogyText([CONTEXT_USAGE_TOOL, MARK_TOOL, PRUNE_TOOL])!;
-	assert.ok(!without.includes("`reword`"), without);
-	// `with` is a reserved word in strict mode: the plan's test named it so, renamed here, assertions unchanged.
-	const withReword = pedagogyText([CONTEXT_USAGE_TOOL, MARK_TOOL, REWORD_TOOL, PRUNE_TOOL])!;
-	assert.ok(withReword.includes("`reword`"), withReword);
+it("never mentions the retired tools while they are absent", () => {
+	const all = pedagogyText([CURATE_VIEW_TOOL, CURATE_APPLY_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
 	assert.ok(
-		withReword.includes("Reword settled spans, mark dead zones"),
-		withReword,
+		!/\bmark|\breword|\binspect/i.test(all),
+		`no trace of the retired tools' words: ${all}`,
 	);
+});
+
+it("the curate_apply paragraph states the commit-gate ordering and the non-WYSIWYG window", () => {
+	const all = pedagogyText([CURATE_VIEW_TOOL, CURATE_APPLY_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(all.includes("commit gate"), `the ordering is named: ${all}`);
+	assert.ok(
+		all.includes("does not match the applied state"),
+		`the non-WYSIWYG window after a refusal is named: ${all}`,
+	);
+});
+
+it("the closing line covers curate and prune, and needs one of them", () => {
+	const withBoth = pedagogyText([CURATE_VIEW_TOOL, PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(withBoth.includes("Usage line up?"), withBoth);
+	assert.ok(withBoth.includes("Curate"), `the closing line names curate: ${withBoth}`);
+	assert.ok(withBoth.includes("Prune"), `the closing line names prune: ${withBoth}`);
+	const curateOnly = pedagogyText([CURATE_VIEW_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(curateOnly.includes("Usage line up?"), "curate alone carries the closing line");
+	const pruneOnly = pedagogyText([PRUNE_TOOL, CONTEXT_USAGE_TOOL])!;
+	assert.ok(pruneOnly.includes("Usage line up?"), "prune alone carries the closing line");
+	assert.ok(!pruneOnly.includes("Curate"), `prune alone does not name curate: ${pruneOnly}`);
 });
 
 // --- formatUsageAnswer: the context_usage tool's text ---

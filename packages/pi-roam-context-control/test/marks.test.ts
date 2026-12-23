@@ -1,10 +1,9 @@
-// Unit tests only: the store and the tool's pure data (its name, its description, its answer line), so nothing here
-// needs `@earendil-works/pi-roam` at runtime and the suite runs on a clean checkout (as `meter.test.ts`'s and
-// `prune.test.ts`'s do). The plugin-on-a-harness suite lives in `mark.harness.test.ts` and skips itself when pi-roam is
-// not linked.
+// Unit tests only: the store the curation document commits to, so nothing here needs `@earendil-works/pi-roam`
+// at runtime and the suite runs on a clean checkout (as `meter.test.ts`'s and `prune.test.ts`'s do). (The mark
+// tool's name, description and answer line were pinned here while the tool lived; kind version 7 retired it.)
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { createMarksStore, formatUnmarked, MARK_DESCRIPTION, MARK_TOOL } from "../marks.ts";
+import { createMarksStore } from "../marks.ts";
 
 it("marks, unmarks and clears per conversation", () => {
 	const store = createMarksStore();
@@ -33,18 +32,6 @@ it("unmarking an unknown conversation or id is a no-op, never fatal", () => {
 	store.mark("conv", [1]);
 	store.unmark("conv", [2]);
 	assert.deepEqual([...store.snapshot("conv")], [1], "an unknown id removes nothing");
-});
-
-it("names the tool under the kind's agent form", () => {
-	// The kind is `e4779.context-control.tools`; its agent form writes `.` as `__` and `-` as `_`, and the verb is
-	// the last part. The harness test calls the tool under this name, so a drift from the kind's name fails it.
-	assert.equal(MARK_TOOL, "e4779__context_control__tools__mark");
-});
-
-it("the answer line lists the discard set, sorted, empty spelled out", () => {
-	assert.ok(formatUnmarked([7]).startsWith("Discard set: [7]."), formatUnmarked([7]));
-	assert.ok(formatUnmarked([9, 3, 7]).startsWith("Discard set: [3, 7, 9]."), formatUnmarked([9, 3, 7]));
-	assert.ok(formatUnmarked([]).startsWith("Discard set: []."), formatUnmarked([]));
 });
 
 it("bumps the version on every change and not on a no-op", () => {
@@ -79,39 +66,6 @@ it("stamps a mark with the version it was added at", () => {
 	assert.equal(store.version("conv"), 4, "and the version keeps growing past the clear");
 	store.mark("conv", [4]);
 	assert.equal(store.stamps("conv").get(4), 5, "a mark after the clear is stamped larger than any mark before it");
-});
-
-it("answers an unmark as the set it left", () => {
-	assert.equal(
-		formatUnmarked([2, 1]),
-		"Discard set: [1, 2]. Marked entries leave your requests; the transcript stays intact and " +
-			'recallable; unmark with { "discard": false }.',
-	);
-});
-
-it("the description carries the protocol: ids from search and read, what marking does, reversibility", () => {
-	// Entries are addressed by id, as the conversation's search and read tools hand them out.
-	assert.match(MARK_DESCRIPTION, /ids from search\/read/);
-	// What marking does: the marked entries leave the requests, the transcript stays intact and recallable.
-	assert.match(MARK_DESCRIPTION, /leave your requests/);
-	assert.match(MARK_DESCRIPTION, /transcript stays intact and recallable/);
-	// Reversibility: unmarking restores; nothing is deleted or rewritten.
-	assert.match(MARK_DESCRIPTION, /discard: false/);
-	assert.match(MARK_DESCRIPTION, /restoring them to your view/);
-	assert.match(MARK_DESCRIPTION, /Nothing is deleted or rewritten/);
-	// The guards: protected entries are ignored, never fatal.
-	assert.match(MARK_DESCRIPTION, /Never projected/);
-	assert.match(MARK_DESCRIPTION, /ignored, never fatal/);
-	// The tail guard: a mark that would end the request on an assistant message is declined.
-	assert.match(MARK_DESCRIPTION, /is declined; nothing is marked/);
-	// Complements prune, never replaces it: the hard cut stays the prune tool's.
-	assert.match(MARK_DESCRIPTION, /for the hard cut at a task boundary, prune/);
-	// Whole-group marking and the yield: any id of a group marks it, the answer estimates the marks' worth, and the
-	// loop closes with context_usage after the next reply.
-	assert.match(MARK_DESCRIPTION, /marks whole groups/);
-	assert.match(MARK_DESCRIPTION, /any id of a group marks it/);
-	assert.match(MARK_DESCRIPTION, /estimates the marks' worth/);
-	assert.match(MARK_DESCRIPTION, /`context_usage` after your next reply gives real numbers/);
 });
 
 it("reword adds a record stamped with the new version and lifts the span's entries out of the marks", () => {

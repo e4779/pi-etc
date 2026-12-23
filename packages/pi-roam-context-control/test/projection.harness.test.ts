@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
-import { MARK_TOOL } from "../marks.ts";
+import { CONTEXT_USAGE_TOOL, CURATE_APPLY_TOOL, CURATE_VIEW_TOOL } from "../tool-names.ts";
 import { PRUNE_TOOL } from "../prune.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -121,6 +121,21 @@ if (roam && testing && worker && serverApi && contract) {
 		return items;
 	}
 
+	/** The curate tools' answers in the latest run, in order. */
+	function toolAnswers(h: TestHarness, tool: string) {
+		return h.results().filter((result) => result.tool === tool);
+	}
+
+	/** A status edit over one group's header — the document's anchor grammar, `## <ids> · <kind> · <status>`. */
+	function statusEdit(ids: string, kind: string, status: string) {
+		return { old: `## ${ids} · ${kind} · keep`, new: `## ${ids} · ${kind} · ${status}` };
+	}
+
+	/** A protected block's status edit (the head marker renders `· protected`, never `· keep`). */
+	function protectedEdit(ids: string, kind: string, status: string) {
+		return { old: `## ${ids} · ${kind} · protected`, new: `## ${ids} · ${kind} · ${status}` };
+	}
+
 	describe("the projection hook on a test harness", () => {
 		let t: TestServer;
 		let h: TestHarness;
@@ -148,7 +163,7 @@ if (roam && testing && worker && serverApi && contract) {
 			}
 		});
 
-		it("projects a marked entry out of the live request: drops, visibility line, nothing usage-related after it", async () => {
+		it("projects a curated entry out of the live request: drops, visibility line, nothing usage-related after it", async () => {
 			// Round 1: one closed exchange — a user message and an assistant text entry, the fat to project.
 			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
 			const first = await h.ask("hi", context);
@@ -160,16 +175,24 @@ if (roam && testing && worker && serverApi && contract) {
 				`an assistant entry exists; kinds: ${entries.map((e) => e.kind).join(", ")}`,
 			);
 
-			// Round 2: the model marks that entry, then asks again — the request after the mark must lack it.
+			// Round 2: the model opens the curation view and applies one keep→drop edit over the assistant group,
+			// then closes the run — the request after the commit must lack it. The view and the apply ride one
+			// request (the document is the view-time snapshot), as the curate_apply suite's choreography does.
 			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [assistant.id], discard: true })], {
-					stopReason: "toolUse",
-				}),
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage(
+					[fauxToolCall(CURATE_APPLY_TOOL, { edits: [statusEdit(`#${assistant.id}`, "assistant", "drop")] })],
+					{ stopReason: "toolUse" },
+				),
 				fauxAssistantMessage([fauxText("done")], { stopReason: "stop" }),
 			]);
 			const second = await h.ask("again", context);
 			assert.equal(second.status, "done", `the run settled: ${JSON.stringify(second)}`);
 			assert.deepEqual([...h.errors], [], "no host errors");
+			const applies = toolAnswers(h, CURATE_APPLY_TOOL);
+			assert.equal(applies.length, 1, `the apply answered once: ${JSON.stringify(h.results())}`);
+			assert.ok(!applies[0]!.isError, `the apply succeeded: ${applies[0]!.text}`);
+			assert.match(applies[0]!.text, new RegExp(`marked #${assistant.id}\\b`), `the commit is named: ${applies[0]!.text}`);
 
 			const requests = seen();
 			assert.ok(requests.length > 0, "the spy saw requests");
@@ -235,52 +258,63 @@ if (roam && testing && worker && serverApi && contract) {
 			);
 		});
 
-		it("clears the marks when the conversation resets: the handoff starts the new context clean", async () => {
-			// Round 1: a closed exchange to mark.
+		it("the handoff starts the new context clean: a fresh document, the old curation gone with the old context", async () => {
+			// Round 1: a closed exchange to curate.
 			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
 			await h.ask("hi", context);
 			const entries = await entriesOf(h);
 			const assistant = entries.find((entry) => entry.kind === "pi.assistant");
 			assert.ok(assistant !== undefined, `an assistant entry exists`);
 
-			// Round 2: the mark lands; the request after it projects the entry out.
+			// Round 2: the curation lands — the view, the apply, then a second view whose document carries the
+			// committed drop (the regeneration wave rewrote the block's status), and the request after the commit
+			// projects it.
 			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [assistant.id], discard: true })], {
-					stopReason: "toolUse",
-				}),
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage(
+					[fauxToolCall(CURATE_APPLY_TOOL, { edits: [statusEdit(`#${assistant.id}`, "assistant", "drop")] })],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
 				fauxAssistantMessage([fauxText("done")], { stopReason: "stop" }),
 			]);
 			await h.ask("again", context);
+			const curated = toolAnswers(h, CURATE_VIEW_TOOL).at(-1)!;
+			assert.ok(!curated.isError, `the view succeeded: ${curated.text}`);
+			assert.ok(
+				curated.text.includes(`## #${assistant.id} · assistant · drop`),
+				`the document carries the drop before the reset: ${curated.text}`,
+			);
 
-			// Round 3: a prune (the handoff) resets the conversation; the next mark call is the probe — its answer
-			// reports the discard set, and a clean start reads "Discard set: [].".
+			// Round 3: a prune (the handoff) resets the conversation; a curate_view in the fresh context is the
+			// probe — the head change cleared the curation state (marks, document, revision, retained), so the
+			// probe's document is a fresh canonical render over the new context: no drop stands in it.
 			const note = "Decided: X because Y. Open: blocker Z. Next: W. Avoid: V.";
 			h.respond([
 				fauxAssistantMessage([fauxToolCall(PRUNE_TOOL, { note })], { stopReason: "toolUse" }),
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [], discard: false })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
 				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
 			]);
 			const result = await h.ask("three", context);
 			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
 			assert.deepEqual([...h.errors], [], "no host errors");
 
-			// The reset landed, and the probe's answer carries the cleared set.
 			const conversation = await (await h.harness(context)).durable.root(context);
 			const { items } = await conversation.entries({ order: "descending" }, 100, undefined, context);
 			assert.ok(
 				items.some((entry) => entry.kind === "pi.reset"),
 				`a pi.reset entry was written`,
 			);
-			const probe = h.results().find((result) => result.tool === MARK_TOOL);
-			assert.ok(probe !== undefined, `the probe answered; results: ${JSON.stringify(h.results())}`);
+			const probe = toolAnswers(h, CURATE_VIEW_TOOL).at(-1)!;
+			assert.ok(probe !== curated, `the probe is a fresh answer`);
 			assert.ok(!probe.isError, `the probe succeeded: ${probe.text}`);
 			assert.ok(
-				probe.text.startsWith("Discard set: []."),
-				`the reset cleared the marks; probe answer: ${probe.text}`,
+				!probe.text.includes("· drop") && !probe.text.includes(`#${assistant.id}`),
+				`the reset cleared the curation; the fresh document carries none of the old context: ${probe.text}`,
 			);
 		});
 
-		it("ignores a mark on the head marker entry: the kind guards ride the same scan as the key map", async () => {
+		it("ignores a drop on the head marker block: the kind guards ride the same scan as the key map", async () => {
 			// Round 1: a closed exchange.
 			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
 			await h.ask("hi", context);
@@ -296,13 +330,16 @@ if (roam && testing && worker && serverApi && contract) {
 			const reset = entries.find((entry) => entry.kind === "pi.reset");
 			assert.ok(reset !== undefined, `the reset entry exists; kinds: ${entries.map((e) => e.kind).join(", ")}`);
 
-			// Round 3: mark the head marker itself — the kind guard (pi.reset) must ignore the mark, never fatal.
-			// Without the entryKinds the hook passes from the same scan, the reset note would project out (it is
-			// neither the last user message nor the trailing group in this request), and a visibility line would appear.
+			// Round 3: the view shows the head marker's block as protected, and the model turns it to drop anyway —
+			// the kind guard (pi.reset) must ignore the mark, never fatal. Without the entryKinds the hook passes
+			// from the same scan, the reset note would project out (it is neither the last user message nor the
+			// trailing group in this request), and a visibility line would appear.
 			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [reset.id], discard: true })], {
-					stopReason: "toolUse",
-				}),
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage(
+					[fauxToolCall(CURATE_APPLY_TOOL, { edits: [protectedEdit(`#${reset.id}`, "user", "drop")] })],
+					{ stopReason: "toolUse" },
+				),
 				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
 			]);
 			const result = await h.ask("three", context);
@@ -318,15 +355,20 @@ if (roam && testing && worker && serverApi && contract) {
 			);
 			assert.ok(
 				!texts.some((text) => /projected: \d+ groups \(\d+ entries/.test(text)),
-				`the mark on the head marker is ignored, nothing projected; texts: ${JSON.stringify(texts)}`,
+				`the drop on the head marker is ignored, nothing projected; texts: ${JSON.stringify(texts)}`,
 			);
 		});
 
-		it("projects a calling group whole when both its entry ids are marked", async () => {
-			// Round 1: a tool call — the assistant's calling message and its tool result are separate entries.
+		it("projects a calling group whole: one drop edit takes the pair, the visibility line counts it", async () => {
+			// Round 1: a tool call — the assistant's calling message and its tool result are separate entries, and
+			// the document renders their group as one block (`assistant+results`). The two replies carry explicit,
+			// far-apart timestamps: the structural key is role+timestamp, and the faux provider's default (both
+			// replies within one millisecond) would collide the calling message with the final answer's — the key
+			// map would resolve the calling message to the LATER entry and the block's anchor would carry ids the
+			// test cannot name in advance.
 			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [], discard: true })], { stopReason: "toolUse" }),
-				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
+				fauxAssistantMessage([fauxToolCall(CONTEXT_USAGE_TOOL, {})], { stopReason: "toolUse", timestamp: 1_000 }),
+				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop", timestamp: 9_000 }),
 			]);
 			await h.ask("one", context);
 			const entries = await entriesOf(h);
@@ -335,28 +377,44 @@ if (roam && testing && worker && serverApi && contract) {
 				result !== undefined,
 				`the tool result entry exists; kinds: ${entries.map((e) => e.kind).join(", ")}`,
 			);
-			// The calling group is the round's assistant entries plus the tool result. The mark carries every
-			// assistant entry of the round beside the tool result as collision insurance: the calling message and a
-			// later assistant message can share the role+timestamp the structural key is built from (the faux
-			// provider answers within one millisecond), and the key map resolves both messages to one entry —
-			// whichever assistant entry the key resolves to, it is marked, and the group drops whole.
-			const ids = [...entries.filter((entry) => entry.kind === "pi.assistant"), result].map((entry) => entry.id);
+			// The calling assistant entry: the earliest of the round's assistant entries (committed before its
+			// tool result); with the timestamps apart, its message resolves to it and the block is the pair's.
+			const caller = entries
+				.filter((entry) => entry.kind === "pi.assistant")
+				.map((entry) => entry.id)
+				.sort((a, b) => a - b)[0]!;
+			assert.ok(
+				caller < result.id,
+				`the calling entry precedes its result: ${caller}, ${result.id}`,
+			);
 
-			// Round 2: mark the group's ids, then ask again.
+			// Round 2: one keep→drop edit over the block's header (the anchor is the pair's ids, ascending), then
+			// ask again.
 			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: ids, discard: true })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxToolCall(CURATE_VIEW_TOOL, {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage(
+					[
+						fauxToolCall(CURATE_APPLY_TOOL, {
+							edits: [statusEdit(`#${caller}–#${result.id}`, "assistant+results", "drop")],
+						}),
+					],
+					{ stopReason: "toolUse" },
+				),
 				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
 			]);
 			const asked = await h.ask("two", context);
 			assert.equal(asked.status, "done", `the run settled: ${JSON.stringify(asked)}`);
 			assert.deepEqual([...h.errors], [], "no host errors");
+			const applies = toolAnswers(h, CURATE_APPLY_TOOL);
+			assert.ok(!applies[0]!.isError, `the apply succeeded: ${applies[0]!.text}`);
 
 			const requests = seen();
 			const last = requests[requests.length - 1]!;
 			const texts = last.map((message) => message.text);
-			// The first round's tool result (the empty probe's answer) is gone; the second round's stays.
+			// The first round's tool result (the usage tool's unknown-reading answer) is gone; the second round's
+			// stays. (`startsWith`: the round-2 view's document carries the preview mid-text, not at its start.)
 			assert.ok(
-				!texts.some((text) => text.startsWith("Discard set: 0 entries")),
+				!texts.some((text) => text.startsWith("usage unknown")),
 				`the calling group is projected out; texts: ${JSON.stringify(texts)}`,
 			);
 			const visibility = last.find((message) => /projected: \d+ groups \(\d+ entries/.test(message.text));
@@ -366,99 +424,6 @@ if (roam && testing && worker && serverApi && contract) {
 				count !== undefined && Number(count) >= 2,
 				`the group's messages counted (at least the calling pair); line: ${visibility.text}`,
 			);
-		});
-
-		it("expands a half mark to the whole calling group: the pair leaves together, no refusal", async () => {
-			// The whole-group refusal in `projectMessages` is now the defensive guard it became: the mark tool
-			// expands every id through the layout, so a half mark never reaches the projection as a mid-group cut
-			// (the refusal itself stays pinned by the unit suite, `projection.test.ts`). This test pins the tool's
-			// side: marking one half expands to the group, and the next request projects the pair whole.
-			// Round 1: a tool call — the pair to half-mark.
-			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [], discard: true })], { stopReason: "toolUse" }),
-				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
-			]);
-			await h.ask("one", context);
-			const entries = await entriesOf(h);
-			// Mark only the tool-result half of the calling group. The tool result's entry is the robust half to
-			// mark: its message's structural key is unique to it (a toolResult role), while the calling message's
-			// key can collide with a later assistant message's and resolve elsewhere — the expansion marks the whole
-			// group whichever way the calling message resolves.
-			const result = entries.find((entry) => entry.kind === "pi.tool-result");
-			assert.ok(
-				result !== undefined,
-				`the tool result entry exists; kinds: ${entries.map((e) => e.kind).join(", ")}`,
-			);
-
-			// Round 2: mark only the tool-result half — it expands to the calling group.
-			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [result.id], discard: true })], {
-					stopReason: "toolUse",
-				}),
-				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
-			]);
-			const asked = await h.ask("two", context);
-			assert.equal(asked.status, "done", `the run settled: ${JSON.stringify(asked)}`);
-			assert.deepEqual([...h.errors], [], "no host errors");
-
-			// The mark answer names the expansion: the one id became the group's ids.
-			const answers = h.results().filter((r) => r.tool === MARK_TOOL);
-			const marked = answers[answers.length - 1]!;
-			assert.ok(!marked.isError, `the mark call succeeded: ${marked.text}`);
-			assert.ok(
-				marked.text.includes("Expanded"),
-				`the answer names the expansion: ${marked.text}`,
-			);
-
-			const requests = seen();
-			const last = requests[requests.length - 1]!;
-			const texts = last.map((message) => message.text);
-			const refusal = last.find((message) => /Projection refused/.test(message.text));
-			assert.ok(refusal === undefined, `no mid-group cut reached the projection; texts: ${JSON.stringify(texts)}`);
-			const visibility = last.find((message) => /projected: \d+ groups \(\d+ entries/.test(message.text));
-			assert.ok(visibility !== undefined, `the pair left with a visibility line; texts: ${JSON.stringify(texts)}`);
-			// The first round's tool result (the empty probe's answer) is gone — the pair projected whole.
-			assert.ok(
-				!texts.some((text) => text.startsWith("Discard set: 0 entries")),
-				`the calling group is projected out; texts: ${JSON.stringify(texts)}`,
-			);
-		});
-
-		it("answers the entries: [] probe with the current discard set, marking nothing", async () => {
-			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [], discard: true })], { stopReason: "toolUse" }),
-				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
-			]);
-			const result = await h.ask("one", context);
-			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
-			assert.deepEqual([...h.errors], [], "no host errors");
-			const answers = h.results().filter((result) => result.tool === MARK_TOOL);
-			assert.equal(answers.length, 1, `the probe answered once; results: ${JSON.stringify(h.results())}`);
-			assert.ok(!answers[0]!.isError, `the probe succeeded: ${answers[0]!.text}`);
-			assert.ok(
-				answers[0]!.text.startsWith("Discard set: 0 entries"),
-				`the empty list marks nothing, the answer reports the set: ${answers[0]!.text}`,
-			);
-		});
-
-		it("refuses malformed arguments and lands no mark", async () => {
-			h.respond([
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: "nope", discard: true })], {
-					stopReason: "toolUse",
-				}),
-				fauxAssistantMessage([fauxToolCall(MARK_TOOL, { entries: [], discard: false })], { stopReason: "toolUse" }),
-				fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" }),
-			]);
-			const result = await h.ask("one", context);
-			assert.equal(result.status, "done", `the run settled: ${JSON.stringify(result)}`);
-			const answers = h.results().filter((result) => result.tool === MARK_TOOL);
-			assert.ok(answers.length >= 1, `the calls answered; results: ${JSON.stringify(h.results())}`);
-			assert.ok(answers[0]!.isError, `the malformed call is refused: ${answers[0]!.text}`);
-			// The probe after the refusal reports the set: still empty — the malformed call landed nothing.
-			const probe = answers.find((answer) => answer !== answers[0]);
-			if (probe !== undefined) {
-				assert.ok(probe.text.startsWith("Discard set: []."), `no mark landed; probe answer: ${probe.text}`);
-			}
 		});
 
 		it("refuses the call once the prune switch is off after the grant", async () => {

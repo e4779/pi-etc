@@ -12,7 +12,7 @@ it("pins the decline line's full string", () => {
 	assert.equal(
 		buildDeclineLine(18_000),
 		"[context-control] a threshold compaction was declined: marks made since the last reply leave ≈18.0k out of " +
-			"the request. If usage stays high, mark more, or prune at a boundary.",
+			"the request. If usage stays high, curate_view and curate_apply, or prune at a boundary.",
 	);
 });
 

@@ -1,13 +1,12 @@
-// Unit tests of the reword tool's pure half: the addressing (ids and range to whole groups), the refusals with
-// their pinned texts, the two answers and the argument checks. Pure data, no pi-roam at runtime.
+// Unit tests of the reword route's pure half: the addressing (ids and range to whole groups) and the refusals with
+// their pinned texts — the rules the curation document's plan validation rides beside. Pure data, no pi-roam at
+// runtime. (The reword tool's own answers and argument checks were pinned here while the tool lived; kind version 7
+// retired it.)
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { GroupView, Layout } from "../layout.ts";
 import {
 	REWORD_SUMMARY_MAX_CHARS,
-	formatRevert,
-	formatReword,
-	rewordArgsError,
 	rewordedEntries,
 	resolveRewordSpan,
 	spanGroupsOf,
@@ -27,6 +26,11 @@ function layoutOf(...groups: GroupView[]): Layout {
 it("spanLabel names a span by its first and last entry", () => {
 	assert.equal(spanLabel([193, 195, 203]), "#193–#203");
 	assert.equal(spanLabel([7]), "#7");
+});
+
+it("the note cap is the spec's 4000 characters", () => {
+	// The document's `~~~note` fence carries the same bound the reword tool's summary did (the spec pins one cap).
+	assert.equal(REWORD_SUMMARY_MAX_CHARS, 4000);
 });
 
 it("spanGroupsOf returns the groups holding an entry, in list order; rewordedEntries unions the records", () => {
@@ -93,37 +97,4 @@ it("refuses when nothing resolves, including from greater than to", () => {
 		ok: false,
 		refused: "Reword refused: nothing to reword — the ids resolve to no group of the layout.",
 	});
-});
-
-it("rewordArgsError: the shape, the revert form and the summary bound", () => {
-	assert.equal(rewordArgsError({ entries: [7], summary: "s" }), undefined);
-	assert.equal(rewordArgsError({ from: 1, to: 9, summary: "s" }), undefined);
-	assert.equal(rewordArgsError({ entries: [7], revert: true }), undefined);
-	assert.equal(rewordArgsError({ revert: true }), "Pass { entries } to revert.");
-	assert.equal(rewordArgsError({ summary: "s" }), "Pass { entries } or { from, to } and { summary } (1..4000 characters).");
-	assert.equal(rewordArgsError({ entries: [7], summary: "  " }), "Reword refused: the summary must be 1..4000 characters.");
-	assert.equal(rewordArgsError({ entries: [7], summary: "x".repeat(REWORD_SUMMARY_MAX_CHARS + 1) }), "Reword refused: the summary must be 1..4000 characters.");
-});
-
-it("formatReword: the yield, the expansion, the unknown ids, the heavier note, the closing line", () => {
-	const text = formatReword({ entries: [193, 195, 203], groups: 3, spanEstTokens: 16000, noteEstTokens: 300, expanded: [{ requested: 195, entries: [195, 196, 197] }], unknown: [42] });
-	assert.equal(
-		text,
-		"Reworded: #193–#203, 3 entries in 3 groups (≈16.0k tokens by estimate) replaced by a note of ≈300 — " +
-			"≈15.7k leave your requests from the next request on; call context_usage after your next reply for the " +
-			"real numbers. Expanded 195 → [195, 196, 197]. Unknown to the layout: 42. Transcript intact; revert " +
-			'with { entries: [...], revert: true }.',
-	);
-	const heavy = formatReword({ entries: [7], groups: 1, spanEstTokens: 20, noteEstTokens: 3000, expanded: [], unknown: [] });
-	assert.ok(heavy.includes("replaced by a note of ≈3.0k. The note is heavier than what it replaces."), heavy);
-	assert.ok(!heavy.includes("leave your requests"), heavy);
-});
-
-it("formatRevert: both forms", () => {
-	assert.equal(formatRevert(["#193–#203"], [], [203]), "Reverted: #193–#203 returned to your view. Reworded now: nothing. Transcript intact.");
-	assert.equal(
-		formatRevert(["#193–#203"], [{ entries: [7, 8], summary: "b", version: 2 }], [203]),
-		"Reverted: #193–#203 returned to your view. Reworded now: 2 entries in 1 span. Transcript intact.",
-	);
-	assert.equal(formatRevert([], [{ entries: [7], summary: "b", version: 2 }], [42, 43]), "Nothing to revert: no reword holds 42, 43.");
 });

@@ -1,9 +1,10 @@
-// The store behind the mark and reword tools: which entries of which conversation the agent marked for discard, and
-// which spans it reworded into notes, both keyed by entry id. Worker-facet memory by design — the same facet that later projects the marks out of the requests, so the
-// tool that marks and the hook that projects share one closure — with no persistence: a restart loses the marks and
-// projection fails open (everything visible again, the visibility line gone with them). Pure data and a plain map: no
-// runtime imports of pi-roam (type-only at most), so the unit tests over these run on a clean checkout, as `meter.ts`'s
-// and `prune.ts`'s do.
+// The store the curation document commits to: which entries of which conversation are marked for discard, and which
+// spans are reworded into notes, both keyed by entry id. Worker-facet memory by design — the same facet that later
+// projects the marks out of the requests shares one closure with the store — with no persistence: a restart loses the
+// marks and projection fails open (everything visible again, the visibility line gone with them). Pure data and a
+// plain map: no runtime imports of pi-roam (type-only at most), so the unit tests over these run on a clean checkout,
+// as `meter.ts`'s and `prune.ts`'s do. (The mark tool's own description and answer line went with the tool — kind
+// version 7 retired it; `curate_apply` is the only pen that writes here now.)
 
 import type { ConversationId } from "@earendil-works/pi-roam/v1/worker";
 
@@ -12,28 +13,6 @@ import type { ConversationId } from "@earendil-works/pi-roam/v1/worker";
  * hook) or any string (what the unit tests key by). At runtime either is a plain `Map` key.
  */
 export type ConversationKey = ConversationId | string;
-
-// The mark tool's name lives in the shared pi-roam-free `tool-names.ts`; re-exported here so importers of the marks store
-// keep finding it beside it.
-export { MARK_TOOL } from "./tool-names.ts";
-
-/**
- * The tool's description: the protocol the model reads before calling — how entries are addressed (by id, from the
- * conversation's search and read), that a mark addresses whole groups, what it is worth (the answer's estimate), how
- * the loop closes (`context_usage` after the next reply), reversibility, the protected entries it cannot touch, and
- * the boundary with the prune tool. Wording follows `PRUNE_DESCRIPTION`'s shape (one paragraph, the rules in order),
- * naming this tool's own contract.
- */
-export const MARK_DESCRIPTION =
-	"Mark or unmark your conversation's entries for discard. `entries`: ids from search/read. `discard: true` " +
-	"marks whole groups — any id of a group marks it; the answer says which ids it expanded to. Marked entries " +
-	"leave your requests from the next reply; the transcript stays intact and recallable, so search and read " +
-	"still return them. The answer estimates the marks' worth; `context_usage` after your next reply gives real " +
-	"numbers. `discard: false` unmarks exactly as given (never expanded), restoring them to your view. Nothing is " +
-	"deleted or rewritten; marks are per conversation. Never projected: system messages, the context's head and " +
-	"handoff note, the last user message, the current turn's trailing group — marks there are ignored, never " +
-	"fatal. A mark that would leave the request ending on an assistant message is declined; nothing is marked. " +
-	"Curate what your requests see mid-run or between boundaries; for the hard cut at a task boundary, prune.";
 
 /**
  * One reworded span: the entry ids the span's groups hold (ascending, unique), the note the model wrote for them,
@@ -165,18 +144,4 @@ export function createMarksStore(): MarksStore {
 		version: (conversationId) => byConversation.get(conversationId)?.version ?? 0,
 		stamps: (conversationId) => byConversation.get(conversationId)?.marks ?? NO_STAMPS,
 	};
-}
-
-/**
- * The unmark answer: the discard set the call left, ids sorted (`[]` when none), in the shape the mark tool's answer
- * has always had. The tool's answer is the observation channel for the store — facet memory is not observable from
- * outside the worker — so its text and its structured output both carry the same set; the trailing clause restates
- * the contract in one line. The mark-with-yield answer lives in `layout.ts`'s `formatMark`.
- */
-export function formatUnmarked(marked: readonly number[]): string {
-	const ids = [...marked].sort((a, b) => a - b);
-	return (
-		`Discard set: [${ids.join(", ")}]. Marked entries leave your requests; the transcript stays intact and ` +
-		'recallable; unmark with { "discard": false }.'
-	);
 }
