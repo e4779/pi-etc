@@ -36,11 +36,17 @@ import {
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { compactionSettings, DEFAULT_KEEP_FRACTION } from "./compaction.ts";
-import { decideDecline } from "./compaction-guard.ts";
+import {
+	decideDecline,
+	decideSummaryRoute,
+	foldPreviousSummary,
+	type CompactionEngine,
+} from "./compaction-guard.ts";
 import {
 	CONTEXT_TOOLS_SWITCHES,
 	CONTEXT_USAGE_TOOL,
 	ContextToolsKind,
+	DEFAULT_COMPACTION_ENGINE,
 	DEFAULT_COMPACTION_OVERRIDES,
 } from "./contract.ts";
 import { formatUsageAnswer, pedagogyText, usageLine } from "./guidance.ts";
@@ -56,6 +62,7 @@ import {
 } from "./meter.ts";
 import { contextControlPlugin } from "./plugin.ts";
 import { buildKeyMap, projectMessages } from "./projection.ts";
+import { compile } from "./vendor/pi-vcc/compile.ts";
 import { curateApplyTool, curateViewTool, type CurationDocument } from "./curate-tool.ts";
 import { rewordedEntries } from "./reword.ts";
 import { CURATE_VIEW_TOOL } from "./tool-names.ts";
@@ -69,6 +76,9 @@ import { buildDeclineLine, buildRestartLine, buildVisibilityLine } from "./visib
 type Use = {
 	readonly disabled: NativeWatchable<readonly string[]>;
 	readonly meterThreshold?: NativeWatchable<number>;
+	/** Version 7 gives the compaction engine; a version-1..6 holder's tick may not give it, and the worker falls
+	 *  back to `"off"` — the kind's default — exactly as the threshold falls back to its default. */
+	readonly compactionEngine?: NativeWatchable<CompactionEngine>;
 };
 
 /** The compaction fields of a held thing's Use tick: version 4 gives them, and a version-1/2/3 holder's tick may
@@ -193,6 +203,11 @@ export default defineFacet((host, self) => {
 	// threshold mirrors the held thing's `meterThreshold`, and `offered` whether the held thing offers the usage
 	// tools — both written on every give of the Use part below.
 	const usage = createUsageState();
+	// The compaction engine, mirrored from the held thing's `compactionEngine` on every give of the Use part below,
+	// exactly like `usage.threshold`: the compaction guard's summary route reads it at compaction time. `"off"`
+	// until a version-7 thing writes one (the kind's default), and the last mirrored value while nothing is held,
+	// as the threshold's is.
+	let engine: CompactionEngine = DEFAULT_COMPACTION_ENGINE;
 	self.contribute(HarnessPlugins, [
 		defineExtension({
 			name: contextControlPlugin.id("meter"),
@@ -248,7 +263,7 @@ export default defineFacet((host, self) => {
 				// projection gets the next request to prove itself. `manual` (a person asked) and `overflow` (the
 				// provider already refused) never decline — `decideDecline` holds that rule.
 				hook(CompactionTask, {
-					beforeCompact: compactionGuard(marks, layouts, usage, declined, declinePending),
+					beforeCompact: compactionGuard(marks, layouts, usage, declined, declinePending, () => engine),
 				}),
 			],
 		}),
@@ -290,6 +305,9 @@ export default defineFacet((host, self) => {
 		// The sections and the tool read the threshold from the state: mirror the held thing's value here, falling
 		// back to the default for a holder whose tick does not give it (a version-1/2 thing).
 		usage.threshold = use.meterThreshold?.value ?? DEFAULT_METER_THRESHOLD;
+		// The engine mirrors like the threshold: read on every give of the Use part, falling back to `"off"` for a
+		// holder whose tick does not give it (a version-1..6 thing).
+		engine = use.compactionEngine?.value ?? DEFAULT_COMPACTION_ENGINE;
 		// Offered while the thing is held: no switch gates `context_usage`, so some tool of the kind is always
 		// offered — the flag rides the same give as the threshold and moves with it.
 		usage.offered = true;
@@ -318,6 +336,9 @@ export default defineFacet((host, self) => {
 			),
 		];
 		if (use.meterThreshold !== undefined) agains.push(againWhen([use.meterThreshold], (threshold) => threshold));
+		// The engine is followed too: a flip re-gives the part, so the mirror moves with the thing's value.
+		if (use.compactionEngine !== undefined)
+			agains.push(againWhen([use.compactionEngine], (now) => now));
 		return {
 			tools: tools.map(([tool, switchName]) => guarded(tool, nearest, inEffect, switchName)),
 			...managedPart(off),
@@ -595,12 +616,20 @@ const GUARD_DEFAULT_RESERVE_TOKENS = 16_384;
 const GUARD_DEFAULT_BACKGROUND_TOKENS = 32_768;
 
 /**
- * The compaction guard's `beforeCompact` handler: declines a threshold compaction once when the marks made since the
- * measured reply would bring the context a whole background zone below the background threshold (`decideDecline`
- * holds the rule), records the version it declined for, and parks the weight for the next request's one decline line.
- * It reads only state the `afterResponse` publication settled — the reading's stamp is the version the measured
- * request projected with — so whether the compaction's hook or the request's hooks run first changes nothing it
- * decides (the plan's Review Focus 2).
+ * The compaction guard's `beforeCompact` handler, in two orders. First the decline, exactly as it always was: a
+ * threshold compaction is declined once when the marks made since the measured reply would bring the context a whole
+ * background zone below the background threshold (`decideDecline` holds the rule), the version it declined for is
+ * recorded, and the weight is parked for the next request's one decline line. It reads only state the `afterResponse`
+ * publication settled — the reading's stamp is the version the measured request projected with — so whether the
+ * compaction's hook or the request's hooks run first changes nothing it decides (the plan's Review Focus 2).
+ *
+ * Then the summary route, only for what the decline let through (the plan's Review Focus 5): while the mirrored
+ * engine is `"pi-vcc"` (the compile is not paid for otherwise — the default `"off"` leaves Durable's own summarizer
+ * on the route, byte-identical to today), the previous summary is folded out of the head marker's message
+ * (`foldPreviousSummary`, the fork's probe ported) and the vendored core compiles the rest deterministically.
+ * `decideSummaryRoute` holds the full rule — engine, reason, instructions, message count, and the compiled output's
+ * own length — and an answer that fails it (or a trivial compile) returns `undefined`: the compaction falls through
+ * to Durable's LLM summarizer, which is today's behavior on every route the engine does not claim.
  */
 function compactionGuard(
 	marks: MarksStore,
@@ -608,30 +637,62 @@ function compactionGuard(
 	usage: UsageState,
 	declined: Map<ConversationId, number>,
 	declinePending: Map<ConversationId, number>,
+	engine: () => CompactionEngine,
 ) {
-	return async (compaction: { readonly reason: string }, api: HookApi, context: Context) => {
+	return async (
+		compaction: {
+			readonly reason: string;
+			readonly messages: readonly Message[];
+			readonly instructions?: string;
+		},
+		api: HookApi,
+		context: Context,
+	) => {
 		const conversationId = api.conversationId;
 		const layout = layouts.get(conversationId);
-		// No layout (no request through the projection hook yet): nothing to weigh the marks against.
-		if (layout === undefined) return undefined;
-		const resolved = (await api.agent(context)).compaction;
-		const decision = decideDecline({
-			reason: compaction.reason as "manual" | "threshold" | "overflow",
-			reading: usage.readings.get(conversationId),
-			layout,
-			marked: marks.snapshot(conversationId),
-			rewords: marks.rewords(conversationId),
-			stamps: marks.stamps(conversationId),
-			currentVersion: marks.version(conversationId),
-			declinedVersion: declined.get(conversationId),
-			contextWindow: usage.readings.get(conversationId)?.contextWindow ?? 0,
-			reserveTokens: resolved?.reserveTokens ?? GUARD_DEFAULT_RESERVE_TOKENS,
-			backgroundTokens: resolved?.backgroundTokens ?? GUARD_DEFAULT_BACKGROUND_TOKENS,
-		});
-		if (!decision.decline) return undefined;
-		declined.set(conversationId, marks.version(conversationId));
-		declinePending.set(conversationId, decision.estTokens);
-		return { kind: "decline" as const };
+		// No layout (no request through the projection hook yet): nothing to weigh the marks against — the decline
+		// needs the layout, the summary route does not, so the route still runs below.
+		if (layout !== undefined) {
+			const resolved = (await api.agent(context)).compaction;
+			const decision = decideDecline({
+				reason: compaction.reason as "manual" | "threshold" | "overflow",
+				reading: usage.readings.get(conversationId),
+				layout,
+				marked: marks.snapshot(conversationId),
+				rewords: marks.rewords(conversationId),
+				stamps: marks.stamps(conversationId),
+				currentVersion: marks.version(conversationId),
+				declinedVersion: declined.get(conversationId),
+				contextWindow: usage.readings.get(conversationId)?.contextWindow ?? 0,
+				reserveTokens: resolved?.reserveTokens ?? GUARD_DEFAULT_RESERVE_TOKENS,
+				backgroundTokens: resolved?.backgroundTokens ?? GUARD_DEFAULT_BACKGROUND_TOKENS,
+			});
+			if (decision.decline) {
+				declined.set(conversationId, marks.version(conversationId));
+				declinePending.set(conversationId, decision.estTokens);
+				return { kind: "decline" as const };
+			}
+		}
+		// The summary route: the engine check first, so an engine-off conversation never pays for a compile; the
+		// rest of the rule (reason, instructions, message count) and the output's own length are
+		// `decideSummaryRoute`'s, checked against the compiled output below.
+		if (engine() !== "pi-vcc") return undefined;
+		const fold = foldPreviousSummary(compaction.messages);
+		const summary = compile(
+			fold.messages,
+			fold.previousSummary === undefined ? {} : { previousSummary: fold.previousSummary },
+		);
+		if (
+			!decideSummaryRoute({
+				engine: engine(),
+				reason: compaction.reason,
+				instructions: compaction.instructions,
+				messageCount: compaction.messages.length,
+				outputLength: summary.length,
+			})
+		)
+			return undefined;
+		return { kind: "summary" as const, summary };
 	};
 }
 

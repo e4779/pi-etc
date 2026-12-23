@@ -7,6 +7,13 @@
 // slack: the layout cannot see a re-appended system entry or the round's tool results, and the estimate rule is not
 // the provider, so a decline spent on marks that cannot save the context costs a request and the marks — the guard
 // spends one only when the marks are worth a whole zone.
+//
+// The summary route lives here beside the decline: `decideSummaryRoute` is the pure rule for answering a compaction
+// with the vendored pi-vcc compile's deterministic summary instead of Durable's LLM summarizer, and
+// `foldPreviousSummary` ports the fork's `before-compact.ts` probe for the previous summary out of the hook input.
+// Both are pure and pi-roam-free (the `Message` type is pi-ai's, type-only), so the unit tests run on a clean
+// checkout like the decline's do.
+import type { Message } from "@earendil-works/pi-ai";
 import { estimateMessageTokens } from "./estimate.ts";
 import type { Layout } from "./layout.ts";
 import type { MeterReading } from "./meter.ts";
@@ -94,4 +101,86 @@ export function decideDecline(input: {
 	const room = input.contextWindow - input.reserveTokens - DECLINE_SLACK_ZONES * input.backgroundTokens;
 	if (basis - newEst > room) return { decline: false };
 	return { decline: true, estTokens: newEst };
+}
+
+/** The compaction engine the summary route reads: the contract's `compactionEngine` state, re-stated to stay
+ *  pi-roam-free (as `CompactionReason` re-states Durable's). */
+export type CompactionEngine = "off" | "pi-vcc";
+
+/** The smallest message count the summary route compiles: fewer messages are a fragment, not a conversation —
+ *  Durable's own summarizer handles them. */
+export const SUMMARY_ROUTE_MIN_MESSAGES = 3;
+
+/** A compiled summary at or below this many characters is scaffolding, not a summary: the route falls through to
+ *  Durable's summarizer rather than place an empty or trivial one. Any real compile clears it by a wide margin (the
+ *  recall note alone is longer), so the bound catches degenerate input, never a real brief. */
+export const SUMMARY_ROUTE_MIN_OUTPUT_CHARS = 32;
+
+/**
+ * The summary route's decision — pure, beside the decline's. True only when every condition holds: the engine is
+ * `"pi-vcc"` (the default `"off"` leaves Durable's own route alone); the reason is `"threshold"` (the window forced
+ * it) or `"manual"` (a person asked) — never `"overflow"`, where the provider already refused the request and a
+ * summary of the same context would face the same refusal; `instructions` is unset or empty (any instruction steers
+ * the summarizer the route would replace, so the route stands down); the message count is at least
+ * `SUMMARY_ROUTE_MIN_MESSAGES`; and the compiled output is longer than `SUMMARY_ROUTE_MIN_OUTPUT_CHARS` (the caller
+ * compiles and passes the real length — an empty or whitespace output fails here and the caller falls through).
+ */
+export function decideSummaryRoute(input: {
+	readonly engine: CompactionEngine;
+	readonly reason: string;
+	readonly instructions: unknown;
+	readonly messageCount: number;
+	readonly outputLength: number;
+}): boolean {
+	if (input.engine !== "pi-vcc") return false;
+	if (input.reason !== "threshold" && input.reason !== "manual") return false;
+	const instructions = input.instructions;
+	const unset =
+		instructions === undefined ||
+		instructions === null ||
+		(typeof instructions === "string" && instructions.trim() === "");
+	if (!unset) return false;
+	if (input.messageCount < SUMMARY_ROUTE_MIN_MESSAGES) return false;
+	return input.outputLength > SUMMARY_ROUTE_MIN_OUTPUT_CHARS;
+}
+
+/** Durable places a compaction summary as a user message wrapped in exactly these markers (pi-durable's
+ *  `SUMMARY_PREFIX`/`SUMMARY_SUFFIX` in `harness/compaction.js` — module-private there, so re-stated). The head
+ *  marker of the next compaction is that entry, and its message rides the hook input's `messages` first. */
+export const SUMMARY_PREFIX =
+	"The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
+export const SUMMARY_SUFFIX = "\n</summary>";
+
+/**
+ * Folds the previous summary out of the compaction input, the fork's `before-compact.ts` probe ported: Durable's
+ * head marker for a second compaction is the first compaction entry, and its model message — the wrapped summary —
+ * is `messages`'s head. Extracted, the summary is passed to `compile` as `previousSummary` and its message leaves
+ * the transcript, so the merge happens once; left in, the summary would render twice (once as brief transcript, once
+ * as the merged previous) — the fork avoids the same doubling by starting its summary window after the previous
+ * compaction (`boundaryStart` in `prepareCompaction`).
+ *
+ * The simplest correct form: only the head message is probed, and only the exact shape Durable writes (a user
+ * message with one text part, wrapped, non-empty inside). Anything else passes through untouched with no previous
+ * summary — a compaction with no predecessor, or one whose head is not a compaction entry. The hook input carries no
+ * `previousSummary` of its own; the wrapped head message is the way to see it.
+ */
+export function foldPreviousSummary(messages: readonly Message[]): {
+	readonly messages: Message[];
+	readonly previousSummary: string | undefined;
+} {
+	const pass = (): { readonly messages: Message[]; readonly previousSummary: string | undefined } => ({
+		messages: [...messages],
+		previousSummary: undefined,
+	});
+	const [head, ...rest] = messages;
+	if (head === undefined || head.role !== "user") return pass();
+	const content = head.content;
+	if (typeof content === "string" || !Array.isArray(content) || content.length !== 1) return pass();
+	const part = content[0]!;
+	if (part.type !== "text") return pass();
+	const text = part.text;
+	if (!text.startsWith(SUMMARY_PREFIX) || !text.endsWith(SUMMARY_SUFFIX)) return pass();
+	const inner = text.slice(SUMMARY_PREFIX.length, text.length - SUMMARY_SUFFIX.length);
+	if (inner.trim() === "") return pass();
+	return { messages: [...rest], previousSummary: inner };
 }
