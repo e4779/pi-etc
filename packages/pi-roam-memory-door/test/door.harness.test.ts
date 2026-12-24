@@ -272,6 +272,10 @@ if (roam && testing && workerApi && serverApi && contract && door) {
 				h.sections().get("continuity")?.includes("deploy script"),
 				"the section did not render the folded note",
 			);
+			assert.ok(
+				h.sections().get("continuity")?.includes("kb_search"),
+				"the section does not carry the kb hint",
+			);
 			assert.equal(probe.fires, 1, "the pull hook did not fire exactly once");
 			assert.equal(probe.injections.length, 0, "an unrelated query injected a block");
 		});

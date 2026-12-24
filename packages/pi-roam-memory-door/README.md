@@ -36,8 +36,9 @@ tail-appends them as a request-only user-role message:
   retrieval query; an entry with no sender block (direct/legacy input) injects;
 - retrieval is the vendored pi-topic core: sanitize → `searchTopics` (CJK-aware tokenization,
   triggers and tags weighted, a structural gate) → pointer digests; the threshold is the store's
-  `meta/config.json` `matchThreshold` (0.7 as of 2026-12-22 — raised from the 0.3 default after
-  the noise band measured ≤0.65 against relevant ≥0.7);
+  `meta/config.json` `matchThreshold` (1.5 as of 2026-12-24 — hit-only injection: the 2026-12-22
+  door-injections log showed noise up to 1.4 and true matches at 1.8+, after 0.7 had injected on
+  11 of 12 turns);
 - the roster is built once per `HEAD` and re-read only when `HEAD` moves (a save elsewhere on the
   machine lands with the next request);
 - the block is cached per newest input entry and re-emitted on **every request of the run** — the
@@ -73,7 +74,7 @@ text, success or error; a tool call never throws into the session.
 
 Pointer mode with `topK: 4`, `perTopicBudget: 300`, `totalBudget: 1500`, `matchThreshold: 0.3` —
 the pi-topic `CONFIG_DEFAULTS`, read from the store's `meta/config.json` (which currently sets
-`matchThreshold: 0.7`, raised 2026-12-22 for injection precision — see Topics pull). Upstream caps pointer
+`matchThreshold: 1.5`, raised 2026-12-24 for hit-only injection — see Topics pull). Upstream caps pointer
 digests tighter (80 per topic, 600 total), but that cap lives in its `service.ts` caller, not in
 `assemblePointer`; at `topK: 4` the pointer entries (about 4 × ≤100 tokens) never come close to
 binding, so the config-read budgets stand and stay tunable from the store.

@@ -228,7 +228,13 @@ export function buildDoor(deps: DoorDeps): DoorParts {
 			const snap = await deps.snapshot();
 			const { text, ids } = buildContinuityBlock(snap.items, undefined);
 			lastBlock.set(input.conversationId, ids);
-			return text;
+			// The kb hint rides the section's tail (same gate, one block): the model must know the
+			// pull door exists, not only the auto-injected pointers (hit-only since the 1.5
+			// threshold — quiet turns see no injection at all).
+			const hint =
+				"Memory: a topic store of settled conclusions is available — before domain work, call " +
+				"kb_search (kb_open reads a topic); strong matches are also injected into requests.";
+			return text === undefined ? hint : `${text}\n\n${hint}`;
 		},
 	};
 
