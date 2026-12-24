@@ -62,8 +62,9 @@ tail-appends them as a request-only user-role message:
 | `kb_observe` | Append one atomic observation to `meta/observations.jsonl` — raw material for later distillation, committed write-through. |
 | `kb_search` | Keyword search returning the same pointer digests the hook injects. A miss is a clear message, not an error. |
 | `kb_open` | Read one topic's full conclusion, open questions and recommendations. **Required**: pointer mode injects only titles and one-liners, so without `kb_open` the model could never read a topic body. |
+| `continuity_note` | Write one behavioral lesson (text + evidence + optional kind/importance) into the continuity journal the push section reads — the write half of the continuity loop. The model itself decides when a lesson crystallized; no scheduler, no refine proposer. |
 
-All four are direct tools (`callers: ["model"]`), registered on the plugin's extension with
+All five are direct tools (`callers: ["model"]`), registered on the plugin's extension with
 `scope: "main"`. Writes carry the actor `pi-roam-memory-door` in `generated.by` and in the commit
 message. `kb_save` refuses a topic file that has uncommitted changes — an external edit, an
 untracked file, or an unresolved merge entry — before writing: the door never clobbers uncommitted

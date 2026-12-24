@@ -57,6 +57,7 @@ import {
 	type InjectionHistoryEntry,
 } from "./inject-shape.ts";
 import { DoorSettingsKind } from "./contract.ts";
+import { continuityNoteTool } from "./continuity-note-tool.ts";
 import { memoryDoorPlugin } from "./plugin.ts";
 import { buildTopicInjection } from "./topics-pull.ts";
 import { kbTools } from "./kb-tools.ts";
@@ -230,10 +231,12 @@ export function buildDoor(deps: DoorDeps): DoorParts {
 			lastBlock.set(input.conversationId, ids);
 			// The kb hint rides the section's tail (same gate, one block): the model must know the
 			// pull door exists, not only the auto-injected pointers (hit-only since the 1.5
-			// threshold — quiet turns see no injection at all).
+			// threshold — quiet turns see no injection at all). The note line closes the loop:
+			// the model reads lessons here and writes new ones with continuity_note.
 			const hint =
 				"Memory: a topic store of settled conclusions is available — before domain work, call " +
-				"kb_search (kb_open reads a topic); strong matches are also injected into requests.";
+				"kb_search (kb_open reads a topic); strong matches are also injected into requests. " +
+				"Write a new behavioral lesson with continuity_note.";
 			return text === undefined ? hint : `${text}\n\n${hint}`;
 		},
 	};
@@ -339,7 +342,7 @@ export default defineFacet((host, self) => {
 		defineExtension({
 			name: memoryDoorPlugin.id("door"),
 			sections: [door.section],
-			tools: kbTools(storeRoot),
+			tools: [...kbTools(storeRoot), continuityNoteTool(storeRoot)],
 		}),
 	]);
 });
