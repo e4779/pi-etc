@@ -22,7 +22,7 @@
 // so a module-level array would be a different object in the test's import (B1 verdict quirk 1).
 import os from "node:os";
 import path from "node:path";
-import { contribute, defineFacet, type RegistryValue } from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet, withTicks, type RegistryValue } from "@earendil-works/pi-roam/v1";
 import { INPUT_ENTRY, conversationKey, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import {
 	defineExtension,
@@ -37,7 +37,12 @@ import {
 	type Message,
 	type PromptSection,
 } from "@earendil-works/pi-roam/v1/worker";
-import { HarnessPlugins, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
+import {
+	againWhen,
+	HarnessPlugins,
+	SessionSettings,
+	thingHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import { recordInjections } from "./vendor/continuity/counters.ts";
 import { currentSnapshot } from "./vendor/continuity/journal.ts";
@@ -51,6 +56,7 @@ import {
 	senderKindOf,
 	type InjectionHistoryEntry,
 } from "./inject-shape.ts";
+import { DoorSettingsKind } from "./contract.ts";
 import { memoryDoorPlugin } from "./plugin.ts";
 import { buildTopicInjection } from "./topics-pull.ts";
 import { kbTools } from "./kb-tools.ts";
@@ -307,13 +313,26 @@ export default defineFacet((host, self) => {
 		log: (message, error) => console.warn(message, error ?? ""),
 		probe: g.__doorProbe,
 	});
+	// The settings part: the held settings thing's `inject` decides whether the topics-pull hook is
+	// given. The switch is followed, not only the grant: a flip calls the part again, so the next
+	// request has the hook (or not). No thing held (a quiet place): no hook — the continuity section
+	// and the kb tools are not gated by the switch and stay.
+	thingHarness(self, DoorSettingsKind, (things) => {
+		const nearest = things.at(-1);
+		const use = nearest === undefined ? undefined : withTicks(nearest.ref, "use");
+		if (nearest === undefined || use === undefined) return {};
+		return {
+			...(use.inject.value ? { hooks: [hook(GenerationTask, { beforeRequest: door.beforeRequest })] } : {}),
+			again: againWhen([use.inject], (now) => now),
+		};
+	});
+	// B6: the kb tools and the continuity section ride the always-installed extension — the section is
+	// not gated by the switch (it is the topics pull's), all tools scope:"main" (the harness refuses
+	// them in a subagent's conversation), the store root resolved per call like storeRoot above.
 	self.contribute(HarnessPlugins, [
 		defineExtension({
 			name: memoryDoorPlugin.id("door"),
 			sections: [door.section],
-			hooks: [hook(GenerationTask, { beforeRequest: door.beforeRequest })],
-			// B6: the kb tools ride the same extension — all scope:"main" (the harness refuses them
-			// in a subagent's conversation), the store root resolved per call like storeRoot above.
 			tools: kbTools(storeRoot),
 		}),
 	]);

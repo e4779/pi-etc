@@ -84,6 +84,20 @@ binding, so the config-read budgets stand and stay tunable from the store.
 `totalBudget`, `matchThreshold`, `injectMode`, `graphDepth`, …). The door is **read-only** toward
 the config: changes happen through the file and git, never through a tool.
 
+## The injection switch
+
+The plugin declares a settings kind (`e4779.memory-door.settings`), seeded in Pi as one fixed thing
+("Memory door", injection on): a Settings part with a single switch, **Inject topic memory**. The
+worker gives its `thingHarness` part the held thing's `inject` — on, the topics-pull hook is installed
+and injects; off, the part withholds it and no request injects. The switch is followed, not only the
+grant: a flip calls the part again, so the next request has the hook or not. A place may override Pi's
+setting with a nearer thing of the kind (Editor makes one; agents only at Admin).
+
+The switch is the **topics pull's**: the continuity section (a prompt section, cache-stable) and the
+kb tools are not gated by it and stay. The value lives in the thing's store (`thingValue`, on until
+written); no pi.json policy — the switch is set in the UI, on the thing's Settings face (a place's ⚙
+lists the thing coming down from Pi).
+
 ## Gating: top-level conversations only
 
 Two mechanisms, one verdict. A conversation is *gated* when the session's settings are known and
@@ -117,11 +131,12 @@ bun test packages/pi-roam-memory-door   # the unit suites (the harness suites se
 npm run typecheck
 ```
 
-The harness suites (`test/*.harness.test.ts`) stage the real plugin on a test harness and run
-under node — bun cannot load pi-roam's `testing`/`worker` subpaths:
+The suites that load pi-roam's `testing`/`worker` subpaths — the harness suites
+(`test/*.harness.test.ts`) and the settings kind server (`test/door.settings.test.ts`) — run under
+node; bun cannot load them (they self-skip under `bun test`):
 
 ```bash
 node --disable-warning=ExperimentalWarning \
   --import @earendil-works/pi-roam/v1/testing/register \
-  --test test/door.harness.test.ts
+  --test test/door.harness.test.ts test/door.settings.test.ts
 ```

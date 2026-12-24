@@ -127,19 +127,25 @@ export default defineFacet((_host, self) => {
 let roam: typeof import("@earendil-works/pi-roam/v1") | null = null;
 let testing: typeof import("@earendil-works/pi-roam/v1/testing") | null = null;
 let workerApi: typeof import("@earendil-works/pi-roam/v1/worker") | null = null;
+let serverApi: typeof import("@earendil-works/pi-roam/v1/server") | null = null;
+let contract: typeof import("../contract.ts") | null = null;
 let door: typeof import("../worker.ts") | null = null;
 try {
 	roam = await import("@earendil-works/pi-roam/v1");
 	testing = await import("@earendil-works/pi-roam/v1/testing");
 	workerApi = await import("@earendil-works/pi-roam/v1/worker");
+	serverApi = await import("@earendil-works/pi-roam/v1/server");
+	contract = await import("../contract.ts");
 	door = await import("../worker.ts");
 } catch {
-	roam = testing = workerApi = door = null;
+	roam = testing = workerApi = serverApi = contract = door = null;
 }
 
-if (roam && testing && workerApi && door) {
+if (roam && testing && workerApi && serverApi && contract && door) {
 	const { BACKGROUND_CONTEXT: context, uuidv7 } = roam;
-	const { TEST_MODEL_PROVIDER, testHarness, testServer } = testing;
+	const { TEST_MODEL_PROVIDER, owner, testHarness, testServer } = testing;
+	const { Things, makeThing } = serverApi;
+	const { DoorSettingsKind } = contract;
 	const { fauxAssistantMessage, fauxText, fauxToolCall } = workerApi;
 	const { conversationKey, INPUT_ENTRY } = await import("@earendil-works/pi-roam/v1/harness");
 	/** The fixture's echo tool — hardcoded (the generated fixture module is not importable). */
@@ -495,6 +501,36 @@ if (roam && testing && workerApi && door) {
 			assert.ok(sub !== undefined, "the subagent submission vanished");
 			await sub.wait(context);
 			assert.equal((await logLines(logFile, 3)).length, 2, "the subagent entry logged a record");
+		});
+
+		it("(k) withholds the topics pull when the held thing says injection is off", async () => {
+			// The switch: a nearer settings thing in the session's workspace with inject: false — the
+			// part withholds the pull hook, so no request injects. The continuity section is not gated
+			// by the switch (it is the topics pull's) and stays.
+			const by = await owner(t, context);
+			const thing = await t.host.root(async (ctx) => {
+				const things = await ctx.get(Things, {});
+				const made = await makeThing(
+					things,
+					DoorSettingsKind,
+					{
+						workspace: h.workspace,
+						name: "Memory door (off)",
+						input: { inject: false },
+						by: { kind: "person", person: by.person },
+					},
+					ctx,
+				);
+				return made.thing;
+			}, context);
+			await h.held(thing, () => true, context);
+			h.respond([fauxAssistantMessage([fauxText("ok")], { stopReason: "stop" })]);
+			const result = await h.ask("how do I debug podman pods", context);
+			assert.equal(result.status, "done");
+			assert.deepEqual([...h.errors], []);
+			assert.equal(probe.fires, 0, "the pull hook fired with injection off");
+			assert.equal(probe.injections.length, 0, "a block was injected with injection off");
+			assert.ok(h.sections().has("continuity"), "the continuity section vanished with injection off");
 		});
 
 		it("gateVerdict gates only a conversation with a named entry (e, unit)", () => {

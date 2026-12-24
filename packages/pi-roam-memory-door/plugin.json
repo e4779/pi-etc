@@ -3,5 +3,5 @@
 	"name": "e4779.memory-door",
 	"version": "0.1.0",
 	"title": "Memory door",
-	"description": "Continuity push (a system-prompt section of folded notes), topics pull (request-only pointer injection from a shared OKF store), and kb_save/kb_observe/kb_search/kb_open tools over one git-tracked knowledge base, while the legacy pi-topic agent keeps writing the same store during transition."
+	"description": "Continuity push (a system-prompt section of folded notes), topics pull (request-only pointer injection from a shared OKF store, with a settings switch to turn it off), and kb_save/kb_observe/kb_search/kb_open tools over one git-tracked knowledge base, while the legacy pi-topic agent keeps writing the same store during transition."
 }
