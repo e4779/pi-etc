@@ -1,0 +1,26 @@
+{
+	"name": "@e4779/pi-roam-recall",
+	"version": "0.1.0",
+	"description": "Recall over Pi Roam session transcripts: read-only FTS5 search over the pi.search index, lossless expand, session catalog — the Pi Roam sibling of pi-recall",
+	"keywords": [
+		"pi-package"
+	],
+	"license": "MIT",
+	"author": "e4779",
+	"type": "module",
+	"bin": {
+		"pi-roam-recall": "./bin/pi-roam-recall"
+	},
+	"pi": {
+		"skills": [
+			"./skills/pi-roam-recall"
+		]
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/e4779/pi-etc.git"
+	}
+}

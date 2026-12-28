@@ -1,0 +1,4 @@
+#!/usr/bin/env bun
+// Launcher only. The CLI lives in src/cli/main.ts so that the type-check
+// covers its argument parsing and exit codes.
+import "../src/cli/main.js";
