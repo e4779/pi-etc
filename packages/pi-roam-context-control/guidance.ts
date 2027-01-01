@@ -47,8 +47,12 @@ export function pedagogyText(toolNames: readonly string[]): string | undefined {
 			"- Curation: " +
 				"At a natural boundary, open the curation view (curate_view), drop what you will not need again, " +
 				"write one-line conclusions under settled stretches, curate_apply — pass the edits in the call for " +
-				"everyday changes, run one codemode script for batch passes — then context_usage to measure. This " +
-				"is advice — deviate when the context needs it.",
+				"everyday changes — then context_usage to measure. A batch pass is ONE codemode script: read the " +
+				"whole document, compose the edits, call curate_apply in the same script — never read in one " +
+				"generation and apply in the next. Judge a heavy group with curate_view expand (it answers only " +
+				"the named blocks); read the whole document only when writing edits. The view and apply answers " +
+				"carry the authoritative settled count and the first unsettled assistant block — trust those, " +
+				"not your own count. This is advice — deviate when the context needs it.",
 		);
 		lines.push(
 			"- `curate_apply` is the commit gate, not a door: it applies your exact replacements, parses the " +

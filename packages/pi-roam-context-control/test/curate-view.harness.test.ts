@@ -104,6 +104,8 @@ if (roam && testing && worker && curateTool && marksStore) {
 			const answers = viewAnswers(h);
 			assert.equal(answers.length, 1, `the view answered once: ${JSON.stringify(h.results())}`);
 			assert.ok(!answers[0]!.isError, `the call succeeded: ${answers[0]!.text}`);
+			// The authoritative progress line rides above the cut: the model's own count double-counts.
+			assert.match(answers[0]!.text, /^\[curation\] reworded \d+\/\d+ blocks · (first unreworded assistant block #\d+(?:–#\d+)?|no unreworded assistant blocks)$/m, `the progress line: ${answers[0]!.text}`);
 			// The canonical render: one block per group — the anchor header, the advisory preview and weight lines.
 			assert.match(answers[0]!.text, /^## #\d+(?:–#\d+)? · (?:user|assistant\+results|assistant|system|tool-results) · \w+/m, `the group headers: ${answers[0]!.text}`);
 			assert.match(answers[0]!.text, /^> ≈/m, `the weight lines: ${answers[0]!.text}`);

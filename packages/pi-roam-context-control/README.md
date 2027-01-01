@@ -245,8 +245,9 @@ while the numbers move:
 
 - `context-control` — the pedagogy: the boundary ritual, advice never enforced — at a natural boundary, open the
   curation view (`curate_view`), drop what you will not need again, write one-line conclusions under settled
-  stretches, `curate_apply` (pass the edits in the call for everyday changes, run one codemode script for batch
-  passes), then `context_usage` to measure. It adapts to the tools actually offered: a switched-off tool's paragraph
+  stretches, `curate_apply` (pass the edits in the call for everyday changes), then `context_usage` to measure. A
+  batch pass is one codemode script — read, compose the edits, apply in the same script — and the view and apply
+  answers carry the authoritative settled count and the first unsettled assistant block. It adapts to the tools actually offered: a switched-off tool's paragraph
   is gone, and the section itself is absent when none of the curation pens, `prune` and `context_usage` is offered.
 - `context-control-usage` — the gated usage line above: rendered only while one of the context tools is offered, and
   absent below the threshold.

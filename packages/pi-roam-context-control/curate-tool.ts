@@ -57,7 +57,7 @@ import { fmt } from "./fmt.ts";
 import { discardYield, type GroupView, type Layout } from "./layout.ts";
 import type { MarksStore, Reword } from "./marks.ts";
 import { partitionGroups } from "./projection.ts";
-import { REWORD_SUMMARY_MAX_CHARS, spanGroupsOf, spanLabel } from "./reword.ts";
+import { REWORD_SUMMARY_MAX_CHARS, rewordedEntries, spanGroupsOf, spanLabel } from "./reword.ts";
 import { CURATE_APPLY_TOOL, CURATE_VIEW_TOOL } from "./tool-names.ts";
 import { buildRewordNote } from "./visibility.ts";
 import { compile } from "./vendor/pi-vcc/compile.ts";
@@ -165,9 +165,12 @@ export function curateViewTool(deps: CurateViewDeps) {
 			}
 			const answer = await chord((ctx) => viewOf(ctx, conversationId, layout, deps, expand), context);
 			const cut = cutAtLineBoundary(answer.text);
+			// The authoritative progress line rides above the cut, so the model never has to count
+			// rewords itself — a self-count double-counts the batch just applied.
+			const text = `${progressLine(layout, deps.marks.rewords(conversationId))}\n${cut}`;
 			return {
-				output: [{ type: "text", text: cut }],
-				structuredOutput: { text: cut, document: answer.document },
+				output: [{ type: "text", text }],
+				structuredOutput: { text, document: answer.document },
 			};
 		},
 	});
@@ -769,6 +772,19 @@ export async function applyOf(
 }
 
 /**
+ * The authoritative progress line: how many blocks are reworded and the first unreworded assistant block,
+ * computed from the layout and the rewords store — never from the model's own count, which double-counts
+ * the batch just applied. A block counts as reworded when every entry of it is in a reword span.
+ */
+function progressLine(layout: Layout, rewords: readonly Reword[]): string {
+	const spanned = rewordedEntries(rewords);
+	const blocks = layout.groups.filter((group) => group.entries.length > 0);
+	const done = blocks.filter((group) => group.entries.every((entry) => spanned.has(entry))).length;
+	const next = blocks.find((group) => group.roles.startsWith("assistant") && !group.entries.every((entry) => spanned.has(entry)));
+	return `[curation] reworded ${done}/${blocks.length} blocks` + (next === undefined ? " · no unreworded assistant blocks" : ` · first unreworded assistant block ${anchorOf(next)}`);
+}
+
+/**
  * The parsed blocks in layout order, with the snapshot rule applied: a layout group the document does not carry is a
  * deletion only when the revision carried it — the revision is the last canonical text the facet wrote, so its anchors
  * are what the model actually saw. A group the revision never carried appeared after the view: it rides in as a
@@ -974,12 +990,12 @@ function formatApplyAnswer(out: {
 				`note of ≈${fmt(noteWeight(extract.entries, extract.summary))}` +
 				(extract.clamped ? ` (clamped to ${REWORD_SUMMARY_MAX_CHARS} characters)` : ""),
 		);
-	if (changes.length === 0) return "Applied: nothing changed — the document matches the applied state.";
+	if (changes.length === 0) return `Applied: nothing changed — the document matches the applied state. ${progressLine(layout, rewords)}`;
 	const yieldAfter = discardYield(layout, marked, rewords);
 	return (
 		`Applied: ${changes.join("; ")}. Discard set: ${marked.size} ${marked.size === 1 ? "entry" : "entries"} in ` +
 		`${yieldAfter.groups} ${yieldAfter.groups === 1 ? "group" : "groups"}, ≈${fmt(yieldAfter.estTokens)} tokens by ` +
 		"estimate — they leave your requests from the next request on; call context_usage after your next reply for " +
-		"the real numbers. Transcript intact."
+		`the real numbers. Transcript intact. ${progressLine(layout, rewords)}`
 	);
 }
