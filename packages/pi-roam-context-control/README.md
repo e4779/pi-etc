@@ -77,8 +77,10 @@ The grammar, so parsing is deterministic and testable:
   compaction guard (fresh marks counted) works unchanged, whatever the surface.
 - **Collapse and expand.** Canonical blocks carry previews only; `curate_view` takes an optional
   `expand: { from, to }` (entry ids, at most 50 blocks — a soft bound) and rewrites the named blocks' bodies with
-  their full retained text via exact edits, so the model can judge a heavy group's content before dropping it. After
-  `curate_apply` the document returns to the canonical collapsed form — reading cost is paid on demand.
+  their full retained text via exact edits, so the model can judge a heavy group's content before dropping it. An
+  `expand` answers only the named blocks (from the first through the last), so a block past the answer's 8k cut is
+  visible without reading the whole document. After `curate_apply` the document returns to the canonical collapsed
+  form — reading cost is paid on demand.
 
 **Restart.** The document reference, its revision and the retained messages are per-context facet state: on a head
 change (a compaction or a handoff wrote a new marker) they all go, and the next view makes a fresh document over the
@@ -94,9 +96,10 @@ allowed there, the startup exception — so a stale document can never show cura
 `curate_view({ expand?: { from, to } })` — makes or regenerates the conversation's curation document and answers its
 **text**: the document as it is now, cut at 8k characters **on a line boundary**, with the cut named — plus the
 document's id. Answering the text is load-bearing: the model's edits are exact replacements, and it must see the exact
-current lines to write them. Past the cut it **MUST read the document whole** (the document's read tool or a script)
-before writing edits for those blocks — a character cut would break exact quoting, and a fragment quoted as `old`
-replaces a substring of the line, corrupting it. A cold conversation (no request through the projection hook yet)
+current lines to write them. Past the cut it **MUST read the document whole** before writing edits for those blocks —
+in a codemode script, `tools.pi__markdown_documents__document__read({ document })` with the id this answer carries
+(the document read tool is code-mode-only; a direct call does not reach it) — a character cut would break exact
+quoting, and a fragment quoted as `old` replaces a substring of the line, corrupting it. A cold conversation (no request through the projection hook yet)
 answers a fail-open note, not an error; no document is made over a layout that does not exist.
 
 Every regeneration — by view or by apply — rewrites the facet's canonical revision, so the next diff always runs

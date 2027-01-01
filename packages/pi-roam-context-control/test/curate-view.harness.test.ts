@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
-import { CURATION_DOC_NAME_PREFIX, reservedCurationName } from "../curate-doc.ts";
+import { CURATION_DOC_NAME_PREFIX, renderCurateDoc, reservedCurationName } from "../curate-doc.ts";
 import { CURATE_VIEW_TOOL } from "../tool-names.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -237,6 +237,67 @@ if (roam && testing && worker && curateTool && marksStore) {
 				},
 			) as never;
 		}
+
+		it("names the document read tool for the past-the-cut read", () => {
+			const tool = curateTool.curateViewTool({
+				layouts: new Map(),
+				marks: marksStore.createMarksStore(),
+				documents: new Map(),
+				revisions: new Map(),
+				retained: new Map(),
+				here: undefined as never,
+			});
+			const description = (tool as { readonly description?: string }).description ?? "";
+			assert.match(description, /pi__markdown_documents__document__read/, `the description names the read tool: ${description}`);
+			assert.match(description, /answers only those blocks/, `the description promises the expanded answer: ${description}`);
+		});
+
+		it("expands a block past the 8k cut: the answer is the named block alone", async () => {
+			const conversationId = 4242 as never;
+			// 80 groups of ~150 chars: the document runs past the answer's 8k cut, so the last block
+			// would be hidden behind the head if the answer carried the whole document.
+			const groups = Array.from({ length: 80 }, (_, i) => ({
+				entries: [i + 1],
+				roles: "user" as const,
+				estTokens: 100,
+				preview: i === 79 ? "first line of the long user message padding words padding words padding words …" : `filler group ${i} ${"padding ".repeat(12)}`,
+			}));
+			const layout = { asOf: 80, groups, measured: {} } as never;
+			const messages = groups.map((group, i) =>
+				i === 79 ? { role: "user", content: LONG_TEXT } : { role: "user", content: `filler message ${group.entries[0]} ${"words ".repeat(6)}` },
+			) as never;
+			const initial = renderCurateDoc(layout as never, new Set(), []);
+			assert.ok(initial.length > 8000, `the fixture document runs past the cut: ${initial.length}`);
+			let text = initial;
+			const ref = {
+				readText: async () => ({ markdown: text }),
+				edit: async ({ edits }: { edits: readonly { old: string; new: string }[] }) => {
+					for (const edit of edits) {
+						assert.equal(text.split(edit.old).length - 1, 1, "each expand edit occurs exactly once");
+						text = text.replace(edit.old, edit.new);
+					}
+					return {};
+				},
+				writeText: async ({ markdown }: { markdown: string }) => {
+					text = markdown;
+					return {};
+				},
+			};
+			const deps = {
+				layouts: new Map([[conversationId, layout]]),
+				marks: marksStore.createMarksStore(),
+				documents: new Map([[conversationId, { id: 77 as never, ref: ref as never }]]),
+				revisions: new Map([[conversationId, initial]]),
+				retained: new Map([[conversationId, messages]]),
+				here: undefined as never,
+				reopen: async () => ref as never,
+			};
+			const answer = await curateTool.viewOf(guardedCtx(), conversationId, layout, deps, { from: 80, to: 80 });
+			assert.ok(answer.text.includes(TAIL), `the expanded block carries the tail: ${answer.text}`);
+			assert.ok(!answer.text.includes("## #1 ·"), `the answer starts at the named block, not the head: ${answer.text.slice(0, 80)}`);
+			assert.ok(answer.text.startsWith("## #80 ·"), `the slice is the named block alone: ${answer.text.slice(0, 80)}`);
+			assert.ok(text.includes(TAIL), "the expansion persisted into the document");
+		});
 
 		it("errors the tool on a transient read failure, never full-writing over the document", async () => {
 			const conversationId = 4242 as never;

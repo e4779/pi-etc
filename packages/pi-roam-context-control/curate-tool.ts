@@ -54,7 +54,7 @@ import {
 import { diffCurate, validateCuratePlan, type CuratePlan } from "./curate-plan.ts";
 import { estimateMessageTokens } from "./estimate.ts";
 import { fmt } from "./fmt.ts";
-import { discardYield, type Layout } from "./layout.ts";
+import { discardYield, type GroupView, type Layout } from "./layout.ts";
 import type { MarksStore, Reword } from "./marks.ts";
 import { partitionGroups } from "./projection.ts";
 import { REWORD_SUMMARY_MAX_CHARS, spanGroupsOf, spanLabel } from "./reword.ts";
@@ -131,10 +131,13 @@ export function curateViewTool(deps: CurateViewDeps) {
 			"Open this conversation's curation document (made when missing) and answer its text now — one block per " +
 			"message group, `## <ids> · <kind> · <status>`, with its preview and weight — and the document's id. " +
 			"The answer's text is cut at 8k characters on a line boundary, the cut named: PAST THE CUT you MUST read " +
-			"the document whole (the document read tool or a script) before writing edits for those blocks — a " +
-			"fragment quoted as `old` in an edit would replace a substring of the line, corrupting it. " +
+			"the document whole before writing edits for those blocks — in a codemode script call " +
+			"tools.pi__markdown_documents__document__read({ document }) with the id this answer carries; it " +
+			"answers the whole text. The document read tool is code-mode-only, so a direct call does not reach it. " +
+			"A fragment quoted as `old` in an edit would replace a substring of the line, corrupting it. " +
 			"`expand: { from, to }` (entry ids, at most 50 blocks) rewrites the named blocks' bodies with their full " +
-			"retained text before answering.",
+			"retained text and answers only those blocks, so a block past the cut is visible without reading the " +
+			"whole document.",
 		parameters: CurateViewArgs,
 		structuredOutputSchema: CurateViewOut,
 		// Check before Durable's coercion: a scalar such as null must not become the whole argument object.
@@ -246,10 +249,16 @@ export async function viewOf(
 				// The bound refusal: a normal answer over the document as it is, the range too wide.
 				return { text: outcome.refused, document: cached.id };
 			}
-			if (outcome?.rewritten === true) {
-				const now = await ref.readText({}, ctx);
-				revisions.set(conversationId, now.markdown);
-				return { text: now.markdown, document: cached.id };
+			if (expand !== undefined) {
+				let text = markdown;
+				if (outcome?.rewritten === true) {
+					const now = await ref.readText({}, ctx);
+					revisions.set(conversationId, now.markdown);
+					text = now.markdown;
+				}
+				// The expanded answer is the named blocks alone: the caller's 8k cut then truncates the
+				// slice itself, never hides the requested block behind the document's head.
+				return { text: expandedSlice(text, layout, expand) ?? text, document: cached.id };
 			}
 			return { text: markdown, document: cached.id };
 		}
@@ -269,11 +278,13 @@ export async function viewOf(
 	if (expand !== undefined) {
 		const outcome = await expandBlocks(ctx, ref, conversationId, layout, retained, text, expand);
 		if (outcome.refused !== undefined) return { text: outcome.refused, document: id };
+		let expanded = text;
 		if (outcome.rewritten) {
 			const now = await ref.readText({}, ctx);
 			revisions.set(conversationId, now.markdown);
-			return { text: now.markdown, document: id };
+			expanded = now.markdown;
 		}
+		return { text: expandedSlice(expanded, layout, expand) ?? expanded, document: id };
 	}
 	return { text, document: id };
 }
@@ -328,9 +339,7 @@ async function expandBlocks(
 	text: string,
 	expand: { readonly from: number; readonly to: number },
 ): Promise<ExpandOutcome> {
-	const named = layout.groups.filter(
-		(group) => group.entries.length > 0 && group.entries.some((entry) => entry >= expand.from && entry <= expand.to),
-	);
+	const named = namedGroups(layout, expand);
 	if (named.length > EXPAND_BLOCKS_MAX) {
 		return {
 			refused: `expand refused: the range names ${named.length} blocks; the bound is ${EXPAND_BLOCKS_MAX} — narrow the range.`,
@@ -362,6 +371,42 @@ async function expandBlocks(
 	if (edits.length === 0) return { rewritten: false };
 	await ref.edit({ edits }, ctx);
 	return { rewritten: true };
+}
+
+/** The groups the expand range names: entry ids lie in `[from, to]`, layout order kept. */
+function namedGroups(layout: Layout, expand: { readonly from: number; readonly to: number }): readonly GroupView[] {
+	return layout.groups.filter(
+		(group) => group.entries.length > 0 && group.entries.some((entry) => entry >= expand.from && entry <= expand.to),
+	);
+}
+
+/**
+ * The expanded answer's slice: from the first named block's header through the line before the next
+ * header after the last named block (the document's end when the range is trailing), or `undefined`
+ * when no named block is in the text — the caller then answers the document as it is. The slice
+ * starts at the block the model asked for, so the answer's 8k cut (applied by the caller) can only
+ * truncate the slice itself, never hide it behind the head of the document.
+ */
+function expandedSlice(
+	text: string,
+	layout: Layout,
+	expand: { readonly from: number; readonly to: number },
+): string | undefined {
+	const lines = text.split("\n");
+	const starts = namedGroups(layout, expand)
+		.map((group) => lines.findIndex((line) => line.startsWith(`## ${anchorOf(group)} · `)))
+		.filter((at) => at >= 0);
+	if (starts.length === 0) return undefined;
+	const start = Math.min(...starts);
+	const last = Math.max(...starts);
+	let end = lines.length;
+	for (let at = last + 1; at < lines.length; at++) {
+		if (lines[at]!.startsWith("## ")) {
+			end = at;
+			break;
+		}
+	}
+	return lines.slice(start, end).join("\n");
 }
 
 /** The group's full body as document lines: every message's text, each line prefixed `> ` (so a body line can
@@ -404,7 +449,7 @@ function cutAtLineBoundary(text: string): string {
 	const rest = lines.length - kept.length;
 	kept.push(
 		`[… cut here at ${ANSWER_CUT_CHARS} characters on a line boundary — ${rest} more lines past the cut: ` +
-			`read the document whole (the document read tool or a script) before writing edits for those blocks]`,
+			`read the document whole (tools.pi__markdown_documents__document__read in a codemode script) before writing edits for those blocks]`,
 	);
 	return kept.join("\n");
 }
