@@ -85,10 +85,21 @@ at a boundary it names, whose note is what survives the cut.
 - Tests: `testHarness` faux tool call → the reset observed through durable entries;
   switch off → the tool is absent from the agent's tools.
 
-## Future increment (named, not in this change)
+## Later increments (state as of 2026-12-21)
 
-- Projection layer: the agent marks entries discard/keep; a `beforeRequest` hook
-  substitutes the projected message list (well-formed turns only, cache invalidates at
-  the drop point like any compaction cut); the transcript stays intact and recallable;
-  a later `beforeCompact` folds the marks into the summary. The closest plugin-level
-  analog of freehand's editable context.
+The projection layer this design named is built, increment by increment, each with its own spec beside
+this one: the meter and its guidance (`2026-12-20-context-control-meter-guidance-design.md`), the
+compaction door (`2026-12-20-context-control-compaction-door-design.md`), then the trustworthy mark
+(`2026-12-21-context-control-trustworthy-mark-design.md`): the layout with weights, `inspect`, the
+whole-group `mark` that projects marked groups out of the request with the yield reported, the restart
+line, and the guard that declines a threshold compaction once when fresh marks would clear the
+background zone. The transcript stays intact and recallable throughout.
+
+Still named, not built:
+
+- `reword`: a contiguous span of groups replaced in the request by one note the model writes (the
+  "draw the line" operation: a stretch of investigation replaced by its conclusion).
+- `keep`, and the discard set with the summaries as one plan in a durable store, so they survive a
+  restart (today the marks live in worker memory and fail open on restart).
+- A page badge showing the projection state; folding the marks into the compaction summary through
+  `beforeCompact`.
